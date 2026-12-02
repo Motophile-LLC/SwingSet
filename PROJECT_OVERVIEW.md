@@ -1,12 +1,16 @@
-# SwingSet Project Overview
+# Ludivic Project Overview
 
-## Working product name
-SwingSet
+## Product brand
+- **Brand Name:** **Ludivic**
+- **Name Origin:** Blends the Latin words *"ludi"* (public games/play) and *"vicus"* (neighborhood/community), translating to *"neighborhood games."*
+- **Tagline:** *"Your community, in play."*
+- **Mission Statement:** *"To enrich local communities by connecting people through spontaneous, engaging social gaming experiences right in their own neighborhoods."*
+- **Gated Lifestyle Space:** **SwingSet** (strictly invitation-only inside Ludivic)
 
 ## Product summary
-SwingSet is a social interaction app for hosted events—supporting both **Public** events discoverable via **Nearby** and **Private** invitation-only events. It is designed to help attendees connect in person through guided participation, icebreakers, event-specific games, and privacy-respecting contact exchange.
+Ludivic is a hyper-local social gaming and interaction app for hosted events—supporting both **Public** neighborhood events discoverable via **Nearby** and **Private** invitation-only events (including the isolated, invite-only **SwingSet** Lifestyle space). It is designed to help attendees connect in person through guided participation, Trivia, Word Games, icebreakers, event-specific games, and privacy-respecting contact exchange.
 
-The product may support lifestyle/swinger communities, but it must also be adaptable to vanilla or non-lifestyle audiences. The app is not intended to promote sex, hookups, explicit content, or in-app chatting. Its purpose is to create fun, structured, real-world social interaction.
+The product supports mainstream neighborhood audiences and—strictly behind the invitation-only SwingSet gate—lifestyle communities. The app is not intended to promote sex, hookups, explicit content, or in-app chatting. Its purpose is to create fun, structured, real-world social interaction.
 
 ## Core goals
 - Encourage people to put phones down and talk
@@ -16,7 +20,7 @@ The product may support lifestyle/swinger communities, but it must also be adapt
 - Make event experiences feel premium, exclusive, and intentional
 
 ## Product positioning
-SwingSet should feel:
+Ludivic should feel:
 - premium
 - exclusive
 - event-based
@@ -24,7 +28,7 @@ SwingSet should feel:
 - intentional
 - socially engaging
 
-SwingSet should not feel like:
+Ludivic should not feel like:
 - a dating app
 - a hookup app
 - a chat app
@@ -42,15 +46,15 @@ Audience support model:
 - configurable by event type and host needs
 
 ## Access model
-- **Nearby** discovery for **Public** events (events-first discovery; category/lifestyle filters hidden by default and opt-in by choice)
-- Invitation-only access for **Private** events
+- **Nearby** discovery for **Public** mainstream neighborhood events (events-first discovery; Lifestyle events are always private and never shown in Nearby)
+- Invitation-only access for **Private** events and the gated **SwingSet** Lifestyle space
 - No attendee search/discovery
 - Private profiles
 - Event-specific participation
 - Attendees are free; all hosts pay (2 tiers: Tier 1 single-location + simple planner, Tier 2 multi-location + advanced planner; both support Public and Private events)
 
 ## Core product rules already established
-- App name: SwingSet
+- App name: Ludivic (with SwingSet as the invitation-only Lifestyle section)
 - Default attendee language: attendees
 - Attendee profiles are detailed before the event
 - Profiles can be edited before the event

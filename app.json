@@ -1,33 +1,33 @@
 {
   "expo": {
-    "name": "SwingSet",
-    "slug": "swingset",
+    "name": "Ludivic",
+    "slug": "ludivic",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/SSLogo.png",
-    "scheme": "swingset",
+    "icon": "./assets/ludivic-logo.png",
+    "scheme": "ludivic",
     "userInterfaceStyle": "dark",
     "splash": {
-      "image": "./assets/SSLogo.png",
+      "image": "./assets/ludivic-logo.png",
       "resizeMode": "contain",
-      "backgroundColor": "#1B1464"
+      "backgroundColor": "#0A0A10"
     },
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.motophile.swingset"
+      "bundleIdentifier": "com.motophile.ludivic"
     },
     "android": {
       "adaptiveIcon": {
-        "foregroundImage": "./assets/SSLogo.png",
-        "backgroundColor": "#1B1464"
+        "foregroundImage": "./assets/ludivic-logo.png",
+        "backgroundColor": "#0A0A10"
       },
-      "package": "com.motophile.swingset",
+      "package": "com.motophile.ludivic",
       "softwareKeyboardLayoutMode": "pan"
     },
     "web": {
       "bundler": "metro",
       "output": "static",
-      "favicon": "./assets/SSLogo.png"
+      "favicon": "./assets/ludivic-logo.png"
     },
     "plugins": [
       "expo-router"

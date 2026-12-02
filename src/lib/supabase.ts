@@ -20,7 +20,7 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
  * Returns the OAuth redirect URL appropriate for the current runtime:
  * - Expo Go: `exp://<host>/--/auth/callback` (since Expo Go doesn't register custom schemes)
  * - Web: `<origin>/auth/callback`
- * - Dev / Standalone build: `swingset://auth/callback`
+ * - Dev / Standalone build: `ludivic://auth/callback`
  */
 export function getOAuthRedirectUrl(): string {
   if (Platform.OS === 'web') {

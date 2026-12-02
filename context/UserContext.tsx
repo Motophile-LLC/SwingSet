@@ -113,7 +113,10 @@ interface UserContextType {
   refreshProfileFromSupabase: () => Promise<SupabaseProfileRow | null>;
   generatePartnerCode: () => string;
   completeOnboarding: () => void;
-  acceptSwingSetGate: () => Promise<void>;
+  acceptSwingSetGate: (params: {
+    eventId: string;
+    inviteCode?: string | null;
+  }) => Promise<{ ok: boolean; error?: string }>;
   resetOnboarding: () => void;
   lockSession: () => void;
   unlockSession: () => void;
@@ -317,7 +320,7 @@ export const UserProvider: React.FC<{ children: React.ReactNode }> = ({ children
           canHostEvents: row.can_host_events ?? true,
         },
         isOnboardingCompleted: isComplete,
-        swingsetOptedIn: Boolean(row.swingset_opted_in) || prev.swingsetOptedIn,
+        swingsetOptedIn: Boolean(row.swingset_opted_in),
       }));
       setIsSessionLocked(false);
     },
@@ -437,29 +440,33 @@ export const UserProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setIsSessionLocked(false);
   }, []);
 
-  const acceptSwingSetGate = useCallback(async () => {
-    setProfile((prev) => ({
-      ...prev,
-      swingsetOptedIn: true,
-    }));
-    try {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      const uid = session?.user?.id;
-      if (uid) {
-        await supabase
-          .from('profiles')
-          .update({
-            swingset_opted_in: true,
-            swingset_accepted_at: new Date().toISOString(),
-          })
-          .eq('id', uid);
+  const acceptSwingSetGate = useCallback(
+    async (params: {
+      eventId: string;
+      inviteCode?: string | null;
+    }): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const { error } = await supabase.rpc('accept_swingset_gate', {
+          p_event_id: params.eventId,
+          p_invite_code: params.inviteCode || null,
+        });
+        if (error) {
+          return { ok: false, error: error.message };
+        }
+        setProfile((prev) => ({
+          ...prev,
+          swingsetOptedIn: true,
+        }));
+        return { ok: true };
+      } catch (err: any) {
+        return {
+          ok: false,
+          error: err?.message || 'Could not verify your SwingSet invitation.',
+        };
       }
-    } catch {
-      // Ignore if migration 006 hasn't been applied yet
-    }
-  }, []);
+    },
+    []
+  );
 
   const resetOnboarding = useCallback(() => {
     setProfile(createInitialProfile());

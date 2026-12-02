@@ -1,11 +1,21 @@
-import React, { useState } from 'react';
-import { ActivityIndicator, Alert, SafeAreaView, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, KeyboardAvoidingView, Platform } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  SafeAreaView,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Check, KeyRound } from 'lucide-react-native';
+import { Check, KeyRound, Lock } from 'lucide-react-native';
 import { BorderRadius, Colors, Spacing } from '@/constants/theme';
 import { useUser } from '@/context/UserContext';
 import { supabase } from '@/src/lib/supabase';
-import { GenderType, InterestedInType } from '@/src/types/swingset';
+import { EventCheckinInfo, GenderType, InterestedInType } from '@/src/types/swingset';
 
 const GENDER_OPTIONS: { label: string; value: GenderType }[] = [
   { label: 'Man', value: 'man' },
@@ -20,12 +30,23 @@ const MATCH_OPTIONS: { label: string; value: InterestedInType }[] = [
   { label: 'Everyone', value: 'everyone' },
 ];
 
+function firstParam(val?: string | string[]): string | undefined {
+  if (!val) return undefined;
+  return Array.isArray(val) ? val[0] : val;
+}
+
 export default function EventCheckinScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ id: string }>();
-  const eventId = params.id;
-  const { profile } = useUser();
+  const params = useLocalSearchParams<{
+    id?: string | string[];
+    inviteCode?: string | string[];
+  }>();
+  const eventId = firstParam(params.id);
+  const inviteCode = firstParam(params.inviteCode);
+  const { profile, refreshProfileFromSupabase } = useUser();
 
+  const [checkingAccess, setCheckingAccess] = useState(true);
+  const [eventInfo, setEventInfo] = useState<EventCheckinInfo | null>(null);
   const [doorPin, setDoorPin] = useState('');
   const [displayName, setDisplayName] = useState(() => profile.identity.displayName || '');
   const [gender, setGender] = useState<GenderType>(() => profile.identity.gender || 'man');
@@ -34,6 +55,78 @@ export default function EventCheckinScreen() {
   );
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+
+  useEffect(() => {
+    let active = true;
+
+    const loadEventInfo = async () => {
+      setCheckingAccess(true);
+      const profileRow = await refreshProfileFromSupabase();
+      if (!active) return;
+
+      if (!eventId) {
+        setEventInfo(null);
+        setCheckingAccess(false);
+        return;
+      }
+
+      if (profileRow?.default_display_name) {
+        setDisplayName((prev) => prev || profileRow.default_display_name || '');
+      }
+      if (profileRow?.gender) {
+        setGender(profileRow.gender);
+      }
+      if (Array.isArray(profileRow?.interested_in) && profileRow.interested_in.length > 0) {
+        setInterestedIn(profileRow.interested_in as InterestedInType[]);
+      }
+
+      const { data, error } = await supabase.rpc('get_event_checkin_info', {
+        p_event_id: eventId,
+        p_invite_code: inviteCode || null,
+      });
+
+      if (!active) return;
+
+      if (error || !data) {
+        setEventInfo(null);
+        setCheckingAccess(false);
+        return;
+      }
+
+      const info = data as EventCheckinInfo;
+      if (info.is_host || info.is_checked_in) {
+        router.replace(`/event/${eventId}` as any);
+        return;
+      }
+
+      const optedIn = Boolean(profileRow?.swingset_opted_in || info.swingset_opted_in);
+      if (info.is_lifestyle && !info.is_host && !optedIn) {
+        if (info.has_valid_invite) {
+          router.replace({
+            pathname: '/swingset-gate',
+            params: {
+              eventId,
+              ...(inviteCode ? { inviteCode } : {}),
+              eventTitle: info.title,
+            },
+          } as any);
+          return;
+        }
+        setEventInfo(info);
+        setCheckingAccess(false);
+        return;
+      }
+
+      setEventInfo(info);
+      setCheckingAccess(false);
+    };
+
+    loadEventInfo();
+
+    return () => {
+      active = false;
+    };
+  }, [eventId, inviteCode, refreshProfileFromSupabase, router]);
 
   const toggleInterestedIn = (item: InterestedInType) => {
     if (item === 'everyone') {
@@ -50,6 +143,7 @@ export default function EventCheckinScreen() {
   };
 
   const handleCheckIn = async () => {
+    if (!eventId || !eventInfo) return;
     if (!displayName.trim()) return setErrorMsg('Please enter your display name.');
     if (!doorPin.trim()) return setErrorMsg('Please enter the 6-digit door PIN.');
 
@@ -57,70 +151,111 @@ export default function EventCheckinScreen() {
     setErrorMsg('');
 
     try {
-      const { data: ev, error: evErr } = await supabase
-        .from('events')
-        .select('id, checkin_pin_6, title')
-        .eq('id', eventId)
-        .single();
-
-      if (evErr || !ev) {
-        setLoading(false);
-        return setErrorMsg('Event not found.');
-      }
-
-      if (ev.checkin_pin_6 !== doorPin.trim()) {
-        setLoading(false);
-        return setErrorMsg('Incorrect Door PIN.');
-      }
-
-      let { data: sessionData } = await supabase.auth.getSession();
-      if (!sessionData.session) {
-        const { data: anonData } = await supabase.auth.signInAnonymously();
-        sessionData = { session: anonData.session };
-      }
-      const uid = sessionData.session?.user?.id;
-      if (!uid) {
-        setLoading(false);
-        return setErrorMsg('Auth session error.');
-      }
-
-      const { error: attErr } = await supabase.from('event_attendees').upsert(
-        {
-          event_id: eventId,
-          user_id: uid,
-          display_name: displayName.trim(),
-          bucket_type: 'single',
-          gender,
-          interested_in: interestedIn,
-          is_checked_in: true,
-          checked_in_at: new Date().toISOString(),
-          shared_field_keys: ['phone', 'instagram'],
-        },
-        { onConflict: 'event_id,user_id' }
-      );
-
-      if (attErr) {
-        setLoading(false);
-        return setErrorMsg(attErr.message || 'Check-in failed.');
-      }
+      const { error } = await supabase.rpc('checkin_to_event', {
+        p_event_id: eventId,
+        p_door_pin: doorPin.trim(),
+        p_display_name: displayName.trim(),
+        p_bucket_type: profile.identity.whoYouAre || 'single',
+        p_gender: gender,
+        p_interested_in: interestedIn,
+        p_invite_code: inviteCode || null,
+      });
 
       setLoading(false);
-      Alert.alert('Checked In!', 'Welcome to SwingSet!');
-      router.replace(`/(tabs)` as any);
+
+      if (error) {
+        if (error.message.includes('SWINGSET_GATE_REQUIRED')) {
+          router.replace({
+            pathname: '/swingset-gate',
+            params: {
+              eventId,
+              ...(inviteCode ? { inviteCode } : {}),
+              eventTitle: eventInfo.title,
+            },
+          } as any);
+          return;
+        }
+        setErrorMsg(error.message || 'Check-in failed.');
+        return;
+      }
+
+      Alert.alert('Checked In!', `Welcome to ${eventInfo.title}!`);
+      router.replace(`/event/${eventId}` as any);
     } catch (e: any) {
       setLoading(false);
-      setErrorMsg(e.message || 'Check-in error.');
+      setErrorMsg(e?.message || 'Check-in error.');
     }
   };
 
+  if (checkingAccess) {
+    return (
+      <SafeAreaView style={s.center}>
+        <ActivityIndicator size="large" color={Colors.accent.copper} />
+      </SafeAreaView>
+    );
+  }
+
+  if (!eventInfo) {
+    return (
+      <SafeAreaView style={s.center}>
+        <View style={s.lockedCard}>
+          <Lock size={26} color={Colors.accent.crimson} />
+          <Text style={s.lockedTitle}>Event Not Found or Invitation Required</Text>
+          <Text style={s.lockedDesc}>
+            This event may be private or no longer active. Enter a valid Invite Code or open an invitation from your Play tab.
+          </Text>
+          <TouchableOpacity
+            style={s.submitBtn}
+            onPress={() => router.replace('/(tabs)' as any)}
+          >
+            <Text style={s.submitBtnText}>Return to Event Hub</Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (
+    eventInfo.is_lifestyle &&
+    !eventInfo.is_host &&
+    !eventInfo.swingset_opted_in &&
+    !eventInfo.has_valid_invite
+  ) {
+    return (
+      <SafeAreaView style={s.center}>
+        <View style={s.lockedCard}>
+          <Lock size={26} color={Colors.accent.crimson} />
+          <Text style={s.lockedTitle}>Invitation Required</Text>
+          <Text style={s.lockedDesc}>
+            This Lifestyle event is invitation-only. Open the event with a valid invite link, invite code, or host email invitation.
+          </Text>
+          <TouchableOpacity
+            style={s.submitBtn}
+            onPress={() => router.replace('/(tabs)' as any)}
+          >
+            <Text style={s.submitBtnText}>Return to Event Hub</Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  const showMatchPrefs = eventInfo.is_lifestyle || eventInfo.category === 'Singles';
+
   return (
     <SafeAreaView style={s.container}>
-      <ScrollView automaticallyAdjustKeyboardInsets={true} contentContainerStyle={s.scroll} keyboardShouldPersistTaps="handled">
+      <ScrollView
+        automaticallyAdjustKeyboardInsets={true}
+        contentContainerStyle={s.scroll}
+        keyboardShouldPersistTaps="handled"
+      >
         <View style={s.headerBox}>
           <KeyRound size={22} color={Colors.accent.copper} />
           <View style={{ flex: 1 }}>
-            <Text style={s.headerTitle}>SWINGSET EVENT CHECK-IN</Text>
-            <Text style={s.headerSub}>Verify Door PIN & Match Preferences</Text>
+            <Text style={s.headerTitle}>
+              {eventInfo.is_lifestyle ? 'SWINGSET LIFESTYLE CHECK-IN' : 'LUDIVIC EVENT CHECK-IN'}
+            </Text>
+            <Text style={s.headerSub}>{eventInfo.title}</Text>
           </View>
         </View>
 
@@ -154,43 +289,51 @@ export default function EventCheckinScreen() {
           />
         </View>
 
-        <View style={s.card}>
-          <Text style={s.cardTitle}>Your Individual Gender *</Text>
-          <View style={s.chipGrid}>
-            {GENDER_OPTIONS.map((item) => {
-              const sel = gender === item.value;
-              return (
-                <TouchableOpacity
-                  key={item.value}
-                  style={[s.chipCard, sel && s.chipCardSel]}
-                  onPress={() => setGender(item.value)}
-                >
-                  <Text style={[s.chipCardText, sel && s.chipCardTextSel]}>{item.label}</Text>
-                  {sel && <Check size={14} color={Colors.accent.copper} />}
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        </View>
+        {showMatchPrefs ? (
+          <>
+            <View style={s.card}>
+              <Text style={s.cardTitle}>Your Individual Gender *</Text>
+              <View style={s.chipGrid}>
+                {GENDER_OPTIONS.map((item) => {
+                  const sel = gender === item.value;
+                  return (
+                    <TouchableOpacity
+                      key={item.value}
+                      style={[s.chipCard, sel && s.chipCardSel]}
+                      onPress={() => setGender(item.value)}
+                    >
+                      <Text style={[s.chipCardText, sel && s.chipCardTextSel]}>
+                        {item.label}
+                      </Text>
+                      {sel && <Check size={14} color={Colors.accent.copper} />}
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </View>
 
-        <View style={s.card}>
-          <Text style={s.cardTitle}>Open to Matching With *</Text>
-          <View style={s.chipGrid}>
-            {MATCH_OPTIONS.map((item) => {
-              const sel = interestedIn.includes(item.value);
-              return (
-                <TouchableOpacity
-                  key={item.value}
-                  style={[s.chipCard, sel && s.chipCardSel]}
-                  onPress={() => toggleInterestedIn(item.value)}
-                >
-                  <Text style={[s.chipCardText, sel && s.chipCardTextSel]}>{item.label}</Text>
-                  {sel && <Check size={14} color={Colors.accent.copper} />}
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        </View>
+            <View style={s.card}>
+              <Text style={s.cardTitle}>Open to Matching With *</Text>
+              <View style={s.chipGrid}>
+                {MATCH_OPTIONS.map((item) => {
+                  const sel = interestedIn.includes(item.value);
+                  return (
+                    <TouchableOpacity
+                      key={item.value}
+                      style={[s.chipCard, sel && s.chipCardSel]}
+                      onPress={() => toggleInterestedIn(item.value)}
+                    >
+                      <Text style={[s.chipCardText, sel && s.chipCardTextSel]}>
+                        {item.label}
+                      </Text>
+                      {sel && <Check size={14} color={Colors.accent.copper} />}
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </View>
+          </>
+        ) : null}
 
         <TouchableOpacity style={s.submitBtn} onPress={handleCheckIn} disabled={loading}>
           {loading ? (
@@ -206,6 +349,36 @@ export default function EventCheckinScreen() {
 
 const s = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background.black },
+  center: {
+    flex: 1,
+    backgroundColor: Colors.background.black,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: Spacing.md,
+  },
+  lockedCard: {
+    width: '100%',
+    maxWidth: 420,
+    backgroundColor: Colors.background.darkSteel,
+    borderWidth: 1,
+    borderColor: Colors.accent.crimson,
+    borderRadius: BorderRadius.md,
+    padding: Spacing.lg,
+    alignItems: 'center',
+    gap: 12,
+  },
+  lockedTitle: {
+    fontSize: 17,
+    fontWeight: '800',
+    color: Colors.text.primary,
+    textAlign: 'center',
+  },
+  lockedDesc: {
+    fontSize: 13,
+    color: Colors.text.secondary,
+    textAlign: 'center',
+    lineHeight: 19,
+  },
   scroll: { padding: Spacing.md, paddingBottom: Spacing.xl, gap: Spacing.md },
   headerBox: {
     backgroundColor: Colors.background.darkSteel,
@@ -218,7 +391,7 @@ const s = StyleSheet.create({
     gap: 10,
   },
   headerTitle: { fontSize: 13, fontWeight: '800', color: Colors.accent.copper },
-  headerSub: { fontSize: 11, color: Colors.text.secondary },
+  headerSub: { fontSize: 12, color: Colors.text.secondary, marginTop: 2 },
   errBox: {
     backgroundColor: 'rgba(217, 56, 58, 0.15)',
     borderColor: Colors.accent.crimson,
@@ -235,7 +408,12 @@ const s = StyleSheet.create({
     padding: Spacing.md,
     gap: 8,
   },
-  cardTitle: { fontSize: 12, fontWeight: '800', color: Colors.text.primary, textTransform: 'uppercase' },
+  cardTitle: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: Colors.text.primary,
+    textTransform: 'uppercase',
+  },
   pinInput: {
     backgroundColor: Colors.background.inputBg,
     borderWidth: 1,
@@ -274,9 +452,11 @@ const s = StyleSheet.create({
   chipCardText: { color: Colors.text.secondary, fontSize: 13, fontWeight: '600' },
   chipCardTextSel: { color: Colors.accent.copper, fontWeight: '700' },
   submitBtn: {
+    width: '100%',
     backgroundColor: Colors.accent.copper,
     borderRadius: BorderRadius.md,
     paddingVertical: 14,
+    paddingHorizontal: 16,
     alignItems: 'center',
   },
   submitBtnText: { color: Colors.text.primary, fontWeight: '800', fontSize: 15 },

@@ -1,20 +1,91 @@
-import React, { useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, ScrollView, StyleSheet, SafeAreaView } from 'react-native';
-import { useRouter } from 'expo-router';
-import { RefreshCw, ArrowRight, Users, Check } from 'lucide-react-native';
+import React, { useEffect, useState } from 'react';
+import {
+  ActivityIndicator,
+  View,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  ScrollView,
+  StyleSheet,
+  SafeAreaView,
+} from 'react-native';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { RefreshCw, ArrowRight, Users, Check, User } from 'lucide-react-native';
 import { Colors, Typography, Spacing, BorderRadius } from '@/constants/theme';
 import { useUser, PlayStyleType } from '@/context/UserContext';
+import { AttendeeBucketType, GenderType } from '@/src/types/swingset';
 
-const PLAY_STYLES: PlayStyleType[] = ['Play Together as a Unit', 'Mingle Separately with Check-Ins'];
+const PLAY_STYLES: PlayStyleType[] = [
+  'Play Together as a Unit',
+  'Mingle Separately with Check-Ins',
+];
+
+const WHO_OPTIONS: { label: string; value: AttendeeBucketType }[] = [
+  { label: 'Single', value: 'single' },
+  { label: 'Couple', value: 'couple' },
+  { label: 'Group', value: 'group' },
+];
+
+const GENDER_OPTIONS: { label: string; value: GenderType }[] = [
+  { label: 'Man', value: 'man' },
+  { label: 'Woman', value: 'woman' },
+  { label: 'Non-Binary', value: 'non_binary' },
+];
+
+function firstParam(val?: string | string[]): string | undefined {
+  if (!val) return undefined;
+  return Array.isArray(val) ? val[0] : val;
+}
 
 export default function Step2PartnerScreen() {
   const router = useRouter();
-  const { profile, updatePartner, generatePartnerCode } = useUser();
-  const isCouple = profile.identity.whoYouAre === 'couple';
+  const params = useLocalSearchParams<{
+    returnEventId?: string | string[];
+    inviteCode?: string | string[];
+  }>();
+  const returnEventId = firstParam(params.returnEventId);
+  const inviteCode = firstParam(params.inviteCode);
+
+  const { profile, isLoadingProfile, updateIdentity, updatePartner, generatePartnerCode } =
+    useUser();
+
+  const [whoYouAre, setWhoYouAre] = useState<AttendeeBucketType>(
+    () => (profile.identity.whoYouAre as AttendeeBucketType) || 'single'
+  );
+  const [gender, setGender] = useState<GenderType>(
+    () => profile.identity.gender || 'man'
+  );
   const [enteredCode, setEnteredCode] = useState(() => profile.partner.enteredCode || '');
-  const [playStyle, setPlayStyle] = useState<PlayStyleType>(() => profile.partner.playStyle || 'Play Together as a Unit');
+  const [playStyle, setPlayStyle] = useState<PlayStyleType>(
+    () => profile.partner.playStyle || 'Play Together as a Unit'
+  );
   const [isLinked, setIsLinked] = useState(() => profile.partner.isLinked || false);
   const [linkMsg, setLinkMsg] = useState('');
+
+  useEffect(() => {
+    if (!isLoadingProfile && !profile.swingsetOptedIn) {
+      router.replace('/(tabs)' as any);
+    }
+  }, [isLoadingProfile, profile.swingsetOptedIn, router]);
+
+  useEffect(() => {
+    if (profile.identity.whoYouAre) {
+      setWhoYouAre(profile.identity.whoYouAre as AttendeeBucketType);
+    }
+    if (profile.identity.gender) {
+      setGender(profile.identity.gender);
+    }
+  }, [profile.identity.whoYouAre, profile.identity.gender]);
+
+  if (isLoadingProfile || !profile.swingsetOptedIn) {
+    return (
+      <SafeAreaView style={s.center}>
+        <ActivityIndicator size="large" color={Colors.accent.copper} />
+      </SafeAreaView>
+    );
+  }
+
+  const isCouple = whoYouAre === 'couple';
 
   const handleLink = () => {
     if (enteredCode.length < 4) return setLinkMsg('Please enter a valid 4-digit code.');
@@ -40,24 +111,84 @@ export default function Step2PartnerScreen() {
   };
 
   const handleNext = () => {
+    updateIdentity({ whoYouAre, gender });
     updatePartner({ enteredCode, isLinked, playStyle });
-    router.push('/(onboarding)/step3-preferences' as any);
+    router.push({
+      pathname: '/(onboarding)/step3-preferences',
+      params: {
+        ...(returnEventId ? { returnEventId } : {}),
+        ...(inviteCode ? { inviteCode } : {}),
+      },
+    } as any);
   };
 
   return (
     <SafeAreaView style={s.container}>
-      <ScrollView automaticallyAdjustKeyboardInsets={true} contentContainerStyle={s.scroll} keyboardShouldPersistTaps="handled">
-        <View style={s.badge}><Text style={s.badgeText}>STEP 2 OF 3</Text></View>
-        <View style={s.barBg}><View style={[s.barFill, { width: '66%' }]} /></View>
-        <Text style={Typography.header}>Partner Link & Play Mode</Text>
+      <ScrollView
+        automaticallyAdjustKeyboardInsets={true}
+        contentContainerStyle={s.scroll}
+        keyboardShouldPersistTaps="handled"
+      >
+        <View style={s.badge}>
+          <Text style={s.badgeText}>SWINGSET SETUP • STEP 1 OF 2</Text>
+        </View>
+        <View style={s.barBg}>
+          <View style={[s.barFill, { width: '50%' }]} />
+        </View>
+        <Text style={Typography.header}>SwingSet Profile & Partner Link</Text>
         <Text style={[Typography.subtitle, { marginBottom: Spacing.md }]}>
-          {isCouple ? 'Connect profile with your partner for duo quests.' : 'Optional partner link or group play.'}
+          {isCouple
+            ? 'Set your profile details and connect with your partner for duo quests.'
+            : 'Set your SwingSet profile details and optional partner link.'}
         </Text>
+
+        {/* Who You Are */}
+        <View style={s.group}>
+          <Text style={s.label}>How Are You Attending? *</Text>
+          <View style={s.chipGrid}>
+            {WHO_OPTIONS.map((item) => {
+              const sel = whoYouAre === item.value;
+              return (
+                <TouchableOpacity
+                  key={item.value}
+                  style={[s.chipCard, sel && s.chipCardSel]}
+                  onPress={() => setWhoYouAre(item.value)}
+                >
+                  <User size={14} color={sel ? Colors.accent.copper : Colors.text.secondary} />
+                  <Text style={[s.chipText, sel && s.chipTextSel]}>{item.label}</Text>
+                  {sel && <Check size={14} color={Colors.accent.copper} />}
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </View>
+
+        {/* Gender */}
+        <View style={s.group}>
+          <Text style={s.label}>Your Gender *</Text>
+          <View style={s.chipGrid}>
+            {GENDER_OPTIONS.map((item) => {
+              const sel = gender === item.value;
+              return (
+                <TouchableOpacity
+                  key={item.value}
+                  style={[s.chipCard, sel && s.chipCardSel]}
+                  onPress={() => setGender(item.value)}
+                >
+                  <Text style={[s.chipText, sel && s.chipTextSel]}>{item.label}</Text>
+                  {sel && <Check size={14} color={Colors.accent.copper} />}
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </View>
 
         {/* Share your random code card */}
         <View style={s.card}>
           <Text style={s.cardTitle}>Your Random 4-Digit Partner Code</Text>
-          <Text style={s.cardSub}>Share this code with your partner so they can link with you.</Text>
+          <Text style={s.cardSub}>
+            Share this code with your partner so they can link with you.
+          </Text>
           <View style={s.codeRow}>
             <Text style={s.codeText}>{profile.partner.linkCode}</Text>
             <TouchableOpacity style={s.regenBtn} onPress={generatePartnerCode}>
@@ -70,7 +201,9 @@ export default function Step2PartnerScreen() {
         {/* Enter partner's code card */}
         <View style={s.card}>
           <Text style={s.cardTitle}>Enter Partner's 4-Digit Code</Text>
-          <Text style={s.cardSub}>Alternatively, enter your partner's code below to connect profiles.</Text>
+          <Text style={s.cardSub}>
+            Alternatively, enter your partner's code below to connect profiles.
+          </Text>
           <View style={s.inputRow}>
             <TextInput
               style={s.codeInput}
@@ -109,9 +242,20 @@ export default function Step2PartnerScreen() {
                 onPress={() => setPlayStyle(style)}
               >
                 <View style={s.toggleRow}>
-                  <Users size={16} color={sel ? Colors.accent.copper : Colors.border.brushedSteel} />
-                  <Text style={[s.toggleTitle, sel && { color: Colors.accent.copper }]}>{style}</Text>
-                  {sel && <Check size={14} color={Colors.accent.copper} style={{ marginLeft: 'auto' }} />}
+                  <Users
+                    size={16}
+                    color={sel ? Colors.accent.copper : Colors.border.brushedSteel}
+                  />
+                  <Text style={[s.toggleTitle, sel && { color: Colors.accent.copper }]}>
+                    {style}
+                  </Text>
+                  {sel && (
+                    <Check
+                      size={14}
+                      color={Colors.accent.copper}
+                      style={{ marginLeft: 'auto' }}
+                    />
+                  )}
                 </View>
               </TouchableOpacity>
             );
@@ -119,7 +263,7 @@ export default function Step2PartnerScreen() {
         </View>
 
         <TouchableOpacity style={s.primaryBtn} onPress={handleNext}>
-          <Text style={s.btnText}>Continue to Preferences</Text>
+          <Text style={s.btnText}>Continue to Preferences & Contact Vault</Text>
           <ArrowRight size={18} color="#FFF" style={{ marginLeft: 6 }} />
         </TouchableOpacity>
 
@@ -135,34 +279,147 @@ export default function Step2PartnerScreen() {
 
 const s = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background.black },
+  center: {
+    flex: 1,
+    backgroundColor: Colors.background.black,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   scroll: { padding: Spacing.md, paddingBottom: 140 },
-  badge: { alignSelf: 'flex-start', backgroundColor: Colors.background.darkSteel, borderWidth: 1, borderColor: Colors.border.steelGray, borderRadius: BorderRadius.sm, paddingHorizontal: 8, paddingVertical: 3, marginBottom: 6 },
+  badge: {
+    alignSelf: 'flex-start',
+    backgroundColor: Colors.background.darkSteel,
+    borderWidth: 1,
+    borderColor: Colors.border.steelGray,
+    borderRadius: BorderRadius.sm,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    marginBottom: 6,
+  },
   badgeText: { color: Colors.accent.copper, fontSize: 10, fontWeight: '800' },
-  barBg: { height: 4, backgroundColor: Colors.border.steelGray, borderRadius: 2, marginBottom: Spacing.md },
+  barBg: {
+    height: 4,
+    backgroundColor: Colors.border.steelGray,
+    borderRadius: 2,
+    marginBottom: Spacing.md,
+  },
   barFill: { height: '100%', backgroundColor: Colors.accent.copper, borderRadius: 2 },
-  card: { backgroundColor: Colors.background.darkSteel, borderWidth: 1, borderColor: Colors.border.steelGray, borderRadius: BorderRadius.md, padding: Spacing.md, marginBottom: Spacing.md },
+  chipGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  chipCard: {
+    backgroundColor: Colors.background.darkSteel,
+    borderWidth: 1,
+    borderColor: Colors.border.steelGray,
+    borderRadius: BorderRadius.md,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  chipCardSel: { borderColor: Colors.accent.copper, backgroundColor: '#231B18' },
+  chipText: { color: Colors.text.secondary, fontSize: 13, fontWeight: '600' },
+  chipTextSel: { color: Colors.accent.copper, fontWeight: '700' },
+  card: {
+    backgroundColor: Colors.background.darkSteel,
+    borderWidth: 1,
+    borderColor: Colors.border.steelGray,
+    borderRadius: BorderRadius.md,
+    padding: Spacing.md,
+    marginBottom: Spacing.md,
+  },
   cardTitle: { fontSize: 13, fontWeight: '700', color: Colors.text.primary, marginBottom: 2 },
   cardSub: { fontSize: 11, color: Colors.text.secondary, marginBottom: 8 },
-  codeRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: Colors.background.inputBg, borderWidth: 1, borderColor: Colors.border.steelGray, borderRadius: BorderRadius.md, paddingHorizontal: 16, paddingVertical: 8 },
+  codeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: Colors.background.inputBg,
+    borderWidth: 1,
+    borderColor: Colors.border.steelGray,
+    borderRadius: BorderRadius.md,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+  },
   codeText: { fontSize: 22, fontWeight: '800', letterSpacing: 4, color: Colors.accent.copper },
-  regenBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: Colors.background.darkSteel, borderWidth: 1, borderColor: Colors.accent.copper, paddingHorizontal: 10, paddingVertical: 6, borderRadius: BorderRadius.sm },
+  regenBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: Colors.background.darkSteel,
+    borderWidth: 1,
+    borderColor: Colors.accent.copper,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: BorderRadius.sm,
+  },
   regenText: { color: Colors.accent.copper, fontSize: 11, fontWeight: '700' },
   inputRow: { flexDirection: 'row', gap: 8 },
-  codeInput: { flex: 1, backgroundColor: Colors.background.inputBg, borderWidth: 1, borderColor: Colors.border.steelGray, borderRadius: BorderRadius.md, paddingHorizontal: 12, paddingVertical: 8, fontSize: 15, fontWeight: '700', color: Colors.text.primary },
-  linkBtn: { backgroundColor: Colors.background.card, borderWidth: 1, borderColor: Colors.accent.copper, borderRadius: BorderRadius.md, paddingHorizontal: 16, justifyContent: 'center' },
+  codeInput: {
+    flex: 1,
+    backgroundColor: Colors.background.inputBg,
+    borderWidth: 1,
+    borderColor: Colors.border.steelGray,
+    borderRadius: BorderRadius.md,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    fontSize: 15,
+    fontWeight: '700',
+    color: Colors.text.primary,
+  },
+  linkBtn: {
+    backgroundColor: Colors.background.card,
+    borderWidth: 1,
+    borderColor: Colors.accent.copper,
+    borderRadius: BorderRadius.md,
+    paddingHorizontal: 16,
+    justifyContent: 'center',
+  },
   linkBtnText: { color: Colors.accent.copper, fontWeight: '800', fontSize: 13 },
-  unlinkBtn: { backgroundColor: 'rgba(217, 56, 58, 0.15)', borderWidth: 1, borderColor: Colors.accent.crimson, borderRadius: BorderRadius.md, paddingHorizontal: 16, justifyContent: 'center' },
+  unlinkBtn: {
+    backgroundColor: 'rgba(217, 56, 58, 0.15)',
+    borderWidth: 1,
+    borderColor: Colors.accent.crimson,
+    borderRadius: BorderRadius.md,
+    paddingHorizontal: 16,
+    justifyContent: 'center',
+  },
   unlinkBtnText: { color: Colors.accent.crimson, fontWeight: '800', fontSize: 13 },
   msgOk: { color: Colors.accent.emerald, fontWeight: '700', fontSize: 12, marginTop: 6 },
   msgErr: { color: Colors.accent.crimson, fontWeight: '700', fontSize: 12, marginTop: 6 },
   group: { marginBottom: Spacing.md },
-  label: { fontSize: 12, fontWeight: '800', color: Colors.text.primary, marginBottom: 6, textTransform: 'uppercase' },
-  toggleCard: { backgroundColor: Colors.background.darkSteel, borderWidth: 1, borderColor: Colors.border.steelGray, borderRadius: BorderRadius.md, padding: 12, marginBottom: 8 },
+  label: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: Colors.text.primary,
+    marginBottom: 6,
+    textTransform: 'uppercase',
+  },
+  toggleCard: {
+    backgroundColor: Colors.background.darkSteel,
+    borderWidth: 1,
+    borderColor: Colors.border.steelGray,
+    borderRadius: BorderRadius.md,
+    padding: 12,
+    marginBottom: 8,
+  },
   toggleCardSel: { borderColor: Colors.accent.copper, backgroundColor: '#231B18' },
   toggleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   toggleTitle: { fontSize: 13, fontWeight: '700', color: Colors.text.primary },
-  primaryBtn: { backgroundColor: Colors.accent.copper, borderRadius: BorderRadius.md, paddingVertical: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginTop: Spacing.sm },
+  primaryBtn: {
+    backgroundColor: Colors.accent.copper,
+    borderRadius: BorderRadius.md,
+    paddingVertical: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: Spacing.sm,
+  },
   btnText: { color: Colors.text.primary, fontSize: 15, fontWeight: '800' },
   skipBtn: { paddingVertical: 12, alignItems: 'center' },
-  skipBtnText: { color: Colors.text.secondary, fontSize: 12, fontWeight: '600', textDecorationLine: 'underline' },
+  skipBtnText: {
+    color: Colors.text.secondary,
+    fontSize: 12,
+    fontWeight: '600',
+    textDecorationLine: 'underline',
+  },
 });

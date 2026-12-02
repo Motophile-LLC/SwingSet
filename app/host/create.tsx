@@ -21,10 +21,9 @@ import {
   ShieldAlert,
 } from 'lucide-react-native';
 import { BorderRadius, Colors, Spacing } from '@/constants/theme';
+import { useUser } from '@/context/UserContext';
 import { supabase } from '@/src/lib/supabase';
-import { EVENT_CATEGORIES, EventCategory } from '@/app/(tabs)/locations';
-
-const CREATE_CATEGORIES = EVENT_CATEGORIES.filter((c): c is EventCategory => c !== 'All');
+import { MAINSTREAM_EVENT_CATEGORIES, EventCategory } from '@/app/(tabs)/locations';
 
 type HostTierChoice = 'tier_1' | 'tier_2';
 
@@ -43,6 +42,7 @@ function generateInviteCode(): string {
 
 export default function HostCreateEventScreen() {
   const router = useRouter();
+  const { profile } = useUser();
 
   // Step 1: Public vs. Private
   const [isPublic, setIsPublic] = useState<boolean>(false);
@@ -62,13 +62,28 @@ export default function HostCreateEventScreen() {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
+  const availableCategories: EventCategory[] = profile.swingsetOptedIn
+    ? [...MAINSTREAM_EVENT_CATEGORIES, 'Lifestyle']
+    : MAINSTREAM_EVENT_CATEGORIES;
+
   const isLifestyle = category === 'Lifestyle';
+  const effectiveIsPublic = isLifestyle ? false : isPublic;
   const isTrivia = category === 'Trivia Night';
   const isMultiLocation = hostTier === 'tier_2';
 
+  const handleSelectCategory = (cat: EventCategory) => {
+    setCategory(cat);
+    if (cat === 'Lifestyle') {
+      setIsPublic(false);
+    }
+  };
+
   const handleCreateEvent = async () => {
+    if (isLifestyle && !profile.swingsetOptedIn) {
+      return setErrorMsg('SwingSet access is required to host Lifestyle events.');
+    }
     if (!title.trim()) return setErrorMsg('Please enter an event title.');
-    if (isPublic && !venueAddress.trim()) {
+    if (effectiveIsPublic && !venueAddress.trim()) {
       return setErrorMsg('Public events in Nearby require a venue address so attendees know where to go.');
     }
     if (doorPin.trim().length !== 6) return setErrorMsg('Door PIN must be 6 digits.');
@@ -108,7 +123,7 @@ export default function HostCreateEventScreen() {
       const basePayload = {
         owner_id: uid,
         title: title.trim(),
-        description: description.trim() || `SwingSet ${category} Event`,
+        description: description.trim() || `${isLifestyle ? 'SwingSet ' : ''}${category} Event`,
         dress_code: dressCode.trim(),
         is_lifestyle: isLifestyle,
         status: 'active' as const,
@@ -120,7 +135,7 @@ export default function HostCreateEventScreen() {
 
       const extendedPayload = {
         ...basePayload,
-        is_public: isPublic,
+        is_public: effectiveIsPublic,
         category,
         venue_name: venueName.trim() || null,
         venue_address: venueAddress.trim() || null,
@@ -181,7 +196,7 @@ export default function HostCreateEventScreen() {
       setLoading(false);
       Alert.alert(
         'Event Created!',
-        `${isPublic ? 'Public (Nearby)' : 'Private (Invite-Only)'} • ${category}\nInvite Code: ${newEv.invite_code} | Door PIN: ${newEv.checkin_pin_6}`
+        `${effectiveIsPublic ? 'Public (Nearby)' : 'Private (Invite-Only)'} • ${category}\nInvite Code: ${newEv.invite_code} | Door PIN: ${newEv.checkin_pin_6}`
       );
       router.replace(`/event/${newEv.id}` as any);
     } catch (e: any) {
@@ -218,21 +233,36 @@ export default function HostCreateEventScreen() {
           <Text style={s.label}>1. Event Visibility *</Text>
           <View style={s.choiceRow}>
             <TouchableOpacity
-              style={[s.choiceCard, isPublic && s.choiceCardActive]}
+              style={[
+                s.choiceCard,
+                effectiveIsPublic && s.choiceCardActive,
+                isLifestyle && { opacity: 0.45 },
+              ]}
+              disabled={isLifestyle}
               onPress={() => setIsPublic(true)}
             >
-              <Globe size={18} color={isPublic ? Colors.accent.copper : Colors.text.secondary} />
-              <Text style={[s.choiceTitle, isPublic && s.choiceTitleActive]}>Public</Text>
-              <Text style={s.choiceDesc}>Listed in Nearby with address. Join at venue via code/tap.</Text>
+              <Globe
+                size={18}
+                color={effectiveIsPublic ? Colors.accent.copper : Colors.text.secondary}
+              />
+              <Text style={[s.choiceTitle, effectiveIsPublic && s.choiceTitleActive]}>Public</Text>
+              <Text style={s.choiceDesc}>
+                {isLifestyle
+                  ? 'Not available for Lifestyle events — always Private & Invite-Only.'
+                  : 'Listed in Nearby with address. Join at venue via code/tap.'}
+              </Text>
             </TouchableOpacity>
 
             <TouchableOpacity
-              style={[s.choiceCard, !isPublic && s.choiceCardActive]}
+              style={[s.choiceCard, !effectiveIsPublic && s.choiceCardActive]}
               onPress={() => setIsPublic(false)}
             >
-              <Lock size={18} color={!isPublic ? Colors.accent.copper : Colors.text.secondary} />
-              <Text style={[s.choiceTitle, !isPublic && s.choiceTitleActive]}>Private</Text>
-              <Text style={s.choiceDesc}>Hidden from Nearby. Invite-only via link, code, or NFC.</Text>
+              <Lock
+                size={18}
+                color={!effectiveIsPublic ? Colors.accent.copper : Colors.text.secondary}
+              />
+              <Text style={[s.choiceTitle, !effectiveIsPublic && s.choiceTitleActive]}>Private</Text>
+              <Text style={s.choiceDesc}>Hidden from Nearby. Invite-only via link, code, or email.</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -241,7 +271,7 @@ export default function HostCreateEventScreen() {
         <View style={s.card}>
           <Text style={s.label}>2. Event Vibe / Category *</Text>
           <View style={s.pillWrap}>
-            {CREATE_CATEGORIES.map((cat) => {
+            {availableCategories.map((cat) => {
               const active = category === cat;
               const isLife = cat === 'Lifestyle';
               return (
@@ -251,7 +281,7 @@ export default function HostCreateEventScreen() {
                     s.pill,
                     active && (isLife ? s.pillLifestyleActive : s.pillActive),
                   ]}
-                  onPress={() => setCategory(cat)}
+                  onPress={() => handleSelectCategory(cat)}
                 >
                   <Text style={[s.pillText, active && s.pillTextActive]}>{cat}</Text>
                 </TouchableOpacity>
@@ -263,7 +293,7 @@ export default function HostCreateEventScreen() {
             <View style={s.badgeInfo}>
               <ShieldAlert size={14} color="#FFB4C2" />
               <Text style={s.badgeInfoText}>
-                Clearly badged as Lifestyle in Nearby so attendees know the vibe upfront.
+                Private, invitation-only SwingSet event. Hidden from Nearby — invite guests via Invite Code, Invite Link, or Email Invites inside the Event Studio.
               </Text>
             </View>
           ) : null}
@@ -323,7 +353,7 @@ export default function HostCreateEventScreen() {
           />
 
           <Text style={[s.subLabel, { marginTop: 6 }]}>
-            Venue Address {isPublic ? '*' : '(Optional for Private)'}
+            Venue Address {effectiveIsPublic ? '*' : '(Optional for Private)'}
           </Text>
           <TextInput
             style={s.input}
@@ -397,7 +427,7 @@ export default function HostCreateEventScreen() {
             <ActivityIndicator color="#FFF" />
           ) : (
             <Text style={s.submitBtnText}>
-              Create {isPublic ? 'Public' : 'Private'} Event & Launch Studio
+              Create {effectiveIsPublic ? 'Public' : 'Private'} Event & Launch Studio
             </Text>
           )}
         </TouchableOpacity>

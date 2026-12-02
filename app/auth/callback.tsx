@@ -5,6 +5,7 @@ import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
 import { Colors } from '@/constants/theme';
 import { useUser } from '@/context/UserContext';
+import { consumePendingInviteCode } from '@/src/lib/inviteLinks';
 import { extractAuthParam, supabase } from '@/src/lib/supabase';
 
 WebBrowser.maybeCompleteAuthSession();
@@ -72,7 +73,13 @@ export default function AuthCallbackScreen() {
           if (!active) return;
           const isComplete = Boolean(row?.onboarding_completed && row?.default_display_name?.trim());
           if (isComplete) {
-            router.replace('/(tabs)' as any);
+            const pendingCode = await consumePendingInviteCode();
+            if (!active) return;
+            if (pendingCode) {
+              router.replace(`/invite/${encodeURIComponent(pendingCode)}` as any);
+            } else {
+              router.replace('/(tabs)' as any);
+            }
           } else {
             router.replace('/(onboarding)/step1-identity' as any);
           }
@@ -90,7 +97,17 @@ export default function AuthCallbackScreen() {
               const isComplete = Boolean(
                 row?.onboarding_completed && row?.default_display_name?.trim()
               );
-              router.replace((isComplete ? '/(tabs)' : '/(onboarding)/step1-identity') as any);
+              if (isComplete) {
+                const pendingCode = await consumePendingInviteCode();
+                if (!active) return;
+                router.replace(
+                  (pendingCode
+                    ? `/invite/${encodeURIComponent(pendingCode)}`
+                    : '/(tabs)') as any
+                );
+              } else {
+                router.replace('/(onboarding)/step1-identity' as any);
+              }
             } else {
               router.replace('/(auth)/login' as any);
             }

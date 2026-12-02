@@ -53,7 +53,7 @@ function generateShortCode3(): string {
 }
 
 function generateEphemeralBleId(): string {
-  return `SS-${Math.random().toString(36).substring(2, 10).toUpperCase()}`;
+  return `LV-${Math.random().toString(36).substring(2, 10).toUpperCase()}`;
 }
 
 function isAttendeeTargeted(attendee: EventAttendee, target: AudienceBucket): boolean {
@@ -86,7 +86,7 @@ export class CatalystGameEngine {
       this.supabase.removeChannel(this.channel);
     }
 
-    this.channel = this.supabase.channel(`swingset:event:${eventId}`, {
+    this.channel = this.supabase.channel(`ludivic:event:${eventId}`, {
       config: {
         broadcast: { self: true, ack: true },
       },

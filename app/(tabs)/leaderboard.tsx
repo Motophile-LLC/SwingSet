@@ -128,16 +128,15 @@ export default function LittleBlackBookScreen() {
             <View style={s.gateIconCircle}>
               <Lock size={26} color={Colors.accent.crimson} />
             </View>
-            <Text style={s.gateTitle}>Little Black Book Is Inside SwingSet</Text>
+            <Text style={s.gateTitle}>Invitation Only</Text>
             <Text style={s.gateDesc}>
-              Your private mutual-contact vault and tap connections are isolated inside the SwingSet Lifestyle space. Accept the SwingSet Code of Conduct to unlock access.
+              The Little Black Book is reserved for guests invited to a private Lifestyle event.
             </Text>
             <TouchableOpacity
               style={s.gateBtn}
-              onPress={() => router.push('/swingset-gate' as any)}
+              onPress={() => router.replace('/(tabs)' as any)}
             >
-              <ShieldCheck size={17} color="#FFFFFF" />
-              <Text style={s.gateBtnText}>Open SwingSet Gate</Text>
+              <Text style={s.gateBtnText}>Return to Event Hub</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -237,7 +236,7 @@ export default function LittleBlackBookScreen() {
                     <View style={{ flex: 1 }}>
                       <Text style={s.contactName}>{contact.display_name}</Text>
                       <Text style={s.contactEvent}>
-                        Met at {contact.event_title || 'SwingSet Event'}
+                        Met at {contact.event_title || 'Ludivic Event'}
                       </Text>
                     </View>
                     <View style={s.unlockedBadge}>

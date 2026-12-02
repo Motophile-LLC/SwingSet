@@ -13,10 +13,13 @@ import {
 import { useFocusEffect, useRouter } from 'expo-router';
 import { CalendarPlus, KeyRound, Radio, Sparkles, Trash2 } from 'lucide-react-native';
 import { BorderRadius, Colors, Spacing } from '@/constants/theme';
+import { useUser } from '@/context/UserContext';
 import { supabase } from '@/src/lib/supabase';
+import { EventLookupResult } from '@/src/types/swingset';
 
 export default function HostDeckScreen() {
   const router = useRouter();
+  const { profile, refreshProfileFromSupabase } = useUser();
   const [loading, setLoading] = useState(true);
   const [myEvents, setMyEvents] = useState<any[]>([]);
   const [joinInviteCode, setJoinInviteCode] = useState('');
@@ -74,18 +77,50 @@ export default function HostDeckScreen() {
     const code = joinInviteCode.trim().toUpperCase();
     if (!code) return;
 
-    const { data: ev, error } = await supabase
-      .from('events')
-      .select('id')
-      .eq('invite_code', code)
-      .maybeSingle();
+    const profileRow = await refreshProfileFromSupabase();
+    const { data, error } = await supabase.rpc('lookup_event_by_code', {
+      p_code: code,
+    });
 
+    const ev = (data as EventLookupResult | null) ?? null;
     if (error || !ev) {
-      Alert.alert('Invalid Invite Code', 'No active SwingSet event found with that code.');
+      Alert.alert('Invalid Invite Code', 'No active event found with that code.');
       return;
     }
 
-    router.push(`/event/${ev.id}/checkin` as any);
+    if (ev.is_host || ev.already_checked_in) {
+      router.push(`/event/${ev.event_id}` as any);
+      return;
+    }
+
+    const optedIn = Boolean(profileRow?.swingset_opted_in || profile.swingsetOptedIn);
+    if (ev.is_lifestyle && !optedIn) {
+      router.push({
+        pathname: '/swingset-gate',
+        params: {
+          eventId: ev.event_id,
+          inviteCode: ev.invite_code || code,
+          eventTitle: ev.title,
+        },
+      } as any);
+      return;
+    }
+
+    if (!ev.is_public && !ev.has_valid_invite) {
+      Alert.alert(
+        'Invitation Required',
+        'Private events require an Invite Code or host email invitation.'
+      );
+      return;
+    }
+
+    router.push({
+      pathname: '/event/[id]/checkin',
+      params: {
+        id: ev.event_id,
+        ...(ev.invite_code ? { inviteCode: ev.invite_code } : {}),
+      },
+    } as any);
   };
 
   return (
@@ -94,7 +129,7 @@ export default function HostDeckScreen() {
         <View style={s.hostHeader}>
           <Radio size={20} color={Colors.accent.copper} />
           <View style={{ flex: 1 }}>
-            <Text style={s.hostTitle}>SWINGSET EVENT STUDIO</Text>
+            <Text style={s.hostTitle}>LUDIVIC EVENT STUDIO</Text>
             <Text style={s.hostSub}>Create timeline events & run live Catalyst rounds</Text>
           </View>
         </View>

@@ -4,7 +4,7 @@
 Lock the product identity, tone, audience, boundaries, and event-level scope.
 
 ## Locked decisions
-- App name: **SwingSet**
+- App name: **Ludivic** (tagline: *"Your community, in play."*; **SwingSet** reserved as the invitation-only Lifestyle section)
 - Default attendee language: **attendees**
 - Tone: **premium and exclusive**
 - Audience: **hosts and attendees equally**

@@ -33,10 +33,17 @@ import { useGame } from '@/context/GameContext';
 import { supabase } from '@/src/lib/supabase';
 import { SubscriptionTier } from '@/src/types/swingset';
 
-const TIER_OPTIONS: { tier: SubscriptionTier; label: string; desc: string }[] = [
+const MAINSTREAM_TIER_OPTIONS: { tier: SubscriptionTier; label: string; desc: string }[] = [
+  { tier: 'free', label: 'Free Guest', desc: 'Standard event access & live games' },
+  { tier: 'plus', label: 'Plus Member', desc: 'Extra game perks & neighborhood event features' },
+  { tier: 'vip', label: 'VIP Member', desc: 'Priority event perks & VIP host features' },
+  { tier: 'host_pro', label: 'Host Pro', desc: 'Create unlimited multi-round events & live studio' },
+];
+
+const SWINGSET_TIER_OPTIONS: { tier: SubscriptionTier; label: string; desc: string }[] = [
   { tier: 'free', label: 'Free Guest', desc: 'Standard event access & recent taps' },
-  { tier: 'plus', label: 'SwingSet Plus', desc: 'Unlimited Little Black Book & custom contact fields' },
-  { tier: 'vip', label: 'VIP Member', desc: 'Priority duo matchmaking & full vault unlock' },
+  { tier: 'plus', label: 'Plus Member', desc: 'Unlimited saved contacts & custom contact fields' },
+  { tier: 'vip', label: 'VIP Member', desc: 'Priority matchmaking & full vault unlock' },
   { tier: 'host_pro', label: 'Host Pro', desc: 'Create unlimited multi-round events & live studio' },
 ];
 
@@ -54,6 +61,7 @@ export default function ProfileTabScreen() {
     lockSession,
   } = useUser();
   const { resetGameData } = useGame();
+  const tierOptions = profile.swingsetOptedIn ? SWINGSET_TIER_OPTIONS : MAINSTREAM_TIER_OPTIONS;
 
   const [isEditingName, setIsEditingName] = useState(false);
   const [editName, setEditName] = useState(() => profile.identity.displayName || '');
@@ -263,12 +271,21 @@ export default function ProfileTabScreen() {
               </Text>
             ) : null}
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
-              <View style={s.badgeTag}>
-                <Text style={s.badgeTagText}>{(profile.identity.whoYouAre || 'single').toUpperCase()}</Text>
-              </View>
-              <View style={s.badgeTag}>
-                <Text style={s.badgeTagText}>{(profile.identity.gender || 'man').toUpperCase()}</Text>
-              </View>
+              {profile.swingsetOptedIn ? (
+                <>
+                  <View style={s.badgeTag}>
+                    <Text style={s.badgeTagText}>{(profile.identity.whoYouAre || 'single').toUpperCase()}</Text>
+                  </View>
+                  <View style={s.badgeTag}>
+                    <Text style={s.badgeTagText}>{(profile.identity.gender || 'man').toUpperCase()}</Text>
+                  </View>
+                </>
+              ) : null}
+              {profile.identity.homeCity ? (
+                <View style={s.badgeTag}>
+                  <Text style={s.badgeTagText}>{profile.identity.homeCity.toUpperCase()}</Text>
+                </View>
+              ) : null}
               <View style={[s.badgeTag, s.tierBadgeTag]}>
                 <Crown size={11} color={Colors.accent.emerald} />
                 <Text style={s.tierBadgeText}>{(profile.membership.tier || 'free').toUpperCase()}</Text>
@@ -277,89 +294,87 @@ export default function ProfileTabScreen() {
           </View>
         </View>
 
-        {/* My Contact Vault (For Mutual Little Black Book Exchanges) */}
-        <View style={s.card}>
-          <View style={s.rowGap}>
-            <ShieldCheck size={16} color={Colors.accent.copper} />
-            <Text style={s.cardHeader}>MY PRIVATE CONTACT VAULT (LITTLE BLACK BOOK)</Text>
-          </View>
-          <Text style={s.vaultDesc}>
-            Saved to your static profile. Strictly private — only shared when you and someone you tapped in a game mutually accept a contact exchange.
-          </Text>
-
-          <View style={s.vaultFieldRow}>
-            <Phone size={15} color={Colors.accent.copper} />
-            <TextInput
-              style={s.vaultInput}
-              placeholder="Phone Number (e.g. 615-555-0199)"
-              placeholderTextColor={Colors.text.muted}
-              value={phone}
-              onChangeText={setPhone}
-              keyboardType="phone-pad"
-            />
-          </View>
-
-          <View style={s.vaultFieldRow}>
-            <Mail size={15} color={Colors.accent.copper} />
-            <TextInput
-              style={s.vaultInput}
-              placeholder="Email Address"
-              placeholderTextColor={Colors.text.muted}
-              value={email}
-              onChangeText={setEmail}
-              keyboardType="email-address"
-              autoCapitalize="none"
-            />
-          </View>
-
-          <View style={s.vaultFieldRow}>
-            <Sparkles size={15} color={Colors.accent.copper} />
-            <TextInput
-              style={s.vaultInput}
-              placeholder="Instagram Handle (e.g. @handle)"
-              placeholderTextColor={Colors.text.muted}
-              value={instagram}
-              onChangeText={setInstagram}
-              autoCapitalize="none"
-            />
-          </View>
-
-          {profile.swingsetOptedIn ? (
-            <>
-              <View style={s.vaultFieldRow}>
-                <ShieldCheck size={15} color={Colors.accent.copper} />
-                <TextInput
-                  style={s.vaultInput}
-                  placeholder="SLS / Lifestyle Handle"
-                  placeholderTextColor={Colors.text.muted}
-                  value={sls}
-                  onChangeText={setSls}
-                  autoCapitalize="none"
-                />
-              </View>
-
-              <View style={s.vaultFieldRow}>
-                <Crown size={15} color={Colors.accent.copper} />
-                <TextInput
-                  style={s.vaultInput}
-                  placeholder="Club / Venue Membership Handle"
-                  placeholderTextColor={Colors.text.muted}
-                  value={clubAccount}
-                  onChangeText={setClubAccount}
-                  autoCapitalize="none"
-                />
-              </View>
-            </>
-          ) : null}
-
-          <TouchableOpacity style={s.saveVaultBtn} onPress={handleSaveContactVault} disabled={syncing}>
-            <Save size={15} color="#FFF" />
-            <Text style={s.saveVaultBtnText}>
-              {syncing ? 'Saving...' : 'Save Contact Vault to Profile'}
+        {/* My Contact Vault (SwingSet Invited Access Only) */}
+        {profile.swingsetOptedIn ? (
+          <View style={s.card}>
+            <View style={s.rowGap}>
+              <ShieldCheck size={16} color={Colors.accent.copper} />
+              <Text style={s.cardHeader}>MY PRIVATE CONTACT VAULT (LITTLE BLACK BOOK)</Text>
+            </View>
+            <Text style={s.vaultDesc}>
+              Saved to your static profile. Strictly private — only shared when you and someone you tapped in a game mutually accept a contact exchange.
             </Text>
-          </TouchableOpacity>
-          {vaultSavedMsg ? <Text style={s.msgOk}>{vaultSavedMsg}</Text> : null}
-        </View>
+
+            <View style={s.vaultFieldRow}>
+              <Phone size={15} color={Colors.accent.copper} />
+              <TextInput
+                style={s.vaultInput}
+                placeholder="Phone Number (e.g. 615-555-0199)"
+                placeholderTextColor={Colors.text.muted}
+                value={phone}
+                onChangeText={setPhone}
+                keyboardType="phone-pad"
+              />
+            </View>
+
+            <View style={s.vaultFieldRow}>
+              <Mail size={15} color={Colors.accent.copper} />
+              <TextInput
+                style={s.vaultInput}
+                placeholder="Email Address"
+                placeholderTextColor={Colors.text.muted}
+                value={email}
+                onChangeText={setEmail}
+                keyboardType="email-address"
+                autoCapitalize="none"
+              />
+            </View>
+
+            <View style={s.vaultFieldRow}>
+              <Sparkles size={15} color={Colors.accent.copper} />
+              <TextInput
+                style={s.vaultInput}
+                placeholder="Instagram Handle (e.g. @handle)"
+                placeholderTextColor={Colors.text.muted}
+                value={instagram}
+                onChangeText={setInstagram}
+                autoCapitalize="none"
+              />
+            </View>
+
+            <View style={s.vaultFieldRow}>
+              <ShieldCheck size={15} color={Colors.accent.copper} />
+              <TextInput
+                style={s.vaultInput}
+                placeholder="SLS / Lifestyle Handle"
+                placeholderTextColor={Colors.text.muted}
+                value={sls}
+                onChangeText={setSls}
+                autoCapitalize="none"
+              />
+            </View>
+
+            <View style={s.vaultFieldRow}>
+              <Crown size={15} color={Colors.accent.copper} />
+              <TextInput
+                style={s.vaultInput}
+                placeholder="Club / Venue Membership Handle"
+                placeholderTextColor={Colors.text.muted}
+                value={clubAccount}
+                onChangeText={setClubAccount}
+                autoCapitalize="none"
+              />
+            </View>
+
+            <TouchableOpacity style={s.saveVaultBtn} onPress={handleSaveContactVault} disabled={syncing}>
+              <Save size={15} color="#FFF" />
+              <Text style={s.saveVaultBtnText}>
+                {syncing ? 'Saving...' : 'Save Contact Vault to Profile'}
+              </Text>
+            </TouchableOpacity>
+            {vaultSavedMsg ? <Text style={s.msgOk}>{vaultSavedMsg}</Text> : null}
+          </View>
+        ) : null}
 
         {/* Membership & Monetization Access Level Card */}
         <View style={s.card}>
@@ -372,7 +387,7 @@ export default function ProfileTabScreen() {
           </Text>
 
           <View style={{ gap: 8, marginTop: 4 }}>
-            {TIER_OPTIONS.map((item) => {
+            {tierOptions.map((item) => {
               const active = profile.membership.tier === item.tier;
               return (
                 <TouchableOpacity
@@ -415,114 +430,107 @@ export default function ProfileTabScreen() {
           </View>
         </View>
 
-        {/* SwingSet Lifestyle Gate / Partner & Play Mode Card */}
-        {!profile.swingsetOptedIn ? (
-          <View style={s.card}>
-            <View style={s.rowGap}>
-              <Lock size={16} color={Colors.accent.crimson} />
-              <Text style={s.cardHeader}>SWINGSET (LIFESTYLE SPACE) — LOCKED</Text>
-            </View>
-            <Text style={s.vaultDesc}>
-              SwingSet is our separated Lifestyle section. Partner linking, Lifestyle play boundaries, and community contact fields stay hidden until you accept the SwingSet Code of Conduct.
-            </Text>
-            <TouchableOpacity
-              style={s.saveVaultBtn}
-              onPress={() => router.push('/swingset-gate' as any)}
-            >
-              <ShieldCheck size={15} color="#FFF" />
-              <Text style={s.saveVaultBtnText}>Open SwingSet Gate</Text>
-            </TouchableOpacity>
-          </View>
-        ) : (
-        <View style={s.card}>
-          <View style={s.rowBetween}>
-            <Text style={s.cardHeader}>SWINGSET • PARTNER LINK & PLAY MODE</Text>
-            <Text style={[s.statusBadge, s.statusLinked]}>Gate Accepted</Text>
-          </View>
-          <View style={s.rowBetween}>
-            <Text style={s.cardSubLabel}>Your Random Code:</Text>
-            <View style={s.codeGroup}>
-              <Text style={s.codeHighlight}>{profile.partner.linkCode}</Text>
-              <TouchableOpacity style={s.regenIconBtn} onPress={generatePartnerCode}>
-                <RefreshCw size={14} color={Colors.accent.copper} />
+        {/* SwingSet Lifestyle Partner & Play Mode + Private Boundaries (Invited Users Only) */}
+        {profile.swingsetOptedIn ? (
+          <>
+            <View style={s.card}>
+              <View style={s.rowBetween}>
+                <Text style={s.cardHeader}>SWINGSET • PARTNER LINK & PLAY MODE</Text>
+                <Text style={[s.statusBadge, s.statusLinked]}>Invited Access</Text>
+              </View>
+              <View style={s.rowBetween}>
+                <Text style={s.cardSubLabel}>Your Random Code:</Text>
+                <View style={s.codeGroup}>
+                  <Text style={s.codeHighlight}>{profile.partner.linkCode}</Text>
+                  <TouchableOpacity style={s.regenIconBtn} onPress={generatePartnerCode}>
+                    <RefreshCw size={14} color={Colors.accent.copper} />
+                  </TouchableOpacity>
+                </View>
+              </View>
+
+              <View style={[s.rowBetween, { marginTop: 8 }]}>
+                <Text style={s.cardSubLabel}>Status:</Text>
+                <Text style={[s.statusBadge, profile.partner.isLinked ? s.statusLinked : s.statusUnlinked]}>
+                  {profile.partner.isLinked ? `Linked (${profile.partner.partnerName})` : 'Solo / Unlinked'}
+                </Text>
+              </View>
+
+              <View style={s.linkBox}>
+                <Text style={s.linkBoxLabel}>Enter Partner's 4-Digit Code:</Text>
+                <View style={s.linkInputRow}>
+                  <TextInput
+                    style={s.linkInput}
+                    placeholder="4-digit code"
+                    placeholderTextColor={Colors.text.muted}
+                    keyboardType="number-pad"
+                    maxLength={4}
+                    value={partnerCodeInput}
+                    onChangeText={(v) => {
+                      setPartnerCodeInput(v);
+                      setPartnerMsg('');
+                    }}
+                  />
+                  {profile.partner.isLinked ? (
+                    <TouchableOpacity style={s.unlinkActionBtn} onPress={handleUnlinkPartner}>
+                      <Text style={s.unlinkActionText}>Unlink</Text>
+                    </TouchableOpacity>
+                  ) : (
+                    <TouchableOpacity style={s.linkActionBtn} onPress={handleLinkPartner}>
+                      <Text style={s.linkActionText}>Link</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+                {partnerMsg ? <Text style={profile.partner.isLinked ? s.msgOk : s.msgErr}>{partnerMsg}</Text> : null}
+              </View>
+
+              <View style={[s.rowBetween, { marginTop: 12 }]}>
+                <Text style={s.cardSubLabel}>Play Style:</Text>
+                <Text style={s.valText}>{profile.partner.playStyle}</Text>
+              </View>
+
+              <TouchableOpacity
+                style={[s.saveVaultBtn, { marginTop: 12 }]}
+                onPress={() => router.push('/(onboarding)/step2-partner' as any)}
+              >
+                <Sparkles size={15} color="#FFF" />
+                <Text style={s.saveVaultBtnText}>Edit Full SwingSet Setup</Text>
               </TouchableOpacity>
             </View>
-          </View>
 
-          <View style={[s.rowBetween, { marginTop: 8 }]}>
-            <Text style={s.cardSubLabel}>Status:</Text>
-            <Text style={[s.statusBadge, profile.partner.isLinked ? s.statusLinked : s.statusUnlinked]}>
-              {profile.partner.isLinked ? `Linked (${profile.partner.partnerName})` : 'Solo / Unlinked'}
-            </Text>
-          </View>
+            {/* Private Matchmaking Card */}
+            <View style={s.card}>
+              <View style={s.rowGap}>
+                <ShieldCheck size={16} color={Colors.accent.copper} />
+                <Text style={s.cardHeader}>PRIVATE BOUNDARIES & MATCHMAKING</Text>
+              </View>
+              <Text style={s.sectionLabel}>Interested In:</Text>
+              <View style={s.chipWrap}>
+                {profile.identity.interestedIn?.length > 0 ? (
+                  profile.identity.interestedIn.map((item) => (
+                    <View key={item} style={s.chip}>
+                      <Text style={s.chipText}>{item}</Text>
+                    </View>
+                  ))
+                ) : (
+                  <Text style={s.emptyText}>No preference selected</Text>
+                )}
+              </View>
 
-          <View style={s.linkBox}>
-            <Text style={s.linkBoxLabel}>Enter Partner's 4-Digit Code:</Text>
-            <View style={s.linkInputRow}>
-              <TextInput
-                style={s.linkInput}
-                placeholder="4-digit code"
-                placeholderTextColor={Colors.text.muted}
-                keyboardType="number-pad"
-                maxLength={4}
-                value={partnerCodeInput}
-                onChangeText={(v) => {
-                  setPartnerCodeInput(v);
-                  setPartnerMsg('');
-                }}
-              />
-              {profile.partner.isLinked ? (
-                <TouchableOpacity style={s.unlinkActionBtn} onPress={handleUnlinkPartner}>
-                  <Text style={s.unlinkActionText}>Unlink</Text>
-                </TouchableOpacity>
-              ) : (
-                <TouchableOpacity style={s.linkActionBtn} onPress={handleLinkPartner}>
-                  <Text style={s.linkActionText}>Link</Text>
-                </TouchableOpacity>
-              )}
+              <Text style={[s.sectionLabel, { marginTop: 8 }]}>Comfort Boundaries:</Text>
+              <View style={s.chipWrap}>
+                {profile.preferences.playBoundaries.length > 0 ? (
+                  profile.preferences.playBoundaries.map((item) => (
+                    <View key={item} style={s.chip}>
+                      <Text style={s.chipText}>{item}</Text>
+                    </View>
+                  ))
+                ) : (
+                  <Text style={s.emptyText}>No boundaries selected</Text>
+                )}
+              </View>
             </View>
-            {partnerMsg ? <Text style={profile.partner.isLinked ? s.msgOk : s.msgErr}>{partnerMsg}</Text> : null}
-          </View>
-
-          <View style={[s.rowBetween, { marginTop: 12 }]}>
-            <Text style={s.cardSubLabel}>Play Style:</Text>
-            <Text style={s.valText}>{profile.partner.playStyle}</Text>
-          </View>
-        </View>
-        )}
-
-        {/* Private Matchmaking Card */}
-        <View style={s.card}>
-          <View style={s.rowGap}>
-            <ShieldCheck size={16} color={Colors.accent.copper} />
-            <Text style={s.cardHeader}>PRIVATE BOUNDARIES & MATCHMAKING</Text>
-          </View>
-          <Text style={s.sectionLabel}>Interested In:</Text>
-          <View style={s.chipWrap}>
-            {profile.identity.interestedIn?.length > 0 ? (
-              profile.identity.interestedIn.map((item) => (
-                <View key={item} style={s.chip}>
-                  <Text style={s.chipText}>{item}</Text>
-                </View>
-              ))
-            ) : (
-              <Text style={s.emptyText}>No preference selected</Text>
-            )}
-          </View>
-
-          <Text style={[s.sectionLabel, { marginTop: 8 }]}>Comfort Boundaries:</Text>
-          <View style={s.chipWrap}>
-            {profile.preferences.playBoundaries.length > 0 ? (
-              profile.preferences.playBoundaries.map((item) => (
-                <View key={item} style={s.chip}>
-                  <Text style={s.chipText}>{item}</Text>
-                </View>
-              ))
-            ) : (
-              <Text style={s.emptyText}>No boundaries selected</Text>
-            )}
-          </View>
-        </View>
+          </>
+        ) : null}
 
         {/* Onboarding & Session Actions */}
         <View style={s.actionsGroup}>
@@ -535,7 +543,11 @@ export default function ProfileTabScreen() {
             <Lock size={18} color={Colors.accent.crimson} />
             <View style={{ flex: 1, marginLeft: 8 }}>
               <Text style={s.lockBannerTitle}>Sign Out of Session</Text>
-              <Text style={s.lockBannerSub}>Your static profile & Little Black Book remain saved in Supabase</Text>
+              <Text style={s.lockBannerSub}>
+                {profile.swingsetOptedIn
+                  ? 'Your static profile & Little Black Book remain saved in Supabase'
+                  : 'Your profile remains saved in Supabase'}
+              </Text>
             </View>
             <LogOut size={18} color={Colors.accent.crimson} />
           </TouchableOpacity>

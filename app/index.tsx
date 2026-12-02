@@ -3,6 +3,7 @@ import React, { useEffect } from 'react';
 import { View, ActivityIndicator, Image, StyleSheet } from 'react-native';
 import { useUser } from '@/context/UserContext';
 import { Colors } from '@/constants/theme';
+import { consumePendingInviteCode } from '@/src/lib/inviteLinks';
 import { supabase } from '@/src/lib/supabase';
 
 export default function Index() {
@@ -34,7 +35,13 @@ export default function Index() {
 
       const isComplete = Boolean(row?.onboarding_completed && row?.default_display_name?.trim());
       if (isComplete) {
-        router.replace('/(tabs)' as any);
+        const pendingCode = await consumePendingInviteCode();
+        if (!active) return;
+        if (pendingCode) {
+          router.replace(`/invite/${encodeURIComponent(pendingCode)}` as any);
+        } else {
+          router.replace('/(tabs)' as any);
+        }
       } else {
         router.replace('/(onboarding)/step1-identity' as any);
       }
@@ -50,7 +57,7 @@ export default function Index() {
   return (
     <View style={s.container}>
       <Image
-        source={require('@/assets/SSLogo.png')}
+        source={require('@/assets/ludivic-logo.png')}
         style={s.logo}
         resizeMode="cover"
       />

@@ -1,6 +1,6 @@
-# SwingSet Roadmaps
+# Ludivic Roadmaps
 
-This folder contains the phase-by-phase planning docs for SwingSet.
+This folder contains the phase-by-phase planning docs for Ludivic (with SwingSet as its invitation-only Lifestyle section).
 
 ## Phases
 - `phase-0-product-rules.md`

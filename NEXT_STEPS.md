@@ -1,4 +1,4 @@
-# SwingSet Next Steps
+# Ludivic Next Steps
 
 ## Current overall status
 - Roadmap structure exists and phases 0–7 are documented at a high level
@@ -50,9 +50,10 @@ Stay in planning mode unless execution is explicitly requested.
 Captured from brainstorming session (also recorded in `PROJECT_OVERVIEW.md` and `DECISIONS.md`):
 
 ### Decided
+- **Main App Brand — Ludivic:** Mainstream neighborhood social gaming brand is **Ludivic** (*"Your community, in play."*), while **SwingSet** is preserved strictly as the invitation-only Lifestyle section.
 - **"Nearby" Discovery Tab:** Replaces "Venues" as the top-level discovery surface so users have a reason to open the app between events to find **Public** events happening near them. ("Venues" remains inside the event model for single- and multi-location planning.)
 - **Event Creation Step 1 — Public vs. Private:** First question in host event creation is **Public** (listed in Nearby) vs. **Private** (invite-only, hidden from Nearby).
-- **Lifestyle vs. Vanilla Filtering:** Retained as an event vibe/community tag for attendee comfort and expectation-setting (not explicit content). **Lifestyle** events are **visible in Nearby and clearly marked/badged**, alongside clear badges for all event types, with filters available so users can filter categories in or out.
+- **Lifestyle Isolation:** **Lifestyle** events are always **Private & invitation-only**, hidden from **Nearby**, and only creatable by hosts who have unlocked SwingSet. Mainstream events carry clear category badges (`Trivia Night`, `Social Mixer`, `Singles`, `Bar / Pub Crawl`, `Corporate / Team`).
 - **Public Event Discovery & Entry:** Public events in Nearby show their **address**; joining/check-in happens at the venue via **door code or NFC/QR tap**.
 - **Monetization & Tiers:**
   - **Attendees:** Free (future paid attendee tier deferred for later).
@@ -70,7 +71,7 @@ Captured from brainstorming session (also recorded in `PROJECT_OVERVIEW.md` and 
   - **Points & Rankings:** Re-introduce a **point system** for Trivia / public game modes—supporting live leaderboards, cross-event score comparisons on public Trivia Nights, and ranked events by people/score.
 
 ### Open Questions to Pick Up Next
-1. **Main App Name & SwingSet Separation (Onboarding Split):** Finalize the main public app name (TBD). Build the **1-step Mainstream SSO sign-up** (confirm nickname/city) and move the existing Partner Linking + Play Style/Boundaries onboarding **behind the SwingSet Code-of-Conduct Gate**.
+1. **Main App Name & SwingSet Separation (Completed):** Main app brand finalized as **Ludivic** (*"Your community, in play."*), with **SwingSet** kept strictly behind the invitation-only Lifestyle gate.
 2. **3-Tier Ranking Boards (Event / Local / National — Local/National Deferred):** Event-level live leaderboards are built in `TriviaModule.tsx`. Local & National ranking boards are intentionally **held off until post-launch traction** so the app doesn't show empty leaderboards early on.
 3. **Follow / Save Hosts:** Add a "Follow Host" button on event cards & a "Saved Hosts / Upcoming Events" view.
 4. **In-App Photo Challenges & Live Downtime Feed:** Build the camera + Host Inbox + live screensaver reel.

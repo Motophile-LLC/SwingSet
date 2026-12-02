@@ -201,7 +201,7 @@ export const TapsTonightDrawer: React.FC<TapsTonightDrawerProps> = ({
             contentContainerStyle={{ gap: 12, paddingBottom: 40 }}
             ListEmptyComponent={
               <Text style={styles.emptyText}>
-                Mutually accepted contacts from all your SwingSet events live here permanently.
+                Mutually accepted contacts from all your Ludivic events live here permanently.
               </Text>
             }
             renderItem={({ item }) => (

@@ -15,14 +15,17 @@ import {
   ArrowRight,
   CalendarPlus,
   Compass,
+  Mail,
   QrCode,
   Radio,
+  ShieldAlert,
   Sparkles,
   Zap,
 } from 'lucide-react-native';
 import { BorderRadius, Colors, Spacing } from '@/constants/theme';
 import { useUser } from '@/context/UserContext';
 import { supabase } from '@/src/lib/supabase';
+import { EventLookupResult, PendingUserInvitation } from '@/src/types/swingset';
 
 interface ActiveEventSummary {
   id: string;
@@ -35,11 +38,12 @@ interface ActiveEventSummary {
 
 export default function PlayHubScreen() {
   const router = useRouter();
-  const { profile } = useUser();
+  const { profile, refreshProfileFromSupabase } = useUser();
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [activeEvents, setActiveEvents] = useState<ActiveEventSummary[]>([]);
+  const [invitations, setInvitations] = useState<PendingUserInvitation[]>([]);
   const [joinCode, setJoinCode] = useState('');
   const [joinError, setJoinError] = useState('');
   const [joining, setJoining] = useState(false);
@@ -52,11 +56,12 @@ export default function PlayHubScreen() {
       const uid = session?.user?.id || profile.userId;
       if (!uid) {
         setActiveEvents([]);
+        setInvitations([]);
         setLoading(false);
         return;
       }
 
-      const [hostedRes, attendedRes] = await Promise.all([
+      const [hostedRes, attendedRes, invRes] = await Promise.all([
         supabase
           .from('events')
           .select('id, title, invite_code, category, venue_name')
@@ -69,6 +74,10 @@ export default function PlayHubScreen() {
           .eq('user_id', uid)
           .eq('is_removed', false)
           .eq('is_checked_in', true),
+        supabase.rpc('get_my_event_invitations').then(
+          (res) => res,
+          () => ({ data: null, error: null })
+        ),
       ]);
 
       const map = new Map<string, ActiveEventSummary>();
@@ -99,8 +108,14 @@ export default function PlayHubScreen() {
       });
 
       setActiveEvents(Array.from(map.values()));
+      if (!invRes.error && Array.isArray(invRes.data)) {
+        setInvitations(invRes.data as PendingUserInvitation[]);
+      } else {
+        setInvitations([]);
+      }
     } catch {
       setActiveEvents([]);
+      setInvitations([]);
     } finally {
       setLoading(false);
     }
@@ -108,14 +123,31 @@ export default function PlayHubScreen() {
 
   useFocusEffect(
     useCallback(() => {
+      refreshProfileFromSupabase();
       loadMyActiveEvents();
-    }, [loadMyActiveEvents])
+    }, [loadMyActiveEvents, refreshProfileFromSupabase])
   );
 
   const handleRefresh = async () => {
     setRefreshing(true);
-    await loadMyActiveEvents();
+    await Promise.all([refreshProfileFromSupabase(), loadMyActiveEvents()]);
     setRefreshing(false);
+  };
+
+  const handleOpenInvitation = (inv: PendingUserInvitation) => {
+    if (inv.is_lifestyle && !profile.swingsetOptedIn) {
+      router.push({
+        pathname: '/swingset-gate',
+        params: {
+          eventId: inv.event_id,
+          inviteId: inv.invitation_id,
+          eventTitle: inv.event_title,
+        },
+      } as any);
+      return;
+    }
+
+    router.push(`/event/${inv.event_id}/checkin` as any);
   };
 
   const handleJoinByCode = async () => {
@@ -129,22 +161,51 @@ export default function PlayHubScreen() {
     setJoining(true);
 
     try {
-      const { data: ev } = await supabase
-        .from('events')
-        .select('id')
-        .or(`invite_code.eq.${code},checkin_pin_6.eq.${code}`)
-        .eq('status', 'active')
-        .limit(1)
-        .maybeSingle();
+      const profileRow = await refreshProfileFromSupabase();
+      const { data, error } = await supabase.rpc('lookup_event_by_code', {
+        p_code: code,
+      });
 
       setJoining(false);
-      if (!ev) {
+      const ev = (data as EventLookupResult | null) ?? null;
+      if (error || !ev) {
         setJoinError('No active event found for that code or PIN.');
         return;
       }
 
+      if (ev.is_host || ev.already_checked_in) {
+        setJoinCode('');
+        router.push(`/event/${ev.event_id}` as any);
+        return;
+      }
+
+      const optedIn = Boolean(profileRow?.swingset_opted_in || profile.swingsetOptedIn);
+      if (ev.is_lifestyle && !optedIn) {
+        setJoinCode('');
+        router.push({
+          pathname: '/swingset-gate',
+          params: {
+            eventId: ev.event_id,
+            inviteCode: ev.invite_code || code,
+            eventTitle: ev.title,
+          },
+        } as any);
+        return;
+      }
+
+      if (!ev.is_public && !ev.has_valid_invite) {
+        setJoinError('This private event requires an Invite Code or host email invitation.');
+        return;
+      }
+
       setJoinCode('');
-      router.push(`/event/${ev.id}/checkin` as any);
+      router.push({
+        pathname: '/event/[id]/checkin',
+        params: {
+          id: ev.event_id,
+          ...(ev.invite_code ? { inviteCode: ev.invite_code } : {}),
+        },
+      } as any);
     } catch {
       setJoining(false);
       setJoinError('Could not look up that event code right now.');
@@ -184,35 +245,85 @@ export default function PlayHubScreen() {
           <View style={s.loadingBox}>
             <ActivityIndicator color={Colors.accent.copper} />
           </View>
-        ) : activeEvents.length > 0 ? (
-          <View style={s.section}>
-            <Text style={s.sectionLabel}>ACTIVE EVENTS</Text>
-            {activeEvents.map((ev) => (
-              <TouchableOpacity
-                key={ev.id}
-                style={s.activeEventCard}
-                onPress={() => router.push(`/event/${ev.id}` as any)}
-              >
-                <View style={{ flex: 1, gap: 4 }}>
-                  <View style={s.roleRow}>
-                    <Radio size={13} color={Colors.accent.emerald} />
-                    <Text style={s.roleText}>
-                      {ev.role.toUpperCase()} • {ev.category || 'EVENT'}
-                    </Text>
-                  </View>
-                  <Text style={s.eventTitle}>{ev.title}</Text>
-                  <Text style={s.eventMeta}>
-                    {ev.venue_name ? `${ev.venue_name} • ` : ''}Code: {ev.invite_code}
-                  </Text>
-                </View>
-                <View style={s.enterBadge}>
-                  <Text style={s.enterBadgeText}>Enter</Text>
-                  <ArrowRight size={14} color="#FFF" />
-                </View>
-              </TouchableOpacity>
-            ))}
-          </View>
-        ) : null}
+        ) : (
+          <>
+            {activeEvents.length > 0 ? (
+              <View style={s.section}>
+                <Text style={s.sectionLabel}>ACTIVE EVENTS</Text>
+                {activeEvents.map((ev) => (
+                  <TouchableOpacity
+                    key={ev.id}
+                    style={s.activeEventCard}
+                    onPress={() => router.push(`/event/${ev.id}` as any)}
+                  >
+                    <View style={{ flex: 1, gap: 4 }}>
+                      <View style={s.roleRow}>
+                        <Radio size={13} color={Colors.accent.emerald} />
+                        <Text style={s.roleText}>
+                          {ev.role.toUpperCase()} • {ev.category || 'EVENT'}
+                        </Text>
+                      </View>
+                      <Text style={s.eventTitle}>{ev.title}</Text>
+                      <Text style={s.eventMeta}>
+                        {ev.venue_name ? `${ev.venue_name} • ` : ''}Code: {ev.invite_code}
+                      </Text>
+                    </View>
+                    <View style={s.enterBadge}>
+                      <Text style={s.enterBadgeText}>Enter</Text>
+                      <ArrowRight size={14} color="#FFF" />
+                    </View>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            ) : null}
+
+            {/* Pending Host Email Invitations (Only shown when invited) */}
+            {invitations.length > 0 ? (
+              <View style={s.section}>
+                <Text style={s.sectionLabel}>YOU'RE INVITED</Text>
+                {invitations.map((inv) => (
+                  <TouchableOpacity
+                    key={inv.invitation_id}
+                    style={[s.inviteCard, inv.is_lifestyle && s.inviteCardLifestyle]}
+                    onPress={() => handleOpenInvitation(inv)}
+                  >
+                    <View style={{ flex: 1, gap: 4 }}>
+                      <View style={s.roleRow}>
+                        {inv.is_lifestyle ? (
+                          <ShieldAlert size={13} color="#FFB4C2" />
+                        ) : (
+                          <Mail size={13} color={Colors.accent.copper} />
+                        )}
+                        <Text
+                          style={[
+                            s.inviteEyebrow,
+                            inv.is_lifestyle && { color: '#FFB4C2' },
+                          ]}
+                        >
+                          {inv.is_lifestyle ? 'SWINGSET INVITE' : 'PRIVATE INVITE'} • Invited by{' '}
+                          {inv.invited_by_name}
+                        </Text>
+                      </View>
+                      <Text style={s.eventTitle}>{inv.event_title}</Text>
+                      {inv.venue_name ? (
+                        <Text style={s.eventMeta}>{inv.venue_name}</Text>
+                      ) : null}
+                    </View>
+                    <View
+                      style={[
+                        s.enterBadge,
+                        inv.is_lifestyle && { backgroundColor: Colors.accent.crimson },
+                      ]}
+                    >
+                      <Text style={s.enterBadgeText}>Open</Text>
+                      <ArrowRight size={14} color="#FFF" />
+                    </View>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            ) : null}
+          </>
+        )}
 
         {/* Check-In with Code / PIN */}
         <View style={s.card}>
@@ -283,7 +394,7 @@ export default function PlayHubScreen() {
         <View style={s.footerNote}>
           <Sparkles size={14} color={Colors.text.muted} />
           <Text style={s.footerText}>
-            Games, live timers, and tap connections only run inside an event after check-in.
+            Ludivic — Your community, in play. Games and live timers run inside events after check-in.
           </Text>
         </View>
       </ScrollView>
@@ -322,6 +433,25 @@ const s = StyleSheet.create({
     borderColor: Colors.accent.emerald,
     borderRadius: BorderRadius.md,
     padding: Spacing.md,
+  },
+  inviteCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: Colors.background.darkSteel,
+    borderWidth: 1,
+    borderColor: Colors.accent.copper,
+    borderRadius: BorderRadius.md,
+    padding: Spacing.md,
+  },
+  inviteCardLifestyle: {
+    borderColor: Colors.accent.crimson,
+  },
+  inviteEyebrow: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: Colors.accent.copper,
+    letterSpacing: 0.5,
   },
   roleRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   roleText: { fontSize: 10, fontWeight: '800', color: Colors.accent.emerald, letterSpacing: 0.5 },

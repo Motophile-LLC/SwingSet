@@ -4,9 +4,11 @@ import { Image } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Zap, BookUser, Compass, Sliders, User } from 'lucide-react-native';
 import { Colors } from '@/constants/theme';
+import { useUser } from '@/context/UserContext';
 
 export default function TabsLayout() {
   const insets = useSafeAreaInsets();
+  const { profile } = useUser();
 
   return (
     <Tabs
@@ -21,7 +23,7 @@ export default function TabsLayout() {
         headerShadowVisible: false,
         headerLeft: () => (
           <Image
-            source={require('@/assets/SSLogo.png')}
+            source={require('@/assets/ludivic-logo.png')}
             style={{ width: 28, height: 28, borderRadius: 8, marginLeft: 16 }}
             resizeMode="cover"
           />
@@ -45,7 +47,7 @@ export default function TabsLayout() {
         name="index"
         options={{
           title: 'Play',
-          headerTitle: 'Event Hub',
+          headerTitle: 'Ludivic',
           tabBarIcon: ({ color, size }) => <Zap color={color} size={size} />,
         }}
       />
@@ -62,6 +64,7 @@ export default function TabsLayout() {
         options={{
           title: 'Black Book',
           headerTitle: 'Little Black Book',
+          href: profile.swingsetOptedIn ? undefined : null,
           tabBarIcon: ({ color, size }) => <BookUser color={color} size={size} />,
         }}
       />
@@ -77,7 +80,7 @@ export default function TabsLayout() {
         name="profile"
         options={{
           title: 'Profile',
-          headerTitle: 'My Venue Profile',
+          headerTitle: 'My Profile',
           tabBarIcon: ({ color, size }) => <User color={color} size={size} />,
         }}
       />

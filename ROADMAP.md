@@ -1,4 +1,4 @@
-# SwingSet Roadmap Index
+# Ludivic Roadmap Index
 
 This project uses phase-specific planning docs:
 - `roadmaps/phase-0-product-rules.md`

@@ -1,24 +1,28 @@
-# SwingSet Decisions Log
+# Ludivic Decisions Log
 
 This file records important product, UX, and technical decisions so they remain easy to review without re-reading every phase document.
 
 ## Product decisions
 
 ### Product identity
-- **Main App Name:** TBD (shifting away from "SwingSet" as the main brand so the app can be marketed broadly for social games, trivia, and local events without swinger-app stigma)
-- **SwingSet (Lifestyle Section):** Reserved as the dedicated, separated **Lifestyle** portion of the app:
+- **Main App Name:** **Ludivic**
+  - **Name Origin:** Blends the Latin words *"ludi"* (public games/play) and *"vicus"* (neighborhood/community), translating to *"neighborhood games."*
+  - **Tagline:** *"Your community, in play."*
+  - **Mission Statement:** *"To enrich local communities by connecting people through spontaneous, engaging social gaming experiences right in their own neighborhoods."*
+- **SwingSet (Invitation-Only Lifestyle Section):** Reserved strictly as the dedicated, **invitation-only** Lifestyle space inside Ludivic:
+  - Hidden from mainstream users in Nearby, Profile, and the Black Book tab; unlocked **only** via a Lifestyle event invitation (invite code, invite link, or host email invitation).
   - Requires an **explicit agreement** confirming the user understands what Lifestyle events are.
   - Enforces a strict **Code of Conduct** centered on **body positivity, consent, and acceptance of all**.
   - Keeps Lifestyle connections, personal preferences, and private contact info **isolated** from the general public app.
   - **Onboarding Split:**
-    - **Initial Mainstream Sign-Up:** Simple and frictionless—auto-populates from Google/Apple SSO (display name, avatar, email) with minimal setup (e.g., confirm nickname & home city for Nearby/Local Rankings) and drops straight into the app.
-    - **SwingSet Gated Onboarding:** The existing multi-step lifestyle onboarding (Partner Linking, Play Style & Boundaries, and Lifestyle Contact Vault fields like SLS/Club accounts) moves **behind the SwingSet gate**, triggered only after accepting the Lifestyle Agreement & Code of Conduct.
+    - **Initial Mainstream Sign-Up:** Simple and frictionless—auto-populates from Google/Apple SSO (display name, avatar, email) with minimal setup (confirm nickname & home city for Nearby/Local Rankings) and drops straight into Ludivic.
+    - **SwingSet Gated Onboarding:** The multi-step lifestyle setup (Identity, Partner Linking, Play Style & Boundaries, and Lifestyle Contact Vault fields like SLS/Club accounts) lives **behind the invitation-only SwingSet gate**, triggered only after receiving a Lifestyle event invitation and accepting the Lifestyle Agreement & Code of Conduct.
 - **Default attendee language:** attendees
 - **Tone:** premium and exclusive
 - **Primary product goal:** encourage people to put phones down and talk
 
 ### What the app is not
-SwingSet should never feel like:
+Ludivic should never feel like:
 - a dating app
 - a hookup app
 - a chat app
@@ -38,7 +42,7 @@ SwingSet should never feel like:
 - **Public Event Discovery & Entry:**
   - Public events in **Nearby** display their **address** so attendees know where to go.
   - Joining/checking into a public event happens **at the venue via door code or NFC/QR tap** (no pre-approval queue required).
-- **Event Vibe / Community (Lifestyle vs. Vanilla):** Retained for attendee comfort and expectation-setting rather than explicit content. **Lifestyle** events are **visible in Nearby and clearly marked/badged**—just like all events carry clear category/vibe badges—with user filters available to include or exclude any category.
+- **Event Vibe / Community (Lifestyle vs. Vanilla):** **Lifestyle** events are always **Private and invitation-only** (hidden from public **Nearby** discovery, with creation restricted to users who have unlocked SwingSet). Mainstream public events carry clear category/vibe badges in Nearby (`Trivia Night`, `Social Mixer`, `Singles`, `Bar / Pub Crawl`, `Corporate / Team`).
 - **Monetization model:**
   - **Attendees:** Free to download, browse Nearby, join events, and play. (A future paid attendee tier with extra perks is deferred for later.)
   - **Hosts:** All hosts pay, structured into **2 host tiers**:

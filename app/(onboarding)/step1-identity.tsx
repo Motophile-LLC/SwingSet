@@ -11,8 +11,10 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { ArrowRight, LogOut, MapPin, Sparkles, User } from 'lucide-react-native';
+import { BRAND } from '@/constants/brand';
 import { BorderRadius, Colors, Spacing, Typography } from '@/constants/theme';
 import { useUser } from '@/context/UserContext';
+import { consumePendingInviteCode } from '@/src/lib/inviteLinks';
 import { supabase } from '@/src/lib/supabase';
 
 export default function Step1IdentityScreen() {
@@ -83,7 +85,12 @@ export default function Step1IdentityScreen() {
 
     setSaving(false);
     completeOnboarding();
-    router.replace('/(tabs)' as any);
+    const pendingCode = await consumePendingInviteCode();
+    if (pendingCode) {
+      router.replace(`/invite/${encodeURIComponent(pendingCode)}` as any);
+    } else {
+      router.replace('/(tabs)' as any);
+    }
   };
 
   return (
@@ -103,9 +110,9 @@ export default function Step1IdentityScreen() {
           </TouchableOpacity>
         </View>
 
-        <Text style={Typography.header}>Welcome! Let’s Get You In</Text>
+        <Text style={Typography.header}>Welcome to {BRAND.name}!</Text>
         <Text style={[Typography.subtitle, { marginBottom: Spacing.md }]}>
-          Confirm your display name to browse Nearby events, play live Trivia, and join social games.
+          {BRAND.tagline} Confirm your display name to browse Nearby events, play live Trivia, and join neighborhood social games.
         </Text>
 
         {errorMsg ? (
@@ -155,7 +162,7 @@ export default function Step1IdentityScreen() {
 
         <View style={s.privacyNote}>
           <Text style={s.privacyNoteText}>
-            Your profile is private and never searchable. Lifestyle events (SwingSet) are kept completely separate behind an optional Code of Conduct gate inside Profile.
+            Your profile is private and never searchable. Your display name only appears inside live event rooms you check into.
           </Text>
         </View>
 

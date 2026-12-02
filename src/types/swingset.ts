@@ -27,6 +27,20 @@ export type GameSkinId =
   | 'secret_agent'
   | 'cocktail_mixer';
 
+export type GameCategoryId =
+  | 'TRIVIA'
+  | 'SOCIAL_GAMES'
+  | 'PHOTO'
+  | 'MADLIB'
+  | 'WORD_GAMES'
+  | 'PARTY_MODE';
+
+export type RoomMode = 'social' | 'trivia' | 'photos' | 'word_games' | 'party';
+
+export type WordGameSubModeId = 'WORD_ANAGRAM_BLITZ' | 'WORD_VOWEL_REVEAL';
+
+export type PartyGameSubModeId = 'PARTY_CATCHPHRASE_TABOO' | 'PARTY_TELESTRATIONS';
+
 export interface CustomContactField {
   label: string;
   value: string;
@@ -176,4 +190,278 @@ export interface TapTonightRecord {
   exchange_status?: ExchangeStatus | 'incoming_pending' | null;
   exchange_id?: string;
   unlocked_contact?: UnlockedContactPayload | null;
+}
+
+// ==========================================
+// WORD GAMES MODULE STATE
+// ==========================================
+export interface WordGameAnagramPrompt {
+  id: string;
+  bonusWord: string;
+  shuffledLetters: string[];
+  hint: string;
+  validWords: string[];
+}
+
+export interface WordGameVowelRevealPrompt {
+  id: string;
+  phrase: string;
+  category: string;
+  hint: string;
+}
+
+export interface WordGamePlayerScore {
+  userId: string;
+  displayName: string;
+  score: number;
+  wordsFound?: string[];
+  solvedAtMs?: number;
+}
+
+export interface WordGameLiveState {
+  subMode: WordGameSubModeId;
+  phase: 'lobby' | 'playing' | 'round_complete';
+  roundNumber: number;
+  durationSec: number;
+  roundStartedAt: number | null;
+  roundEndsAt: number | null;
+  anagramPrompt: WordGameAnagramPrompt | null;
+  vowelPrompt: WordGameVowelRevealPrompt | null;
+  scores: Record<string, WordGamePlayerScore>;
+}
+
+// ==========================================
+// PARTY MODE / CATCH PHRASE TABOO STATE
+// ==========================================
+export type CatchPhraseDeckId =
+  | 'mixed'
+  | 'pop_culture'
+  | 'food_drink'
+  | 'movies_tv'
+  | 'nightlife_social'
+  | 'everyday'
+  | 'after_dark';
+
+export interface CatchPhraseCard {
+  id: string;
+  deckName: Exclude<CatchPhraseDeckId, 'mixed'>;
+  isLifestyleOnly: boolean;
+  targetWord: string;
+  tabooWords: string[];
+}
+
+export type PartyTeamId = 'A' | 'B';
+export type CatchPhrasePhase = 'lobby' | 'playing' | 'round_over' | 'match_over';
+export type CatchPhraseTimerPreset = 'quick' | 'classic' | 'marathon';
+
+export interface CatchPhrasePlayer {
+  userId: string;
+  displayName: string;
+  team: PartyTeamId;
+  shortCode3: string;
+}
+
+export interface CatchPhraseBuzzNotice {
+  id: string;
+  buzzedByUserId: string;
+  buzzedByName: string;
+  previousCard: CatchPhraseCard;
+  buzzedAt: number;
+}
+
+export interface CatchPhraseLiveState {
+  subMode: PartyGameSubModeId;
+  phase: CatchPhrasePhase;
+  deckId: CatchPhraseDeckId;
+  timerPreset: CatchPhraseTimerPreset;
+  pointsToWin: number;
+  teamAScore: number;
+  teamBScore: number;
+  roundNumber: number;
+  roster: CatchPhrasePlayer[];
+  activeHolderUserId: string | null;
+  previousHolderUserId: string | null;
+  currentCard: CatchPhraseCard | null;
+  skipsUsedThisTurn: number;
+  maxSkipsPerTurn: number;
+  wordsClearedThisRound: number;
+  bumpArmedUntil: number | null;
+  tickIntensity: 'calm' | 'medium' | 'urgent';
+  lastPassNotice: {
+    fromName: string;
+    toName: string;
+    method: 'bump' | 'code' | 'host';
+    at: number;
+  } | null;
+  activeBuzzNotice: CatchPhraseBuzzNotice | null;
+  roundResult: {
+    losingTeam: PartyTeamId;
+    winningTeam: PartyTeamId;
+    caughtHolderName: string;
+    finalWord: string;
+    wordsCleared: number;
+  } | null;
+  winnerTeam: PartyTeamId | null;
+  sessionDbId: string | null;
+}
+
+// ==========================================
+// PARTY MODE / PHONE-FIRST TELESTRATIONS
+// ==========================================
+export type TelestrationsDeckId =
+  | 'mixed'
+  | 'standard'
+  | 'pop_culture'
+  | 'party'
+  | 'everyday'
+  | 'after_dark'
+  | 'custom';
+
+export type TelestrationsScoringMode = 'casual' | 'competitive';
+export type TelestrationsTimerPreset = 'fast' | 'classic' | 'relaxed';
+export type TelestrationsSessionStatus = 'lobby' | 'active_step' | 'reveal' | 'completed';
+export type TelestrationsStepType = 'draw' | 'guess';
+export type TelestrationsAwardType = 'best_drawing' | 'best_guess' | 'most_cursed';
+
+export interface DrawingPoint {
+  x: number;
+  y: number;
+}
+
+export interface DrawingStroke {
+  color: string;
+  strokeWidth: number;
+  points: DrawingPoint[];
+}
+
+export interface TelestrationsPlayer {
+  userId: string;
+  displayName: string;
+}
+
+export interface TelestrationsPrompt {
+  id: string;
+  deckName: 'standard' | 'pop_culture' | 'party' | 'everyday' | 'after_dark';
+  isLifestyleOnly: boolean;
+  promptText: string;
+}
+
+export interface TelestrationsSession {
+  id: string;
+  event_id: string;
+  host_user_id: string;
+  status: TelestrationsSessionStatus;
+  deck_name: TelestrationsDeckId;
+  scoring_mode: TelestrationsScoringMode;
+  draw_duration_sec: number;
+  guess_duration_sec: number;
+  current_step: number;
+  total_steps: number;
+  ring_start_offset: number;
+  step_type: TelestrationsStepType;
+  step_deadline: string | null;
+  player_order: string[];
+  player_roster: TelestrationsPlayer[];
+  reveal_chain_index: number;
+  reveal_step_index: number;
+  chain_matches: Record<string, boolean>;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface TelestrationsChain {
+  id: string;
+  event_id: string;
+  session_id: string;
+  owner_user_id: string;
+  chain_index: number;
+  seed_prompt: string;
+  created_at?: string;
+}
+
+export interface TelestrationsEntry {
+  id: string;
+  event_id: string;
+  session_id: string;
+  chain_id: string;
+  step_number: number;
+  author_user_id: string;
+  entry_type: TelestrationsStepType;
+  drawing_data: DrawingStroke[] | null;
+  guess_text: string | null;
+  submitted_at?: string;
+}
+
+export interface TelestrationsReaction {
+  id: string;
+  event_id: string;
+  session_id: string;
+  entry_id: string;
+  voter_user_id: string;
+  award_type: TelestrationsAwardType;
+  created_at?: string;
+}
+
+// ==========================================
+// INVITE-ONLY SWINGSET & CHECK-IN RPCS
+// ==========================================
+export interface EventLookupResult {
+  event_id: string;
+  title: string;
+  description?: string | null;
+  venue_name?: string | null;
+  venue_address?: string | null;
+  dress_code?: string | null;
+  category: string;
+  is_lifestyle: boolean;
+  is_public: boolean;
+  status: EventStatus;
+  matched_by: 'invite_code' | 'door_pin';
+  invite_code?: string | null;
+  is_host: boolean;
+  already_checked_in: boolean;
+  has_valid_invite: boolean;
+}
+
+export interface EventCheckinInfo {
+  event_id: string;
+  title: string;
+  description?: string | null;
+  venue_name?: string | null;
+  dress_code?: string | null;
+  category: string;
+  is_lifestyle: boolean;
+  is_public: boolean;
+  status: EventStatus;
+  is_host: boolean;
+  is_checked_in: boolean;
+  has_valid_invite: boolean;
+  swingset_opted_in: boolean;
+  requires_swingset_gate: boolean;
+}
+
+export interface PendingUserInvitation {
+  invitation_id: string;
+  event_id: string;
+  event_title: string;
+  event_description?: string | null;
+  venue_name?: string | null;
+  dress_code?: string | null;
+  category: string;
+  is_lifestyle: boolean;
+  event_status: EventStatus;
+  invite_status: 'pending' | 'accepted' | 'revoked';
+  invited_by_name: string;
+  created_at: string;
+}
+
+export interface EventInvitationRecord {
+  id: string;
+  event_id: string;
+  invited_email: string;
+  invited_by: string;
+  status: 'pending' | 'accepted' | 'revoked';
+  accepted_by_user_id?: string | null;
+  accepted_at?: string | null;
+  created_at: string;
 }

@@ -1,5 +1,5 @@
-# SwingSet (`com.motophile.swingset`) — Project State & Architecture Handover
-**Last Updated:** November 16, 2026
+# Ludivic (`com.motophile.ludivic`) — Project State & Architecture Handover
+**Last Updated:** November 19, 2026
 **Local Path:** `D:\My Documents\nfc-icebreaker`
 **Backend:** Supabase (`https://fpyaipqcesbycyanflsq.supabase.co`)
 **Stack:** Expo Router (React Native / TypeScript), Supabase (`supabase-js`), `expo-web-browser`, `expo-linking`, NFC/Bluetooth proximity (`src/hardware/proximityAndNfc.ts`)
@@ -7,9 +7,10 @@
 ---
 
 ## 1. Current State & Recently Completed Work
-- **Brand & Onboarding Split (Mainstream App vs. SwingSet Lifestyle Gate):**
-  - **Streamlined 1-Step Mainstream Sign-Up (`app/(onboarding)/step1-identity.tsx`):** Auto-populates SSO name, lets users confirm Display Name + optional Home City, and drops straight into the app.
-  - **SwingSet Lifestyle Gate (`app/swingset-gate.tsx`):** Separated Lifestyle space gated behind an explicit agreement & **Code of Conduct** (body positivity, consent first, acceptance of all, discretion). Partner Linking (`step2-partner.tsx`), Play Boundaries (`step3-preferences.tsx`), and Lifestyle Contact Vault fields (`SLS`, `Club Account`) in `app/(tabs)/profile.tsx` remain hidden until opted in (`supabase/migrations/006_swingset_gate_and_city.sql`).
+- **Brand & Onboarding Split (Ludivic Main App vs. Invitation-Only SwingSet Lifestyle Gate):**
+  - **Main Brand (`constants/brand.ts`, `BRAND.md`):** Named **Ludivic** (*"Your community, in play."*) — blending Latin *"ludi"* (public games/play) + *"vicus"* (neighborhood/community).
+  - **Streamlined 1-Step Mainstream Sign-Up (`app/(onboarding)/step1-identity.tsx`):** Auto-populates SSO name, lets users confirm Display Name + optional Home City, and drops straight into Ludivic.
+  - **Invitation-Only SwingSet Lifestyle Gate (`app/swingset-gate.tsx`):** Separated Lifestyle space unlocked strictly by a Lifestyle event invitation (invite code, `/invite/[code]` link, or host email invitation in `public.event_invitations`) and Code of Conduct acceptance. SwingSet setup (`step2-partner.tsx`, `step3-preferences.tsx`), Little Black Book (`leaderboard.tsx`), Lifestyle hosting, and Lifestyle Contact Vault fields (`SLS`, `Club Account`) remain completely hidden from mainstream users until unlocked via an invite (`supabase/migrations/015_swingset_invite_only_gate.sql`).
 - **Nearby Public Event Discovery (`app/(tabs)/locations.tsx` & `app/(tabs)/_layout.tsx`):**
   - Replaced the `Venues` tab with **Nearby** (`Nearby Public Events`), querying live `is_public = true` events from Supabase (`supabase/migrations/004_public_events_and_categories.sql`) alongside curated sample events.
   - Supports search, time filters (`All`, `Tonight`, `This Weekend`), category badges (`Trivia Night`, `Social Mixer`, `Singles`, `Bar / Pub Crawl`, `Lifestyle`, `Corporate / Team`), and a Lifestyle visibility toggle.
@@ -23,7 +24,7 @@
 - **Host & Attendee Game Intro Guides (`src/components/HostIntroBox.tsx`, `src/config/gameSkins.ts`):**
   - Added verbatim **Host Intro — Read Aloud** scripts for all 5 social game skins and Trivia, plus plain-English **How This Game Works** cards on attendee screens before/during rounds.
 - **Logo-Matched Dark Theme (`constants/theme.ts`, `app.json`):**
-  - Deep neutral black surfaces (`#0A0A10`, `#12121C`, `#161622`) paired with the logo's midnight indigo (`#1B1464`) splash and electric periwinkle-blue (`#5A6BFF`) accents.
+  - Deep neutral black surfaces (`#0A0A10`, `#12121C`, `#161622`) paired with the Ludivic Play Pin logo (`assets/ludivic-logo.png`), matching `#0A0A10` obsidian splash and adaptive-icon backgrounds, and electric periwinkle-blue (`#5A6BFF`) accents.
 - **Static Profiles, Little Black Book & Monetization Columns:**
   - Profiles are **static and persistent** across logins while remaining **private (non-searchable)**.
   - Updated `public.handle_new_user()` trigger and `UserContext.refreshProfileFromSupabase()` to auto-populate `sso_full_name`, `default_display_name`, `contact_email`, and `avatar_url` from Google/Apple SSO metadata (`user_metadata`).

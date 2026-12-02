@@ -9,9 +9,9 @@ export interface NearbyBlePeer {
 
 const PROXIMITY_RSSI_THRESHOLD = -72; // ~2.5 to 3 meters max range for short-code fallback
 const PEER_STALE_MS = 6000;
-const WAKE_LOCK_TAG = 'swingset-active-round';
+const WAKE_LOCK_TAG = 'ludivic-active-round';
 
-export class SwingSetHardwareController {
+export class LudivicHardwareController {
   private nearbyPeers = new Map<string, NearbyBlePeer>();
   private nfcModule: any = null;
 
@@ -141,3 +141,5 @@ export class SwingSetHardwareController {
       .map((p) => p.ephemeralBleId);
   }
 }
+
+export const SwingSetHardwareController = LudivicHardwareController;

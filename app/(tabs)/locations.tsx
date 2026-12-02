@@ -53,14 +53,17 @@ export interface NearbyPublicEvent {
   hasTriviaPoints?: boolean;
 }
 
-export const EVENT_CATEGORIES: ('All' | EventCategory)[] = [
-  'All',
+export const MAINSTREAM_EVENT_CATEGORIES: EventCategory[] = [
   'Trivia Night',
   'Social Mixer',
   'Singles',
   'Bar / Pub Crawl',
-  'Lifestyle',
   'Corporate / Team',
+];
+
+const NEARBY_CATEGORIES: ('All' | EventCategory)[] = [
+  'All',
+  ...MAINSTREAM_EVENT_CATEGORIES,
 ];
 
 const SAMPLE_NEARBY_EVENTS: NearbyPublicEvent[] = [];
@@ -70,7 +73,6 @@ export default function NearbyTabScreen() {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<'All' | EventCategory>('All');
   const [selectedTime, setSelectedTime] = useState<TimeBucket>('All');
-  const [showLifestyle, setShowLifestyle] = useState(true);
   const [notice, setNotice] = useState<string | null>(null);
   const [liveEvents, setLiveEvents] = useState<NearbyPublicEvent[]>([]);
   const [refreshing, setRefreshing] = useState(false);
@@ -139,35 +141,37 @@ export default function NearbyTabScreen() {
         .select('id, owner_id, title, description, dress_code, is_lifestyle, category, venue_name, venue_address, starts_at')
         .eq('is_public', true)
         .eq('status', 'active')
+        .eq('is_lifestyle', false)
+        .neq('category', 'Lifestyle')
         .order('starts_at', { ascending: true })
         .limit(25);
 
       if (error || !data) return;
 
-      const mapped: NearbyPublicEvent[] = data.map((row: any) => {
-        const cat: EventCategory = EVENT_CATEGORIES.includes(row.category)
-          ? row.category
-          : row.is_lifestyle
-          ? 'Lifestyle'
-          : 'Social Mixer';
-        return {
-          id: row.id,
-          hostId: row.owner_id || `host_${row.id}`,
-          hostName: row.venue_name || 'Live Event Host',
-          title: row.title,
-          category: cat,
-          isLifestyle: Boolean(row.is_lifestyle || cat === 'Lifestyle'),
-          venueName: row.venue_name || 'Live Hosted Venue',
-          address: row.venue_address || 'Check in at venue for details',
-          distanceMiles: 0.5,
-          timeLabel: 'Live Now',
-          timeBucket: 'Tonight',
-          dressCode: row.dress_code || 'Casual',
-          entryNote: 'Check in at venue via Door Code or NFC/QR Tap',
-          description: row.description || 'Live public SwingSet event.',
-          hasTriviaPoints: cat === 'Trivia Night',
-        };
-      });
+      const mapped: NearbyPublicEvent[] = data
+        .filter((row: any) => !row.is_lifestyle && row.category !== 'Lifestyle')
+        .map((row: any) => {
+          const cat: EventCategory = MAINSTREAM_EVENT_CATEGORIES.includes(row.category)
+            ? row.category
+            : 'Social Mixer';
+          return {
+            id: row.id,
+            hostId: row.owner_id || `host_${row.id}`,
+            hostName: row.venue_name || 'Live Event Host',
+            title: row.title,
+            category: cat,
+            isLifestyle: false,
+            venueName: row.venue_name || 'Live Hosted Venue',
+            address: row.venue_address || 'Check in at venue for details',
+            distanceMiles: 0.5,
+            timeLabel: 'Live Now',
+            timeBucket: 'Tonight',
+            dressCode: row.dress_code || 'Casual',
+            entryNote: 'Check in at venue via Door Code or NFC/QR Tap',
+            description: row.description || 'Live public event.',
+            hasTriviaPoints: cat === 'Trivia Night',
+          };
+        });
       setLiveEvents(mapped);
     } catch {
       // Silently keep sample events if offline or migration 004 not yet applied
@@ -193,8 +197,8 @@ export default function NearbyTabScreen() {
   const filteredEvents = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return allEvents.filter((ev) => {
+      if (ev.isLifestyle) return false;
       if (followingOnly && !savedHostKeys.includes(ev.hostId)) return false;
-      if (!showLifestyle && ev.isLifestyle) return false;
       if (selectedCategory !== 'All' && ev.category !== selectedCategory) return false;
       if (selectedTime !== 'All' && ev.timeBucket !== selectedTime) return false;
       if (q) {
@@ -203,7 +207,7 @@ export default function NearbyTabScreen() {
       }
       return true;
     }).sort((a, b) => a.distanceMiles - b.distanceMiles);
-  }, [allEvents, followingOnly, savedHostKeys, searchQuery, selectedCategory, selectedTime, showLifestyle]);
+  }, [allEvents, followingOnly, savedHostKeys, searchQuery, selectedCategory, selectedTime]);
 
   const handleCheckInPress = (ev: NearbyPublicEvent) => {
     setNotice(`Ready to join "${ev.title}" — enter the venue Door Code or tap NFC at ${ev.venueName}.`);
@@ -245,7 +249,7 @@ export default function NearbyTabScreen() {
             />
           </View>
 
-          {/* Time & Lifestyle Quick Toggles */}
+          {/* Time & Following Quick Toggles */}
           <View style={s.quickFilterRow}>
             <View style={s.timePillGroup}>
               {(['All', 'Tonight', 'This Weekend'] as TimeBucket[]).map((bucket) => {
@@ -275,15 +279,6 @@ export default function NearbyTabScreen() {
                 Following ({savedHostKeys.length})
               </Text>
             </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[s.lifestyleToggle, !showLifestyle && s.lifestyleToggleOff]}
-              onPress={() => setShowLifestyle((prev) => !prev)}
-            >
-              <Text style={[s.lifestyleToggleText, !showLifestyle && s.lifestyleToggleTextOff]}>
-                {showLifestyle ? 'Lifestyle: Shown' : 'Lifestyle: Hidden'}
-              </Text>
-            </TouchableOpacity>
           </View>
         </View>
 
@@ -293,21 +288,16 @@ export default function NearbyTabScreen() {
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={s.categoryStrip}
         >
-          {EVENT_CATEGORIES.map((cat) => {
+          {NEARBY_CATEGORIES.map((cat) => {
             const active = selectedCategory === cat;
-            const isLifestyleChip = cat === 'Lifestyle';
             return (
               <TouchableOpacity
                 key={cat}
                 style={[
                   s.categoryChip,
                   active && s.categoryChipActive,
-                  isLifestyleChip && active && s.categoryChipLifestyleActive,
                 ]}
-                onPress={() => {
-                  setSelectedCategory(cat);
-                  if (isLifestyleChip && !showLifestyle) setShowLifestyle(true);
-                }}
+                onPress={() => setSelectedCategory(cat)}
               >
                 <Text
                   style={[

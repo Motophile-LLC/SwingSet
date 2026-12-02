@@ -69,7 +69,7 @@ export class ContactExchangeService {
   public async getTapsHistory(userId: string, eventId?: string): Promise<TapTonightRecord[]> {
     let attendeeQuery = this.supabase
       .from('event_attendees')
-      .select('id, event_id, events(title)')
+      .select('id, event_id, events(title, is_lifestyle, category)')
       .eq('user_id', userId);
 
     if (eventId) {
@@ -79,10 +79,15 @@ export class ContactExchangeService {
     const { data: myAttendances, error: attErr } = await attendeeQuery;
     if (attErr || !myAttendances || myAttendances.length === 0) return [];
 
-    const myAttendeeIds = myAttendances.map((a) => a.id);
+    const lifestyleAttendances = myAttendances.filter((a: any) =>
+      Boolean(a.events?.is_lifestyle || a.events?.category === 'Lifestyle')
+    );
+    if (lifestyleAttendances.length === 0) return [];
+
+    const myAttendeeIds = lifestyleAttendances.map((a) => a.id);
     const eventTitleByEventId = new Map<string, string>();
-    myAttendances.forEach((a: any) => {
-      eventTitleByEventId.set(a.event_id, a.events?.title || 'SwingSet Event');
+    lifestyleAttendances.forEach((a: any) => {
+      eventTitleByEventId.set(a.event_id, a.events?.title || 'Ludivic Event');
     });
 
     const { data: taps, error: tapErr } = await this.supabase
@@ -147,7 +152,7 @@ export class ContactExchangeService {
       results.push({
         tap_id: tap.id,
         event_id: tap.event_id,
-        event_title: eventTitleByEventId.get(tap.event_id) || 'SwingSet Event',
+        event_title: eventTitleByEventId.get(tap.event_id) || 'Ludivic Event',
         partner_attendee_id: partner.id,
         partner_user_id: partner.user_id,
         partner_display_name: partner.display_name,
@@ -319,7 +324,7 @@ export class ContactExchangeService {
       return {
         partner_user_id: partnerId,
         display_name: live?.default_display_name || snap.display_name || 'Connected Guest',
-        event_title: row.events?.title || snap.event_title || 'SwingSet Event',
+        event_title: row.events?.title || snap.event_title || 'Ludivic Event',
         responded_at: row.responded_at,
         event_photo_url: snap.event_photo_url || live?.avatar_url || null,
         bio_tagline: live?.bio_tagline || snap.bio_tagline || null,

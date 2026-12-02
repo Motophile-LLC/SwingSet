@@ -16,9 +16,11 @@ import Constants from 'expo-constants';
 import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
 import Svg, { Path } from 'react-native-svg';
-import { AlertCircle, Key, LogIn, ShieldCheck, User } from 'lucide-react-native';
+import { AlertCircle, Key, LogIn, User } from 'lucide-react-native';
+import { BRAND } from '@/constants/brand';
 import { BorderRadius, Colors, Spacing, Typography } from '@/constants/theme';
 import { useUser } from '@/context/UserContext';
+import { consumePendingInviteCode } from '@/src/lib/inviteLinks';
 import { extractAuthParam, getOAuthRedirectUrl, supabase } from '@/src/lib/supabase';
 
 WebBrowser.maybeCompleteAuthSession();
@@ -72,7 +74,12 @@ export default function LoginScreen() {
     const row = await refreshProfileFromSupabase();
     const isComplete = Boolean(row?.onboarding_completed && row?.default_display_name?.trim());
     if (isComplete) {
-      router.replace('/(tabs)' as any);
+      const pendingCode = await consumePendingInviteCode();
+      if (pendingCode) {
+        router.replace(`/invite/${encodeURIComponent(pendingCode)}` as any);
+      } else {
+        router.replace('/(tabs)' as any);
+      }
     } else {
       router.replace('/(onboarding)/step1-identity' as any);
     }
@@ -244,22 +251,14 @@ export default function LoginScreen() {
         <View style={s.headerBox}>
           <View style={s.iconRing}>
             <Image
-              source={require('@/assets/SSLogo.png')}
+              source={require('@/assets/ludivic-logo.png')}
               style={s.logoImage}
               resizeMode="cover"
             />
           </View>
-          <Text style={Typography.header}>SwingSet</Text>
-          <Text style={s.headerSub}>
-            Private, invitation-only social events, icebreakers, and mutual contact exchange.
-          </Text>
-        </View>
-
-        <View style={s.privacyCard}>
-          <ShieldCheck size={20} color={Colors.accent.copper} />
-          <Text style={s.privacyText}>
-            Private static profile • Non-searchable • Only people you tap in a game can exchange info.
-          </Text>
+          <Text style={Typography.header}>{BRAND.name}</Text>
+          <Text style={s.taglineText}>{BRAND.tagline}</Text>
+          <Text style={s.headerSub}>{BRAND.mission}</Text>
         </View>
 
         {errorMsg ? (
@@ -391,6 +390,13 @@ const s = StyleSheet.create({
     width: '100%',
     height: '100%',
   },
+  taglineText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: Colors.accent.copper,
+    marginTop: 4,
+    textAlign: 'center',
+  },
   headerSub: {
     fontSize: 13,
     color: Colors.text.secondary,
@@ -398,18 +404,6 @@ const s = StyleSheet.create({
     marginTop: 4,
     lineHeight: 18,
   },
-  privacyCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    backgroundColor: 'rgba(200, 109, 81, 0.12)',
-    borderWidth: 1,
-    borderColor: Colors.accent.copper,
-    borderRadius: BorderRadius.md,
-    padding: Spacing.md,
-    marginBottom: Spacing.md,
-  },
-  privacyText: { flex: 1, color: Colors.text.primary, fontSize: 12, lineHeight: 17 },
   errCard: {
     flexDirection: 'row',
     alignItems: 'center',
