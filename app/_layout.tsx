@@ -1,31 +1,12 @@
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import React, { useEffect, useState } from 'react';
-import { Keyboard, KeyboardAvoidingView, Platform, View } from 'react-native';
+import React from 'react';
+import { KeyboardAvoidingView, Platform, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Colors } from '@/constants/theme';
 import { UserProvider } from '@/context/UserContext';
-import { GameProvider } from '@/context/GameContext';
 
 export default function RootLayout() {
-  const [androidKeyboardHeight, setAndroidKeyboardHeight] = useState(0);
-
-  useEffect(() => {
-    if (Platform.OS !== 'android') return;
-
-    const showSub = Keyboard.addListener('keyboardDidShow', (e) => {
-      setAndroidKeyboardHeight(e.endCoordinates.height);
-    });
-    const hideSub = Keyboard.addListener('keyboardDidHide', () => {
-      setAndroidKeyboardHeight(0);
-    });
-
-    return () => {
-      showSub.remove();
-      hideSub.remove();
-    };
-  }, []);
-
   const stackContent = (
     <Stack
       screenOptions={{
@@ -49,33 +30,28 @@ export default function RootLayout() {
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
       <Stack.Screen name="swingset-gate" options={{ headerShown: false }} />
       <Stack.Screen name="invite/[code]" options={{ headerShown: false }} />
+      <Stack.Screen name="host/create" options={{ title: 'Create Event' }} />
+      <Stack.Screen name="event/[id]/index" options={{ title: 'Event Room' }} />
+      <Stack.Screen name="event/[id]/checkin" options={{ title: 'Event Check-In' }} />
     </Stack>
   );
 
   return (
     <SafeAreaProvider>
       <UserProvider>
-        <GameProvider>
-          <StatusBar style="light" />
-          {Platform.OS === 'ios' ? (
-            <KeyboardAvoidingView
-              style={{ flex: 1, backgroundColor: Colors.background.black }}
-              behavior="padding"
-            >
-              {stackContent}
-            </KeyboardAvoidingView>
-          ) : (
-            <View
-              style={{
-                flex: 1,
-                backgroundColor: Colors.background.black,
-                paddingBottom: androidKeyboardHeight,
-              }}
-            >
-              {stackContent}
-            </View>
-          )}
-        </GameProvider>
+        <StatusBar style="light" />
+        {Platform.OS === 'ios' ? (
+          <KeyboardAvoidingView
+            style={{ flex: 1, backgroundColor: Colors.background.black }}
+            behavior="padding"
+          >
+            {stackContent}
+          </KeyboardAvoidingView>
+        ) : (
+          <View style={{ flex: 1, backgroundColor: Colors.background.black }}>
+            {stackContent}
+          </View>
+        )}
       </UserProvider>
     </SafeAreaProvider>
   );

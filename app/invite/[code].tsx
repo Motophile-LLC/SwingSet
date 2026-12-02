@@ -1,13 +1,13 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  SafeAreaView,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Lock } from 'lucide-react-native';
 import { BorderRadius, Colors, Spacing } from '@/constants/theme';
 import { useUser } from '@/context/UserContext';
@@ -20,28 +20,36 @@ export default function InviteRedirectScreen() {
   const params = useLocalSearchParams<{ code?: string }>();
   const rawCode = Array.isArray(params.code) ? params.code[0] : params.code;
   const normalizedCode = (rawCode || '').trim().toUpperCase();
-  const { refreshProfileFromSupabase } = useUser();
+  const { refreshProfileFromSupabase, getProfileError } = useUser();
 
   const [loading, setLoading] = useState(true);
   const [notFoundMsg, setNotFoundMsg] = useState('');
+  const [canRetry, setCanRetry] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
-  useEffect(() => {
-    let active = true;
+  const resolveInvite = useCallback(async () => {
+    setLoading(true);
+    setNotFoundMsg('');
+    setCanRetry(false);
 
-    const resolveInvite = async () => {
-      if (!normalizedCode) {
-        if (active) {
-          setNotFoundMsg('No invitation code was provided.');
-          setLoading(false);
-        }
-        return;
-      }
+    if (!normalizedCode) {
+      setNotFoundMsg('No invitation code was provided.');
+      setLoading(false);
+      return;
+    }
 
+    try {
       const {
         data: { session },
+        error: sessionErr,
       } = await supabase.auth.getSession();
 
-      if (!active) return;
+      if (sessionErr) {
+        setNotFoundMsg(sessionErr.message || 'Could not verify session.');
+        setCanRetry(true);
+        setLoading(false);
+        return;
+      }
 
       if (!session?.user) {
         await setPendingInviteCode(normalizedCode);
@@ -50,7 +58,13 @@ export default function InviteRedirectScreen() {
       }
 
       const profileRow = await refreshProfileFromSupabase();
-      if (!active) return;
+      const profileErr = getProfileError();
+      if (!profileRow && profileErr) {
+        setNotFoundMsg('Could not reach server to load your profile. Please try again.');
+        setCanRetry(true);
+        setLoading(false);
+        return;
+      }
 
       const isComplete = Boolean(
         profileRow?.onboarding_completed && profileRow?.default_display_name?.trim()
@@ -65,11 +79,10 @@ export default function InviteRedirectScreen() {
         p_code: normalizedCode,
       });
 
-      if (!active) return;
-
       const ev = (data as EventLookupResult | null) ?? null;
       if (error || !ev) {
         setNotFoundMsg('This invitation link is invalid, expired, or no longer active.');
+        setCanRetry(Boolean(error));
         setLoading(false);
         return;
       }
@@ -79,12 +92,15 @@ export default function InviteRedirectScreen() {
         return;
       }
 
+      const resolvedInviteCode = ev.invite_code || (ev.matched_by === 'invite_code' ? normalizedCode : undefined);
+      const resolvedDoorPin = ev.matched_by === 'door_pin' ? normalizedCode : undefined;
+
       if (ev.is_lifestyle && !profileRow?.swingset_opted_in) {
         router.replace({
           pathname: '/swingset-gate',
           params: {
             eventId: ev.event_id,
-            inviteCode: normalizedCode,
+            ...(resolvedInviteCode ? { inviteCode: resolvedInviteCode } : {}),
             eventTitle: ev.title,
           },
         } as any);
@@ -95,17 +111,28 @@ export default function InviteRedirectScreen() {
         pathname: '/event/[id]/checkin',
         params: {
           id: ev.event_id,
-          inviteCode: normalizedCode,
+          ...(resolvedInviteCode ? { inviteCode: resolvedInviteCode } : {}),
+          ...(resolvedDoorPin ? { doorPin: resolvedDoorPin } : {}),
         },
       } as any);
+    } catch (err: any) {
+      setNotFoundMsg(err?.message || 'Unable to verify invitation right now.');
+      setCanRetry(true);
+      setLoading(false);
+    }
+  }, [getProfileError, normalizedCode, refreshProfileFromSupabase, router]);
+
+  useEffect(() => {
+    let active = true;
+    const run = async () => {
+      if (!active) return;
+      await resolveInvite();
     };
-
-    resolveInvite();
-
+    void run();
     return () => {
       active = false;
     };
-  }, [normalizedCode, refreshProfileFromSupabase, router]);
+  }, [attempt, resolveInvite]);
 
   if (loading) {
     return (
@@ -126,11 +153,19 @@ export default function InviteRedirectScreen() {
         <Text style={s.desc}>
           {notFoundMsg || 'Check your invitation link or ask your host for an updated code.'}
         </Text>
+        {canRetry ? (
+          <TouchableOpacity
+            style={s.btn}
+            onPress={() => setAttempt((n) => n + 1)}
+          >
+            <Text style={s.btnText}>Retry</Text>
+          </TouchableOpacity>
+        ) : null}
         <TouchableOpacity
-          style={s.btn}
+          style={canRetry ? s.secondaryBtn : s.btn}
           onPress={() => router.replace('/(tabs)' as any)}
         >
-          <Text style={s.btnText}>Return to Event Hub</Text>
+          <Text style={canRetry ? s.secondaryBtnText : s.btnText}>Return to Event Hub</Text>
         </TouchableOpacity>
       </View>
     </SafeAreaView>
@@ -194,5 +229,19 @@ const s = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 14,
     fontWeight: '800',
+  },
+  secondaryBtn: {
+    width: '100%',
+    backgroundColor: Colors.background.card,
+    borderWidth: 1,
+    borderColor: Colors.border.steelGray,
+    borderRadius: BorderRadius.md,
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
+  secondaryBtnText: {
+    color: Colors.text.secondary,
+    fontSize: 13,
+    fontWeight: '700',
   },
 });

@@ -8,6 +8,7 @@ import {
 /**
  * Builds the exact permitted contact payload based on the attendee's
  * event check-in `shared_field_keys` (Phone, Email, Instagram, Club, SLS, Custom 0-3).
+ * Strictly respects empty arrays so unshared fields are never leaked.
  */
 export function buildPermittedContactSnapshot(
   profile: UserProfile,
@@ -15,11 +16,7 @@ export function buildPermittedContactSnapshot(
   eventPhotoUrl: string | null | undefined,
   sharedFieldKeys: string[]
 ): UnlockedContactPayload {
-  const allowed = new Set(
-    sharedFieldKeys && sharedFieldKeys.length > 0
-      ? sharedFieldKeys
-      : ['phone', 'email', 'instagram', 'club_account', 'sls', 'custom_0', 'custom_1', 'custom_2', 'custom_3']
-  );
+  const allowed = new Set(Array.isArray(sharedFieldKeys) ? sharedFieldKeys : []);
   const snapshot: UnlockedContactPayload = {
     partner_user_id: profile.id,
     display_name: displayName || profile.default_display_name,
@@ -124,12 +121,21 @@ export class ContactExchangeService {
       if (seenPartnerEvent.has(dedupeKey)) continue;
       seenPartnerEvent.add(dedupeKey);
 
-      const ex = (exchanges || []).find(
+      const matchingExchanges = (exchanges || []).filter(
         (e: any) =>
           e.event_id === tap.event_id &&
           ((e.requester_user_id === userId && e.recipient_user_id === partner.user_id) ||
             (e.recipient_user_id === userId && e.requester_user_id === partner.user_id))
       );
+
+      // Prefer accepted > incoming pending > pending > declined
+      const ex =
+        matchingExchanges.find((e: any) => e.status === 'accepted') ||
+        matchingExchanges.find(
+          (e: any) => e.status === 'pending' && e.recipient_user_id === userId
+        ) ||
+        matchingExchanges.find((e: any) => e.status === 'pending') ||
+        matchingExchanges[0];
 
       let exchangeStatus: TapTonightRecord['exchange_status'] = null;
       let unlockedContact: UnlockedContactPayload | null = null;
@@ -169,13 +175,58 @@ export class ContactExchangeService {
   }
 
   /**
-   * Initiates a mutual "Request Contact Exchange" from a verified game tap
+   * Initiates a mutual "Request Contact Exchange" from a verified game tap.
+   * Handles both directions safely and auto-accepts if the other party already requested.
    */
   public async requestContactExchange(params: {
     eventId: string;
     requesterUserId: string;
     recipientUserId: string;
   }): Promise<{ error: string | null }> {
+    const { data: existingRows, error: lookupErr } = await this.supabase
+      .from('contact_exchanges')
+      .select('id, status, requester_user_id, recipient_user_id')
+      .eq('event_id', params.eventId)
+      .or(
+        `and(requester_user_id.eq.${params.requesterUserId},recipient_user_id.eq.${params.recipientUserId}),and(requester_user_id.eq.${params.recipientUserId},recipient_user_id.eq.${params.requesterUserId})`
+      );
+
+    if (lookupErr) {
+      return { error: lookupErr.message };
+    }
+
+    const rows = existingRows || [];
+    if (rows.some((r: any) => r.status === 'accepted')) {
+      return { error: null };
+    }
+
+    const incomingPending = rows.find(
+      (r: any) =>
+        r.status === 'pending' &&
+        r.requester_user_id === params.recipientUserId &&
+        r.recipient_user_id === params.requesterUserId
+    );
+    if (incomingPending) {
+      return this.respondToContactExchange({
+        exchangeId: incomingPending.id,
+        recipientUserId: params.requesterUserId,
+        accept: true,
+      });
+    }
+
+    if (
+      rows.some(
+        (r: any) =>
+          r.status === 'pending' && r.requester_user_id === params.requesterUserId
+      )
+    ) {
+      return { error: null };
+    }
+
+    if (rows.some((r: any) => r.status === 'declined')) {
+      return { error: 'This contact exchange was previously declined.' };
+    }
+
     const [{ data: profile }, { data: attendance }] = await Promise.all([
       this.supabase.from('profiles').select('*').eq('id', params.requesterUserId).maybeSingle(),
       this.supabase
@@ -187,7 +238,7 @@ export class ContactExchangeService {
     ]);
 
     if (!profile) {
-      return { error: 'Could not load your static profile.' };
+      return { error: 'Could not load your profile.' };
     }
 
     const requesterSnapshot = buildPermittedContactSnapshot(
@@ -197,16 +248,13 @@ export class ContactExchangeService {
       attendance?.shared_field_keys || []
     );
 
-    const { error } = await this.supabase.from('contact_exchanges').upsert(
-      {
-        event_id: params.eventId,
-        requester_user_id: params.requesterUserId,
-        recipient_user_id: params.recipientUserId,
-        status: 'pending',
-        requester_unlocked_data: requesterSnapshot,
-      },
-      { onConflict: 'event_id,requester_user_id,recipient_user_id' }
-    );
+    const { error } = await this.supabase.from('contact_exchanges').insert({
+      event_id: params.eventId,
+      requester_user_id: params.requesterUserId,
+      recipient_user_id: params.recipientUserId,
+      status: 'pending',
+      requester_unlocked_data: requesterSnapshot,
+    });
 
     return { error: error ? error.message : null };
   }
@@ -249,7 +297,7 @@ export class ContactExchangeService {
     ]);
 
     if (!profile) {
-      return { error: 'Could not load your static profile.' };
+      return { error: 'Could not load your profile.' };
     }
 
     const recipientSnapshot = buildPermittedContactSnapshot(
@@ -273,8 +321,8 @@ export class ContactExchangeService {
   }
 
   /**
-   * Little Black Book (Permanent Address Book): returns all mutually accepted contacts across all past events,
-   * merged with live static profile updates so contact info never goes stale.
+   * Little Black Book (Permanent Address Book): returns deduplicated mutually accepted contacts
+   * built strictly from each partner's permitted `unlocked_data` snapshot (never leaks full profile rows).
    */
   public async getPermanentAddressBook(userId: string): Promise<UnlockedContactPayload[]> {
     const { data, error } = await this.supabase
@@ -295,46 +343,36 @@ export class ContactExchangeService {
 
     if (error || !data || data.length === 0) return [];
 
-    const partnerUserIds = Array.from(
-      new Set(
-        data.map((row: any) =>
-          row.requester_user_id === userId ? row.recipient_user_id : row.requester_user_id
-        )
-      )
-    );
+    const seenPartners = new Set<string>();
+    const results: UnlockedContactPayload[] = [];
 
-    // Fetch live static profiles for mutually accepted contacts (permitted by RLS policy)
-    const { data: liveProfiles } = await this.supabase
-      .from('profiles')
-      .select('*')
-      .in('id', partnerUserIds);
-
-    const profileMap = new Map<string, UserProfile>();
-    (liveProfiles || []).forEach((p: any) => profileMap.set(p.id, p as UserProfile));
-
-    return data.map((row: any) => {
+    for (const row of data as any[]) {
       const partnerId =
         row.requester_user_id === userId ? row.recipient_user_id : row.requester_user_id;
+      if (!partnerId || seenPartners.has(partnerId)) continue;
+      seenPartners.add(partnerId);
+
       const snap: UnlockedContactPayload =
         (row.requester_user_id === userId
           ? row.recipient_unlocked_data
           : row.requester_unlocked_data) || { display_name: 'Connected Guest' };
-      const live = profileMap.get(partnerId);
 
-      return {
+      results.push({
         partner_user_id: partnerId,
-        display_name: live?.default_display_name || snap.display_name || 'Connected Guest',
+        display_name: snap.display_name || 'Connected Guest',
         event_title: row.events?.title || snap.event_title || 'Ludivic Event',
         responded_at: row.responded_at,
-        event_photo_url: snap.event_photo_url || live?.avatar_url || null,
-        bio_tagline: live?.bio_tagline || snap.bio_tagline || null,
-        phone: live?.contact_phone || snap.phone,
-        email: live?.contact_email || snap.email,
-        instagram: live?.contact_instagram || snap.instagram,
-        club_account: live?.contact_club_account || snap.club_account,
-        sls: live?.contact_sls || snap.sls,
+        event_photo_url: snap.event_photo_url || null,
+        bio_tagline: snap.bio_tagline || null,
+        phone: snap.phone,
+        email: snap.email,
+        instagram: snap.instagram,
+        club_account: snap.club_account,
+        sls: snap.sls,
         custom_fields: snap.custom_fields,
-      };
-    });
+      });
+    }
+
+    return results;
   }
 }

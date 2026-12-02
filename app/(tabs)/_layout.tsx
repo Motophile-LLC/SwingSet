@@ -40,7 +40,7 @@ export default function TabsLayout() {
           paddingVertical: 4,
         },
         tabBarActiveTintColor: Colors.accent.copper,
-        tabBarInactiveTintColor: Colors.border.brushedSteel,
+        tabBarInactiveTintColor: '#8A8AA8',
       }}
     >
       <Tabs.Screen

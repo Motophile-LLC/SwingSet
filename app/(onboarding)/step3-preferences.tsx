@@ -121,20 +121,15 @@ export default function Step3PreferencesScreen() {
       const interestedInValues: InterestedInType[] =
         interestedIn.length > 0 ? interestedIn : ['everyone'];
 
-      const bioParts = [
-        profile.identity.karaokeSong ? `Karaoke: ${profile.identity.karaokeSong}` : '',
-        profile.identity.favoriteTravelSpot
-          ? `Travel: ${profile.identity.favoriteTravelSpot}`
-          : '',
-        profile.identity.hiddenSkill ? `Skill: ${profile.identity.hiddenSkill}` : '',
-      ].filter(Boolean);
-      const bioTagline = bioParts.join(' • ') || null;
+      const bioTagline = profile.identity.bioTagline?.trim() || null;
 
       // Max 4 items enforced by DB constraint max_four_custom_fields
       const customFields = [
         { label: 'boundaries', value: boundaries.join(', ') },
         { label: 'play_style', value: profile.partner.playStyle },
-        { label: 'partner_code', value: profile.partner.enteredCode || profile.partner.linkCode },
+        ...(profile.partner.enteredCode
+          ? [{ label: 'partner_code', value: profile.partner.enteredCode }]
+          : []),
       ].slice(0, 4);
 
       const cleanPhone = phone.trim();
@@ -150,9 +145,6 @@ export default function Step3PreferencesScreen() {
           gender,
           interested_in: interestedInValues,
           bio_tagline: bioTagline,
-          karaoke_song: profile.identity.karaokeSong || null,
-          favorite_travel_spot: profile.identity.favoriteTravelSpot || null,
-          hidden_skill: profile.identity.hiddenSkill || null,
           play_style: profile.partner.playStyle,
           play_boundaries: boundaries,
           partner_link_code: profile.partner.linkCode,

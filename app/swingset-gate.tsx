@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -9,6 +8,7 @@ import {
   View,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   ArrowLeft,
   CheckSquare,
@@ -21,25 +21,26 @@ import {
 } from 'lucide-react-native';
 import { BorderRadius, Colors, Spacing, Typography } from '@/constants/theme';
 import { useUser } from '@/context/UserContext';
+import { setPendingInviteCode } from '@/src/lib/inviteLinks';
 import { supabase } from '@/src/lib/supabase';
 import { EventCheckinInfo } from '@/src/types/swingset';
 
 const CODE_OF_CONDUCT = [
   {
     title: '1. Body Positivity & Respect',
-    desc: 'Every body type, background, gender, and identity is welcomed without judgment or unsolicited comments.',
+    desc: 'Every body type, background, gender, and identity is welcomed without judgment.',
   },
   {
     title: '2. Consent First, Always',
-    desc: 'Every conversation, game tap, and contact exchange is strictly mutual. “No” or silence is always respected.',
+    desc: 'Every conversation, game tap, and contact exchange is strictly mutual.',
   },
   {
     title: '3. Acceptance of All',
-    desc: 'Zero tolerance for harassment, shaming, or discrimination. SwingSet is an intentional, welcoming social space.',
+    desc: 'Zero tolerance for harassment, shaming, or discrimination.',
   },
   {
     title: '4. Discretion & Privacy',
-    desc: 'Lifestyle profiles, partner links, and contact details stay isolated inside SwingSet and are never shown to general users.',
+    desc: 'Lifestyle profiles and contacts stay strictly separated from mainstream events.',
   },
 ];
 
@@ -53,7 +54,6 @@ export default function SwingSetGateScreen() {
   const params = useLocalSearchParams<{
     eventId?: string | string[];
     inviteCode?: string | string[];
-    inviteId?: string | string[];
     eventTitle?: string | string[];
   }>();
 
@@ -76,45 +76,66 @@ export default function SwingSetGateScreen() {
       setVerifying(true);
       setErrorMsg('');
 
-      const profileRow = await refreshProfileFromSupabase();
-      if (!active) return;
+      try {
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
 
-      if (!eventId) {
-        setEventInfo(null);
+        if (!active) return;
+
+        if (!session?.user) {
+          if (inviteCode) {
+            await setPendingInviteCode(inviteCode);
+          }
+          router.replace('/(auth)/login' as any);
+          return;
+        }
+
+        const profileRow = await refreshProfileFromSupabase();
+        if (!active) return;
+
+        if (!eventId) {
+          setEventInfo(null);
+          setVerifying(false);
+          return;
+        }
+
+        const { data, error } = await supabase.rpc('get_event_checkin_info', {
+          p_event_id: eventId,
+          p_invite_code: inviteCode || null,
+        });
+
+        if (!active) return;
+
+        if (error || !data) {
+          setEventInfo(null);
+          setVerifying(false);
+          return;
+        }
+
+        const info = data as EventCheckinInfo;
+        if (Boolean(profileRow?.swingset_opted_in || info.swingset_opted_in) && info.event_id) {
+          router.replace({
+            pathname: '/event/[id]/checkin',
+            params: {
+              id: info.event_id,
+              ...(inviteCode ? { inviteCode } : {}),
+            },
+          } as any);
+          return;
+        }
+
+        setEventInfo(info);
         setVerifying(false);
-        return;
+      } catch {
+        if (active) {
+          setEventInfo(null);
+          setVerifying(false);
+        }
       }
-
-      const { data, error } = await supabase.rpc('get_event_checkin_info', {
-        p_event_id: eventId,
-        p_invite_code: inviteCode || null,
-      });
-
-      if (!active) return;
-
-      if (error || !data) {
-        setEventInfo(null);
-        setVerifying(false);
-        return;
-      }
-
-      const info = data as EventCheckinInfo;
-      if (Boolean(profileRow?.swingset_opted_in || info.swingset_opted_in) && info.event_id) {
-        router.replace({
-          pathname: '/event/[id]/checkin',
-          params: {
-            id: info.event_id,
-            ...(inviteCode ? { inviteCode } : {}),
-          },
-        } as any);
-        return;
-      }
-
-      setEventInfo(info);
-      setVerifying(false);
     };
 
-    verifyInvitation();
+    void verifyInvitation();
 
     return () => {
       active = false;
@@ -133,7 +154,7 @@ export default function SwingSetGateScreen() {
 
     setSubmitting(false);
     if (!res.ok) {
-      setErrorMsg(res.error || 'Could not verify your Lifestyle event invitation.');
+      setErrorMsg(res.error || 'Could not verify your event invitation.');
       return;
     }
 
@@ -146,11 +167,19 @@ export default function SwingSetGateScreen() {
     } as any);
   };
 
+  const handleBack = () => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/(tabs)' as any);
+    }
+  };
+
   if (verifying) {
     return (
       <SafeAreaView style={s.center}>
         <ActivityIndicator size="large" color={Colors.accent.copper} />
-        <Text style={s.loadingText}>Verifying Lifestyle Event Invitation...</Text>
+        <Text style={s.loadingText}>Verifying Invitation...</Text>
       </SafeAreaView>
     );
   }
@@ -159,6 +188,7 @@ export default function SwingSetGateScreen() {
     eventInfo && eventInfo.is_lifestyle && eventInfo.has_valid_invite
   );
 
+  // Do not advertise SwingSet details if accessed without a valid lifestyle invite
   if (!hasValidLifestyleInvite) {
     return (
       <SafeAreaView style={s.container}>
@@ -167,9 +197,9 @@ export default function SwingSetGateScreen() {
             <View style={s.lockedIconCircle}>
               <Lock size={26} color={Colors.accent.crimson} />
             </View>
-            <Text style={s.lockedTitle}>SwingSet Is Invitation Only</Text>
+            <Text style={s.lockedTitle}>Event Not Found</Text>
             <Text style={s.lockedDesc}>
-              Access to the SwingSet Lifestyle space requires a valid invitation to a private Lifestyle event (via an event invite code, invite link, or host email invitation).
+              This invitation link is invalid, expired, or requires a private host invite.
             </Text>
             <TouchableOpacity
               style={s.returnBtn}
@@ -186,7 +216,7 @@ export default function SwingSetGateScreen() {
   return (
     <SafeAreaView style={s.container}>
       <ScrollView contentContainerStyle={s.scroll}>
-        <TouchableOpacity style={s.backBtn} onPress={() => router.back()}>
+        <TouchableOpacity style={s.backBtn} onPress={handleBack}>
           <ArrowLeft size={16} color={Colors.text.secondary} />
           <Text style={s.backText}>Back</Text>
         </TouchableOpacity>
@@ -194,22 +224,15 @@ export default function SwingSetGateScreen() {
         <View style={s.inviteBadge}>
           <Sparkles size={15} color={Colors.accent.emerald} />
           <Text style={s.inviteBadgeText}>
-            INVITED TO: {eventInfo?.title || eventTitleParam || 'Lifestyle Event'}
+            INVITED TO: {eventInfo?.title || eventTitleParam || 'Private Event'}
           </Text>
         </View>
 
         <View style={s.heroBox}>
-          <ShieldAlert size={26} color={Colors.accent.crimson} />
+          <ShieldAlert size={24} color={Colors.accent.crimson} />
           <Text style={Typography.header}>SwingSet Lifestyle Gate</Text>
           <Text style={s.heroSub}>
-            SwingSet is the dedicated, invitation-only Lifestyle space inside Ludivic—kept completely separate from mainstream neighborhood games, Trivia, and local events.
-          </Text>
-        </View>
-
-        <View style={s.privacyCard}>
-          <ShieldCheck size={20} color={Colors.accent.copper} />
-          <Text style={s.privacyText}>
-            Private static profile • Non-searchable • Only people you tap in a SwingSet game can exchange contact info.
+            Invitation-only Lifestyle space kept strictly separate from mainstream Ludivic events. Non-searchable profiles; contact info unlocks only on mutual tap.
           </Text>
         </View>
 
@@ -222,11 +245,8 @@ export default function SwingSetGateScreen() {
         <View style={s.card}>
           <View style={s.rowGap}>
             <HeartHandshake size={18} color={Colors.accent.copper} />
-            <Text style={s.cardTitle}>SWINGSET CODE OF CONDUCT</Text>
+            <Text style={s.cardTitle}>CODE OF CONDUCT</Text>
           </View>
-          <Text style={s.cardIntro}>
-            To keep Lifestyle events safe, inclusive, and fun, everyone entering SwingSet must read and accept these rules:
-          </Text>
 
           {CODE_OF_CONDUCT.map((rule) => (
             <View key={rule.title} style={s.ruleItem}>
@@ -247,7 +267,7 @@ export default function SwingSetGateScreen() {
             <Square size={22} color={Colors.text.muted} />
           )}
           <Text style={s.agreeText}>
-            I understand what Lifestyle events are and I agree to uphold the SwingSet Code of Conduct (body positivity, consent, and acceptance of all).
+            I agree to uphold the SwingSet Code of Conduct (body positivity, consent, and acceptance of all).
           </Text>
         </TouchableOpacity>
 
@@ -261,7 +281,7 @@ export default function SwingSetGateScreen() {
           ) : (
             <>
               <ShieldCheck size={18} color="#FFFFFF" />
-              <Text style={s.enterBtnText}>Accept & Continue to SwingSet Setup</Text>
+              <Text style={s.enterBtnText}>Accept & Continue to Setup</Text>
             </>
           )}
         </TouchableOpacity>
@@ -350,19 +370,8 @@ const s = StyleSheet.create({
     gap: 8,
   },
   heroSub: { color: Colors.text.secondary, fontSize: 13, lineHeight: 19 },
-  privacyCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    backgroundColor: 'rgba(200, 109, 81, 0.12)',
-    borderWidth: 1,
-    borderColor: Colors.accent.copper,
-    borderRadius: BorderRadius.md,
-    padding: Spacing.md,
-  },
-  privacyText: { flex: 1, color: Colors.text.primary, fontSize: 12, lineHeight: 17 },
   errBox: {
-    backgroundColor: 'rgba(217, 56, 58, 0.15)',
+    backgroundColor: 'rgba(255, 92, 122, 0.14)',
     borderColor: Colors.accent.crimson,
     borderWidth: 1,
     borderRadius: BorderRadius.md,
@@ -379,7 +388,6 @@ const s = StyleSheet.create({
   },
   rowGap: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   cardTitle: { color: Colors.text.copper, fontSize: 12, fontWeight: '800', letterSpacing: 0.5 },
-  cardIntro: { color: Colors.text.secondary, fontSize: 12, lineHeight: 17 },
   ruleItem: {
     backgroundColor: Colors.background.card,
     borderRadius: BorderRadius.sm,

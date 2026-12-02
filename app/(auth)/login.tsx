@@ -1,9 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { ComponentRef, useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
   Platform,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -11,17 +10,17 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { useRouter } from 'expo-router';
-import Constants from 'expo-constants';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
 import Svg, { Path } from 'react-native-svg';
-import { AlertCircle, Key, LogIn, User } from 'lucide-react-native';
+import { AlertCircle, CheckCircle2, Key, LogIn, User, UserPlus } from 'lucide-react-native';
 import { BRAND } from '@/constants/brand';
 import { BorderRadius, Colors, Spacing, Typography } from '@/constants/theme';
 import { useUser } from '@/context/UserContext';
-import { consumePendingInviteCode } from '@/src/lib/inviteLinks';
-import { extractAuthParam, getOAuthRedirectUrl, supabase } from '@/src/lib/supabase';
+import { exchangeAuthUrlOnce, resolvePostAuthDestination } from '@/src/lib/authRouting';
+import { getOAuthRedirectUrl, supabase } from '@/src/lib/supabase';
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -61,91 +60,59 @@ function AppleLogo({ size = 20, color = '#FFFFFF' }: { size?: number; color?: st
 
 export default function LoginScreen() {
   const router = useRouter();
-  const { unlockSession, refreshProfileFromSupabase } = useUser();
+  const params = useLocalSearchParams<{ error?: string | string[] }>();
+  const initialError = Array.isArray(params.error) ? params.error[0] : params.error;
 
+  const { unlockSession, refreshProfileFromSupabase, getProfileError } = useUser();
+
+  const [emailMode, setEmailMode] = useState<'signin' | 'signup'>('signin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [activeProvider, setActiveProvider] = useState<'google' | 'apple' | 'email' | null>(null);
-  const [errorMsg, setErrorMsg] = useState('');
+  const [errorMsg, setErrorMsg] = useState(() => initialError || '');
+  const [statusMsg, setStatusMsg] = useState('');
+  const passwordInputRef = useRef<ComponentRef<typeof TextInput> | null>(null);
   const isHandlingCallbackRef = useRef(false);
 
-  const routeAfterAuth = async (_userId: string) => {
+  useEffect(() => {
+    if (initialError) {
+      setErrorMsg(initialError);
+    }
+  }, [initialError]);
+
+  const routeAfterAuth = useCallback(async () => {
     unlockSession();
-    const row = await refreshProfileFromSupabase();
-    const isComplete = Boolean(row?.onboarding_completed && row?.default_display_name?.trim());
-    if (isComplete) {
-      const pendingCode = await consumePendingInviteCode();
-      if (pendingCode) {
-        router.replace(`/invite/${encodeURIComponent(pendingCode)}` as any);
-      } else {
-        router.replace('/(tabs)' as any);
-      }
-    } else {
-      router.replace('/(onboarding)/step1-identity' as any);
+    const dest = await resolvePostAuthDestination(refreshProfileFromSupabase, getProfileError);
+    if (dest.error || !dest.route) {
+      setErrorMsg(dest.error || 'Could not load your profile. Please try again.');
+      return;
     }
-  };
+    router.replace(dest.route as any);
+  }, [getProfileError, refreshProfileFromSupabase, router, unlockSession]);
 
-  const createSessionFromUrl = async (url: string) => {
-    if (isHandlingCallbackRef.current) return;
-    isHandlingCallbackRef.current = true;
-    try {
-      const errorDescription =
-        extractAuthParam(url, 'error_description') || extractAuthParam(url, 'error');
-      if (errorDescription) {
-        setErrorMsg(errorDescription.replace(/\+/g, ' '));
+  const createSessionFromUrl = useCallback(
+    async (url: string) => {
+      if (isHandlingCallbackRef.current) return;
+      isHandlingCallbackRef.current = true;
+      try {
+        const result = await exchangeAuthUrlOnce(url);
         setActiveProvider(null);
-        return;
-      }
-
-      // If another listener (e.g. auth/callback.tsx) already established the session, route immediately
-      const {
-        data: { session: existingSession },
-      } = await supabase.auth.getSession();
-      if (existingSession?.user) {
+        if (result.error) {
+          setErrorMsg(result.error);
+          return;
+        }
+        if (result.userId) {
+          await routeAfterAuth();
+        }
+      } catch (err: any) {
         setActiveProvider(null);
-        await routeAfterAuth(existingSession.user.id);
-        return;
+        setErrorMsg(err?.message || 'OAuth callback failed.');
+      } finally {
+        isHandlingCallbackRef.current = false;
       }
-
-      const code = extractAuthParam(url, 'code');
-      if (code) {
-        const { data, error } = await supabase.auth.exchangeCodeForSession(code);
-        if (error) {
-          setErrorMsg(error.message);
-          setActiveProvider(null);
-          return;
-        }
-        if (data.session?.user) {
-          setActiveProvider(null);
-          await routeAfterAuth(data.session.user.id);
-          return;
-        }
-      }
-
-      const accessToken = extractAuthParam(url, 'access_token');
-      const refreshToken = extractAuthParam(url, 'refresh_token');
-      if (accessToken && refreshToken) {
-        const { data, error } = await supabase.auth.setSession({
-          access_token: accessToken,
-          refresh_token: refreshToken,
-        });
-        if (error) {
-          setErrorMsg(error.message);
-          setActiveProvider(null);
-          return;
-        }
-        if (data.session?.user) {
-          setActiveProvider(null);
-          await routeAfterAuth(data.session.user.id);
-        }
-      }
-    } catch (err: any) {
-      setActiveProvider(null);
-      setErrorMsg(err?.message || 'OAuth callback failed.');
-    } finally {
-      isHandlingCallbackRef.current = false;
-    }
-  };
+    },
+    [routeAfterAuth]
+  );
 
   useEffect(() => {
     const sub = Linking.addEventListener('url', ({ url }) => {
@@ -161,15 +128,16 @@ export default function LoginScreen() {
             WebBrowser.dismissBrowser();
           } catch {}
         }
-        createSessionFromUrl(url);
+        void createSessionFromUrl(url);
       }
     });
     return () => sub.remove();
-  }, []);
+  }, [createSessionFromUrl]);
 
   const handleOAuthSignIn = async (provider: 'google' | 'apple') => {
     setActiveProvider(provider);
     setErrorMsg('');
+    setStatusMsg('');
     isHandlingCallbackRef.current = false;
     try {
       const redirectTo = getOAuthRedirectUrl();
@@ -192,15 +160,13 @@ export default function LoginScreen() {
         if (res.type === 'success' && res.url) {
           await createSessionFromUrl(res.url);
         } else {
-          // On Android/Expo Go, Linking listener or auth/callback.tsx may handle the session
+          // On Android / Expo Go, Linking listener or auth/callback.tsx may handle the session
           const {
             data: { session },
           } = await supabase.auth.getSession();
+          setActiveProvider(null);
           if (session?.user) {
-            setActiveProvider(null);
-            await routeAfterAuth(session.user.id);
-          } else {
-            setActiveProvider(null);
+            await routeAfterAuth();
           }
         }
       } else {
@@ -212,30 +178,85 @@ export default function LoginScreen() {
     }
   };
 
-  const handleEmailSignIn = async () => {
-    if (!email.trim() || !password.trim()) {
+  const handleEmailSubmit = async () => {
+    const cleanEmail = email.trim();
+    const cleanPassword = password.trim();
+    if (!cleanEmail || !cleanPassword) {
       setErrorMsg('Please enter both email and password.');
       return;
     }
+    if (emailMode === 'signup' && cleanPassword.length < 6) {
+      setErrorMsg('Password must be at least 6 characters.');
+      return;
+    }
+
     setActiveProvider('email');
     setErrorMsg('');
+    setStatusMsg('');
+
     try {
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email: email.trim(),
-        password: password.trim(),
-      });
-      if (error) {
+      if (emailMode === 'signup') {
+        const { data, error } = await supabase.auth.signUp({
+          email: cleanEmail,
+          password: cleanPassword,
+          options: {
+            emailRedirectTo: getOAuthRedirectUrl(),
+          },
+        });
         setActiveProvider(null);
+        if (error) {
+          setErrorMsg(error.message);
+          return;
+        }
+        if (data.session?.user) {
+          await routeAfterAuth();
+        } else {
+          setStatusMsg('Account created! Check your email to confirm, then sign in.');
+          setEmailMode('signin');
+        }
+        return;
+      }
+
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: cleanEmail,
+        password: cleanPassword,
+      });
+      setActiveProvider(null);
+      if (error) {
         setErrorMsg(error.message);
         return;
       }
       if (data.session?.user) {
-        setActiveProvider(null);
-        await routeAfterAuth(data.session.user.id);
+        await routeAfterAuth();
       }
     } catch (err: any) {
       setActiveProvider(null);
-      setErrorMsg(err?.message || 'Sign in failed.');
+      setErrorMsg(err?.message || 'Authentication failed.');
+    }
+  };
+
+  const handleForgotPassword = async () => {
+    const cleanEmail = email.trim();
+    if (!cleanEmail) {
+      setErrorMsg('Enter your email address above to receive a password reset link.');
+      return;
+    }
+    setActiveProvider('email');
+    setErrorMsg('');
+    setStatusMsg('');
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+        redirectTo: getOAuthRedirectUrl(),
+      });
+      setActiveProvider(null);
+      if (error) {
+        setErrorMsg(error.message);
+        return;
+      }
+      setStatusMsg(`Password reset email sent to ${cleanEmail}.`);
+    } catch (err: any) {
+      setActiveProvider(null);
+      setErrorMsg(err?.message || 'Could not send reset email.');
     }
   };
 
@@ -258,13 +279,19 @@ export default function LoginScreen() {
           </View>
           <Text style={Typography.header}>{BRAND.name}</Text>
           <Text style={s.taglineText}>{BRAND.tagline}</Text>
-          <Text style={s.headerSub}>{BRAND.mission}</Text>
         </View>
 
         {errorMsg ? (
           <View style={s.errCard}>
             <AlertCircle size={16} color={Colors.accent.crimson} />
             <Text style={s.errText}>{errorMsg}</Text>
+          </View>
+        ) : null}
+
+        {statusMsg ? (
+          <View style={s.statusCard}>
+            <CheckCircle2 size={16} color={Colors.accent.emerald} />
+            <Text style={s.statusText}>{statusMsg}</Text>
           </View>
         ) : null}
 
@@ -305,7 +332,32 @@ export default function LoginScreen() {
         </TouchableOpacity>
 
         <View style={s.formCard}>
-          <Text style={s.cardHeaderTitle}>OR SIGN IN WITH EMAIL</Text>
+          <View style={s.modeRow}>
+            <TouchableOpacity
+              style={[s.modeTab, emailMode === 'signin' && s.modeTabActive]}
+              onPress={() => {
+                setEmailMode('signin');
+                setErrorMsg('');
+                setStatusMsg('');
+              }}
+            >
+              <Text style={[s.modeTabText, emailMode === 'signin' && s.modeTabTextActive]}>
+                Sign In
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[s.modeTab, emailMode === 'signup' && s.modeTabActive]}
+              onPress={() => {
+                setEmailMode('signup');
+                setErrorMsg('');
+                setStatusMsg('');
+              }}
+            >
+              <Text style={[s.modeTabText, emailMode === 'signup' && s.modeTabTextActive]}>
+                Create Account
+              </Text>
+            </TouchableOpacity>
+          </View>
 
           <View style={s.inputGroup}>
             <Text style={s.inputLabel}>Email</Text>
@@ -321,7 +373,11 @@ export default function LoginScreen() {
                   setErrorMsg('');
                 }}
                 autoCapitalize="none"
+                autoComplete="email"
+                textContentType="emailAddress"
                 keyboardType="email-address"
+                returnKeyType="next"
+                onSubmitEditing={() => passwordInputRef.current?.focus()}
               />
             </View>
           </View>
@@ -331,6 +387,7 @@ export default function LoginScreen() {
             <View style={s.inputWrap}>
               <Key size={18} color={Colors.accent.copper} style={{ marginRight: 8 }} />
               <TextInput
+                ref={passwordInputRef}
                 style={s.input}
                 placeholder="••••••••"
                 placeholderTextColor={Colors.text.muted}
@@ -341,25 +398,41 @@ export default function LoginScreen() {
                 }}
                 secureTextEntry
                 autoCapitalize="none"
+                autoComplete={emailMode === 'signup' ? 'new-password' : 'password'}
+                textContentType={emailMode === 'signup' ? 'newPassword' : 'password'}
+                returnKeyType="go"
+                onSubmitEditing={handleEmailSubmit}
               />
             </View>
           </View>
 
-          <TouchableOpacity style={s.signInBtn} onPress={handleEmailSignIn} disabled={isBusy}>
+          <TouchableOpacity style={s.signInBtn} onPress={handleEmailSubmit} disabled={isBusy}>
             {activeProvider === 'email' ? (
               <ActivityIndicator color={Colors.accent.copper} />
             ) : (
               <>
-                <LogIn size={18} color={Colors.accent.copper} style={{ marginRight: 8 }} />
-                <Text style={s.signInBtnText}>Sign In with Email</Text>
+                {emailMode === 'signup' ? (
+                  <UserPlus size={18} color={Colors.accent.copper} style={{ marginRight: 8 }} />
+                ) : (
+                  <LogIn size={18} color={Colors.accent.copper} style={{ marginRight: 8 }} />
+                )}
+                <Text style={s.signInBtnText}>
+                  {emailMode === 'signup' ? 'Create Account' : 'Sign In with Email'}
+                </Text>
               </>
             )}
           </TouchableOpacity>
-        </View>
 
-        <Text style={s.debugRedirectText}>
-          Redirect: {getOAuthRedirectUrl()} ({Constants.executionEnvironment}/{String(Constants.appOwnership)})
-        </Text>
+          {emailMode === 'signin' ? (
+            <TouchableOpacity
+              style={s.forgotBtn}
+              onPress={handleForgotPassword}
+              disabled={isBusy}
+            >
+              <Text style={s.forgotText}>Forgot password?</Text>
+            </TouchableOpacity>
+          ) : null}
+        </View>
       </ScrollView>
     </SafeAreaView>
   );
@@ -397,18 +470,11 @@ const s = StyleSheet.create({
     marginTop: 4,
     textAlign: 'center',
   },
-  headerSub: {
-    fontSize: 13,
-    color: Colors.text.secondary,
-    textAlign: 'center',
-    marginTop: 4,
-    lineHeight: 18,
-  },
   errCard: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: 'rgba(217, 56, 58, 0.15)',
+    backgroundColor: 'rgba(255, 92, 122, 0.14)',
     borderWidth: 1,
     borderColor: Colors.accent.crimson,
     borderRadius: BorderRadius.md,
@@ -416,6 +482,18 @@ const s = StyleSheet.create({
     marginBottom: Spacing.md,
   },
   errText: { color: Colors.accent.crimson, fontSize: 12, fontWeight: '700', flex: 1 },
+  statusCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(52, 211, 153, 0.14)',
+    borderWidth: 1,
+    borderColor: Colors.accent.emerald,
+    borderRadius: BorderRadius.md,
+    padding: 12,
+    marginBottom: Spacing.md,
+  },
+  statusText: { color: '#A7F3D0', fontSize: 12, fontWeight: '700', flex: 1 },
   logoWrap: { marginRight: 10, justifyContent: 'center', alignItems: 'center' },
   googleBtn: {
     backgroundColor: '#FFFFFF',
@@ -430,7 +508,7 @@ const s = StyleSheet.create({
   appleBtn: {
     backgroundColor: '#141416',
     borderWidth: 1,
-    borderColor: Colors.border.brushedSteel,
+    borderColor: Colors.border.steelGray,
     borderRadius: BorderRadius.md,
     paddingVertical: 14,
     flexDirection: 'row',
@@ -447,12 +525,31 @@ const s = StyleSheet.create({
     padding: Spacing.md,
     marginBottom: Spacing.md,
   },
-  cardHeaderTitle: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: Colors.accent.copper,
-    letterSpacing: 1,
+  modeRow: {
+    flexDirection: 'row',
+    gap: 8,
     marginBottom: Spacing.md,
+  },
+  modeTab: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: BorderRadius.sm,
+    backgroundColor: Colors.background.card,
+    borderWidth: 1,
+    borderColor: Colors.border.steelGray,
+    alignItems: 'center',
+  },
+  modeTabActive: {
+    borderColor: Colors.accent.copper,
+    backgroundColor: 'rgba(90, 107, 255, 0.16)',
+  },
+  modeTabText: {
+    color: Colors.text.secondary,
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  modeTabTextActive: {
+    color: Colors.text.primary,
   },
   inputGroup: { marginBottom: Spacing.md },
   inputLabel: {
@@ -485,10 +582,13 @@ const s = StyleSheet.create({
     marginTop: Spacing.xs,
   },
   signInBtnText: { color: Colors.accent.copper, fontSize: 15, fontWeight: '800' },
-  debugRedirectText: {
-    color: Colors.text.muted,
-    fontSize: 11,
-    textAlign: 'center',
-    marginTop: 4,
+  forgotBtn: {
+    alignItems: 'center',
+    paddingTop: 12,
+  },
+  forgotText: {
+    color: Colors.text.secondary,
+    fontSize: 12,
+    fontWeight: '700',
   },
 });

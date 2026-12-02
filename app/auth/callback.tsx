@@ -5,18 +5,33 @@ import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
 import { Colors } from '@/constants/theme';
 import { useUser } from '@/context/UserContext';
-import { consumePendingInviteCode } from '@/src/lib/inviteLinks';
-import { extractAuthParam, supabase } from '@/src/lib/supabase';
+import { exchangeAuthUrlOnce, resolvePostAuthDestination } from '@/src/lib/authRouting';
+import { supabase } from '@/src/lib/supabase';
 
 WebBrowser.maybeCompleteAuthSession();
 
 export default function AuthCallbackScreen() {
   const router = useRouter();
   const url = Linking.useURL();
-  const { unlockSession, refreshProfileFromSupabase } = useUser();
+  const { unlockSession, refreshProfileFromSupabase, getProfileError } = useUser();
 
   useEffect(() => {
     let active = true;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const finishRouting = async () => {
+      unlockSession();
+      const dest = await resolvePostAuthDestination(refreshProfileFromSupabase, getProfileError);
+      if (!active) return;
+      if (dest.error || !dest.route) {
+        router.replace({
+          pathname: '/(auth)/login',
+          params: { error: dest.error || 'Could not load your profile.' },
+        } as any);
+        return;
+      }
+      router.replace(dest.route as any);
+    };
 
     const handleCallback = async () => {
       try {
@@ -26,38 +41,25 @@ export default function AuthCallbackScreen() {
           } catch {}
         }
 
-        const {
-          data: { session: existingSession },
-        } = await supabase.auth.getSession();
+        const targetUrl =
+          url ||
+          (Platform.OS === 'web' && typeof window !== 'undefined' ? window.location.href : '') ||
+          (await Linking.getInitialURL()) ||
+          '';
 
-        if (!existingSession?.user) {
-          const targetUrl =
-            url ||
-            (Platform.OS === 'web' && typeof window !== 'undefined' ? window.location.href : '') ||
-            (await Linking.getInitialURL()) ||
-            '';
-
-          if (targetUrl) {
-            const errorDescription =
-              extractAuthParam(targetUrl, 'error_description') ||
-              extractAuthParam(targetUrl, 'error');
-            if (errorDescription) {
-              if (active) router.replace('/(auth)/login' as any);
-              return;
-            }
-
-            const accessToken = extractAuthParam(targetUrl, 'access_token');
-            const refreshToken = extractAuthParam(targetUrl, 'refresh_token');
-            const code = extractAuthParam(targetUrl, 'code');
-
-            if (accessToken && refreshToken) {
-              await supabase.auth.setSession({
-                access_token: accessToken,
-                refresh_token: refreshToken,
-              });
-            } else if (code) {
-              await supabase.auth.exchangeCodeForSession(code);
-            }
+        if (targetUrl) {
+          const result = await exchangeAuthUrlOnce(targetUrl);
+          if (!active) return;
+          if (result.error) {
+            router.replace({
+              pathname: '/(auth)/login',
+              params: { error: result.error },
+            } as any);
+            return;
+          }
+          if (result.userId) {
+            await finishRouting();
+            return;
           }
         }
 
@@ -68,64 +70,40 @@ export default function AuthCallbackScreen() {
         if (!active) return;
 
         if (session?.user) {
-          unlockSession();
-          const row = await refreshProfileFromSupabase();
-          if (!active) return;
-          const isComplete = Boolean(row?.onboarding_completed && row?.default_display_name?.trim());
-          if (isComplete) {
-            const pendingCode = await consumePendingInviteCode();
-            if (!active) return;
-            if (pendingCode) {
-              router.replace(`/invite/${encodeURIComponent(pendingCode)}` as any);
-            } else {
-              router.replace('/(tabs)' as any);
-            }
-          } else {
-            router.replace('/(onboarding)/step1-identity' as any);
-          }
+          await finishRouting();
         } else {
-          // Give login.tsx listener a brief moment if it is mid-exchange
-          setTimeout(async () => {
+          retryTimer = setTimeout(async () => {
             if (!active) return;
             const {
               data: { session: retrySession },
             } = await supabase.auth.getSession();
+            if (!active) return;
             if (retrySession?.user) {
-              unlockSession();
-              const row = await refreshProfileFromSupabase();
-              if (!active) return;
-              const isComplete = Boolean(
-                row?.onboarding_completed && row?.default_display_name?.trim()
-              );
-              if (isComplete) {
-                const pendingCode = await consumePendingInviteCode();
-                if (!active) return;
-                router.replace(
-                  (pendingCode
-                    ? `/invite/${encodeURIComponent(pendingCode)}`
-                    : '/(tabs)') as any
-                );
-              } else {
-                router.replace('/(onboarding)/step1-identity' as any);
-              }
+              await finishRouting();
             } else {
               router.replace('/(auth)/login' as any);
             }
           }, 800);
         }
-      } catch {
+      } catch (err: any) {
         if (active) {
-          router.replace('/(auth)/login' as any);
+          router.replace({
+            pathname: '/(auth)/login',
+            params: { error: err?.message || 'Sign-in could not be completed.' },
+          } as any);
         }
       }
     };
 
-    handleCallback();
+    void handleCallback();
 
     return () => {
       active = false;
+      if (retryTimer) {
+        clearTimeout(retryTimer);
+      }
     };
-  }, [url, unlockSession, refreshProfileFromSupabase, router]);
+  }, [getProfileError, refreshProfileFromSupabase, router, unlockSession, url]);
 
   return (
     <View style={s.container}>

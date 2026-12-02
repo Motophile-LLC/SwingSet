@@ -29,7 +29,6 @@ import {
 } from 'lucide-react-native';
 import { BorderRadius, Colors, Spacing } from '@/constants/theme';
 import { useUser } from '@/context/UserContext';
-import { useGame } from '@/context/GameContext';
 import { supabase } from '@/src/lib/supabase';
 import { SubscriptionTier } from '@/src/types/swingset';
 
@@ -60,7 +59,6 @@ export default function ProfileTabScreen() {
     resetOnboarding,
     lockSession,
   } = useUser();
-  const { resetGameData } = useGame();
   const tierOptions = profile.swingsetOptedIn ? SWINGSET_TIER_OPTIONS : MAINSTREAM_TIER_OPTIONS;
 
   const [isEditingName, setIsEditingName] = useState(false);
@@ -227,7 +225,6 @@ export default function ProfileTabScreen() {
 
   const handleResetAll = async () => {
     resetOnboarding();
-    resetGameData();
     router.replace('/(onboarding)/step1-identity' as any);
   };
 

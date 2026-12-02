@@ -14,6 +14,7 @@ const WAKE_LOCK_TAG = 'ludivic-active-round';
 export class LudivicHardwareController {
   private nearbyPeers = new Map<string, NearbyBlePeer>();
   private nfcModule: any = null;
+  private pendingHapticTimers: ReturnType<typeof setTimeout>[] = [];
 
   /**
    * 1. SCREEN WAKE-LOCK: Keeps iOS/Android screen awake during active Scramble & Mingle rounds
@@ -43,22 +44,26 @@ export class LudivicHardwareController {
     try {
       switch (pattern) {
         case 'catalyst_received':
-          await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-          setTimeout(() => {
-            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
-          }, 140);
+          await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
+          this.pendingHapticTimers.push(
+            setTimeout(() => {
+              void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {});
+            }, 140)
+          );
           break;
         case 'tap_confirmed':
-          await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
           break;
         case 'mingle_start':
-          await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
-          setTimeout(() => {
-            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-          }, 180);
+          await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {});
+          this.pendingHapticTimers.push(
+            setTimeout(() => {
+              void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+            }, 180)
+          );
           break;
         case 'hot_proximity':
-          await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+          await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
           break;
       }
     } catch {
@@ -66,42 +71,33 @@ export class LudivicHardwareController {
     }
   }
 
+  public clearPendingHaptics(): void {
+    this.pendingHapticTimers.forEach((t) => clearTimeout(t));
+    this.pendingHapticTimers = [];
+  }
+
   /**
-   * 3. NFC TAP LISTENER (Gracefully uses react-native-nfc-manager in Dev Builds,
-   *    and safely falls back to BLE + 3-char code in Expo Go / Web)
+   * 3. NFC TAP LISTENER (Safe no-op until native NFC manager is explicitly added to a dev build;
+   *    avoids static Metro bundling errors in Expo Go / EAS builds)
    */
-  public async startNfcScan(onTagScanned: (payloadText: string) => void): Promise<boolean> {
+  public async startNfcScan(_onTagScanned: (payloadText: string) => void): Promise<boolean> {
     try {
-      // Dynamic require so Expo Go does not crash when native NFC module isn't linked
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
-      const NfcManagerModule = require('react-native-nfc-manager');
-      const NfcManager = NfcManagerModule.default;
-      const NfcTech = NfcManagerModule.NfcTech;
-      const Ndef = NfcManagerModule.Ndef;
-
-      const supported = await NfcManager.isSupported();
-      if (!supported) return false;
-
-      await NfcManager.start();
-      this.nfcModule = NfcManager;
-
-      await NfcManager.requestTechnology(NfcTech.Ndef);
-      const tag = await NfcManager.getTag();
-      if (tag?.ndefMessage?.length > 0) {
-        const text = Ndef.text.decodePayload(tag.ndefMessage[0].payload);
-        if (text) onTagScanned(text);
+      if (this.nfcModule?.cancelTechnologyRequest) {
+        await this.nfcModule.cancelTechnologyRequest().catch(() => {});
       }
-      return true;
-    } catch {
-      // Expected in Expo Go or devices without NFC enabled -> use 3-char code fallback
       return false;
+    } finally {
+      if (this.nfcModule?.cancelTechnologyRequest) {
+        await this.nfcModule.cancelTechnologyRequest().catch(() => {});
+        this.nfcModule = null;
+      }
     }
   }
 
   public async stopNfcScan(): Promise<void> {
     try {
-      if (this.nfcModule) {
-        await this.nfcModule.cancelTechnologyRequest();
+      if (this.nfcModule?.cancelTechnologyRequest) {
+        await this.nfcModule.cancelTechnologyRequest().catch(() => {});
         this.nfcModule = null;
       }
     } catch {

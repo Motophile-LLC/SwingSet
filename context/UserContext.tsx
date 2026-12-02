@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useCallback, useEffect } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { supabase } from '@/src/lib/supabase';
 import {
   AttendeeBucketType,
@@ -111,6 +111,7 @@ interface UserContextType {
   updateMembership: (data: Partial<MembershipInfo>) => void;
   hydrateFromSupabaseProfile: (row: SupabaseProfileRow, isComplete?: boolean) => void;
   refreshProfileFromSupabase: () => Promise<SupabaseProfileRow | null>;
+  getProfileError: () => string | null;
   generatePartnerCode: () => string;
   completeOnboarding: () => void;
   acceptSwingSetGate: (params: {
@@ -120,8 +121,7 @@ interface UserContextType {
   resetOnboarding: () => void;
   lockSession: () => void;
   unlockSession: () => void;
-  loginWithCredentials: (nameOrEmail: string, pinOrCode: string) => boolean;
-  logout: () => void;
+  logout: () => Promise<void>;
 }
 
 const initialIdentity: UserIdentity = {
@@ -148,7 +148,7 @@ const createInitialPartner = (): PartnerInfo => ({
 
 const initialPreferences: PreferencesInfo = {
   lookingFor: ['everyone'],
-  playBoundaries: ['Social / Vibe Check Only'],
+  playBoundaries: [],
 };
 
 const initialContactVault: ContactVaultInfo = {
@@ -183,6 +183,11 @@ export const UserProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [profile, setProfile] = useState<UserProfileState>(createInitialProfile);
   const [isSessionLocked, setIsSessionLocked] = useState<boolean>(false);
   const [isLoadingProfile, setIsLoadingProfile] = useState<boolean>(true);
+
+  const inFlightRefreshRef = useRef<Promise<SupabaseProfileRow | null> | null>(null);
+  const lastProfileErrorRef = useRef<string | null>(null);
+
+  const getProfileError = useCallback(() => lastProfileErrorRef.current, []);
 
   const updateIdentity = useCallback((data: Partial<UserIdentity>) => {
     setProfile((prev) => ({
@@ -246,8 +251,12 @@ export const UserProvider: React.FC<{ children: React.ReactNode }> = ({ children
         (row.play_style as PlayStyleType) ||
         (findField('play_style') as PlayStyleType) ||
         'Play Together as a Unit';
-      const partnerCodeVal = row.linked_partner_code || findField('partner_code') || '';
       const myLinkCode = row.partner_link_code || generateRandomPartnerCode();
+      const fieldPartnerCode = findField('partner_code');
+      const partnerCodeVal =
+        row.linked_partner_code ||
+        (fieldPartnerCode && fieldPartnerCode !== myLinkCode ? fieldPartnerCode : '') ||
+        '';
 
       const interestedArr =
         Array.isArray(row.interested_in) && row.interested_in.length > 0
@@ -255,46 +264,31 @@ export const UserProvider: React.FC<{ children: React.ReactNode }> = ({ children
           : (['everyone'] as InterestedInType[]);
 
       const tagline = row.bio_tagline || '';
-      let karaokeSong = row.karaoke_song || '';
-      let favoriteTravelSpot = row.favorite_travel_spot || '';
-      let hiddenSkill = row.hidden_skill || '';
-
-      if (!karaokeSong && !favoriteTravelSpot && !hiddenSkill && tagline) {
-        tagline.split('•').forEach((part) => {
-          const trimmed = part.trim();
-          if (trimmed.startsWith('Karaoke:'))
-            karaokeSong = trimmed.replace('Karaoke:', '').trim();
-          else if (trimmed.startsWith('Travel:'))
-            favoriteTravelSpot = trimmed.replace('Travel:', '').trim();
-          else if (trimmed.startsWith('Skill:'))
-            hiddenSkill = trimmed.replace('Skill:', '').trim();
-        });
-      }
+      const karaokeSong = row.karaoke_song || '';
+      const favoriteTravelSpot = row.favorite_travel_spot || '';
+      const hiddenSkill = row.hidden_skill || '';
 
       const isComplete =
         typeof isCompleteOverride === 'boolean'
           ? isCompleteOverride
           : Boolean(row.onboarding_completed);
 
-      setProfile((prev) => ({
-        ...prev,
+      setProfile({
         userId: row.id,
         identity: {
-          ...prev.identity,
           displayName: row.default_display_name || row.sso_full_name || '',
           ssoFullName: row.sso_full_name || '',
           avatarUrl: row.avatar_url || '',
-          homeCity: row.home_city || prev.identity.homeCity,
+          homeCity: row.home_city || '',
           whoYouAre: (row.bucket_type as WhoYouAreType) || 'single',
           gender: (row.gender as GenderType) || 'man',
           interestedIn: interestedArr,
           bioTagline: tagline,
-          karaokeSong: karaokeSong || prev.identity.karaokeSong,
-          favoriteTravelSpot: favoriteTravelSpot || prev.identity.favoriteTravelSpot,
-          hiddenSkill: hiddenSkill || prev.identity.hiddenSkill,
+          karaokeSong,
+          favoriteTravelSpot,
+          hiddenSkill,
         },
         partner: {
-          ...prev.partner,
           linkCode: myLinkCode,
           playStyle: playStyleVal,
           enteredCode: partnerCodeVal,
@@ -303,8 +297,7 @@ export const UserProvider: React.FC<{ children: React.ReactNode }> = ({ children
         },
         preferences: {
           lookingFor: interestedArr,
-          playBoundaries:
-            parsedBoundaries.length > 0 ? parsedBoundaries : prev.preferences.playBoundaries,
+          playBoundaries: parsedBoundaries,
         },
         contactVault: {
           phone: row.contact_phone || '',
@@ -321,100 +314,140 @@ export const UserProvider: React.FC<{ children: React.ReactNode }> = ({ children
         },
         isOnboardingCompleted: isComplete,
         swingsetOptedIn: Boolean(row.swingset_opted_in),
-      }));
+      });
       setIsSessionLocked(false);
     },
     []
   );
 
   const refreshProfileFromSupabase = useCallback(async (): Promise<SupabaseProfileRow | null> => {
-    try {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
+    if (inFlightRefreshRef.current) {
+      return inFlightRefreshRef.current;
+    }
 
-      if (!session?.user) {
+    const promise = (async (): Promise<SupabaseProfileRow | null> => {
+      lastProfileErrorRef.current = null;
+      try {
+        const {
+          data: { session },
+          error: sessionErr,
+        } = await supabase.auth.getSession();
+
+        if (sessionErr) {
+          lastProfileErrorRef.current = sessionErr.message;
+          setIsLoadingProfile(false);
+          return null;
+        }
+
+        if (!session?.user) {
+          setIsLoadingProfile(false);
+          return null;
+        }
+
+        const user = session.user;
+        const ssoName =
+          user.user_metadata?.full_name ||
+          user.user_metadata?.name ||
+          (user.email ? user.email.split('@')[0] : '');
+        const ssoAvatar =
+          user.user_metadata?.avatar_url || user.user_metadata?.picture || '';
+        const ssoEmail = user.email || '';
+
+        const { data: existingRow, error: selectErr } = await supabase
+          .from('profiles')
+          .select('*')
+          .eq('id', user.id)
+          .maybeSingle();
+
+        if (selectErr) {
+          lastProfileErrorRef.current = selectErr.message;
+          setIsLoadingProfile(false);
+          return null;
+        }
+
+        let row = existingRow as SupabaseProfileRow | null;
+
+        if (!row) {
+          const { data: created, error: createErr } = await supabase
+            .from('profiles')
+            .upsert(
+              {
+                id: user.id,
+                default_display_name: ssoName || 'Guest',
+                sso_full_name: ssoName || null,
+                contact_email: ssoEmail || null,
+                avatar_url: ssoAvatar || null,
+                onboarding_completed: false,
+              },
+              { onConflict: 'id' }
+            )
+            .select('*')
+            .maybeSingle();
+
+          if (createErr) {
+            lastProfileErrorRef.current = createErr.message;
+            setIsLoadingProfile(false);
+            return null;
+          }
+          row = created as SupabaseProfileRow | null;
+        } else if (
+          (!row.sso_full_name && ssoName) ||
+          (!row.contact_email && ssoEmail) ||
+          (!row.avatar_url && ssoAvatar) ||
+          row.default_display_name === 'Host User'
+        ) {
+          const { data: updated, error: updateErr } = await supabase
+            .from('profiles')
+            .update({
+              default_display_name:
+                row.default_display_name === 'Host User' || !row.default_display_name
+                  ? ssoName || 'Guest'
+                  : row.default_display_name,
+              sso_full_name: row.sso_full_name || ssoName || null,
+              contact_email: row.contact_email || ssoEmail || null,
+              avatar_url: row.avatar_url || ssoAvatar || null,
+            })
+            .eq('id', user.id)
+            .select('*')
+            .maybeSingle();
+
+          if (!updateErr && updated) {
+            row = updated as SupabaseProfileRow;
+          }
+        }
+
+        if (row) {
+          hydrateFromSupabaseProfile(row);
+        }
+        setIsLoadingProfile(false);
+        return row;
+      } catch (err: any) {
+        lastProfileErrorRef.current = err?.message || 'Could not load profile.';
         setIsLoadingProfile(false);
         return null;
+      } finally {
+        inFlightRefreshRef.current = null;
       }
+    })();
 
-      const user = session.user;
-      const ssoName =
-        user.user_metadata?.full_name ||
-        user.user_metadata?.name ||
-        (user.email ? user.email.split('@')[0] : '');
-      const ssoAvatar =
-        user.user_metadata?.avatar_url || user.user_metadata?.picture || '';
-      const ssoEmail = user.email || '';
-
-      let { data: row } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('id', user.id)
-        .maybeSingle();
-
-      // If no profile row exists yet or SSO fields need backfilling, upsert SSO defaults safely
-      if (!row) {
-        const { data: created } = await supabase
-          .from('profiles')
-          .upsert(
-            {
-              id: user.id,
-              default_display_name: ssoName || 'Guest',
-              sso_full_name: ssoName || null,
-              contact_email: ssoEmail || null,
-              avatar_url: ssoAvatar || null,
-              partner_link_code: generateRandomPartnerCode(),
-              onboarding_completed: false,
-            },
-            { onConflict: 'id' }
-          )
-          .select('*')
-          .maybeSingle();
-        row = created;
-      } else if (
-        (!row.sso_full_name && ssoName) ||
-        (!row.contact_email && ssoEmail) ||
-        (!row.avatar_url && ssoAvatar) ||
-        row.default_display_name === 'Host User'
-      ) {
-        const { data: updated } = await supabase
-          .from('profiles')
-          .update({
-            default_display_name:
-              row.default_display_name === 'Host User' || !row.default_display_name
-                ? ssoName || 'Guest'
-                : row.default_display_name,
-            sso_full_name: row.sso_full_name || ssoName || null,
-            contact_email: row.contact_email || ssoEmail || null,
-            avatar_url: row.avatar_url || ssoAvatar || null,
-          })
-          .eq('id', user.id)
-          .select('*')
-          .maybeSingle();
-        if (updated) row = updated;
-      }
-
-      if (row) {
-        hydrateFromSupabaseProfile(row);
-      }
-      setIsLoadingProfile(false);
-      return row;
-    } catch {
-      setIsLoadingProfile(false);
-      return null;
-    }
+    inFlightRefreshRef.current = promise;
+    return promise;
   }, [hydrateFromSupabaseProfile]);
 
-  // Automatically hydrate profile on app launch and whenever Supabase Auth session changes
+  // Hydrate profile via Supabase Auth state lifecycle (avoids duplicate cold-start calls)
   useEffect(() => {
-    refreshProfileFromSupabase();
-
-    const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: authListener } = supabase.auth.onAuthStateChange((event, session) => {
       if (session?.user) {
-        refreshProfileFromSupabase();
+        if (
+          event === 'INITIAL_SESSION' ||
+          event === 'SIGNED_IN' ||
+          event === 'USER_UPDATED'
+        ) {
+          void refreshProfileFromSupabase();
+        }
       } else {
         setProfile(createInitialProfile());
+        setIsLoadingProfile(false);
       }
     });
 
@@ -481,25 +514,13 @@ export const UserProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setIsSessionLocked(false);
   }, []);
 
-  const loginWithCredentials = useCallback((nameOrEmail: string, pinOrCode: string): boolean => {
-    if (!nameOrEmail.trim()) return false;
-    if (pinOrCode.trim() === 'NASH-25' || pinOrCode.trim().length === 4) {
-      setProfile((prev) => {
-        if (!prev.identity.displayName) {
-          return {
-            ...prev,
-            identity: { ...prev.identity, displayName: nameOrEmail.trim() },
-          };
-        }
-        return prev;
-      });
-      setIsSessionLocked(false);
-      return true;
+  const logout = useCallback(async () => {
+    try {
+      await supabase.auth.signOut();
+    } catch {
+      // Ignore signOut errors and clear local session state
     }
-    return false;
-  }, []);
-
-  const logout = useCallback(() => {
+    setProfile(createInitialProfile());
     setIsSessionLocked(true);
   }, []);
 
@@ -516,13 +537,13 @@ export const UserProvider: React.FC<{ children: React.ReactNode }> = ({ children
         updateMembership,
         hydrateFromSupabaseProfile,
         refreshProfileFromSupabase,
+        getProfileError,
         generatePartnerCode,
         completeOnboarding,
         acceptSwingSetGate,
         resetOnboarding,
         lockSession,
         unlockSession,
-        loginWithCredentials,
         logout,
       }}
     >

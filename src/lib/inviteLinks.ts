@@ -1,7 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import Constants from 'expo-constants';
-import * as Linking from 'expo-linking';
-import { NativeModules, Platform } from 'react-native';
+import { Platform } from 'react-native';
+import { buildRuntimeAppUrl } from '@/src/lib/runtimeUrls';
 
 const PENDING_INVITE_STORAGE_KEY = 'ludivic_pending_invite_code';
 
@@ -13,71 +12,7 @@ const PENDING_INVITE_STORAGE_KEY = 'ludivic_pending_invite_code';
  */
 export function getEventInviteUrl(inviteCode: string): string {
   const cleanCode = encodeURIComponent(inviteCode.trim().toUpperCase());
-  const path = `invite/${cleanCode}`;
-
-  if (Platform.OS === 'web') {
-    if (typeof window !== 'undefined' && window.location?.origin) {
-      return `${window.location.origin}/${path}`;
-    }
-    return Linking.createURL(path);
-  }
-
-  if (!NativeModules.EXDevLauncher) {
-    try {
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const { getBundleOrigin } = require('expo/internal/bundle-origin') as {
-        getBundleOrigin: () => string | null;
-      };
-      const bundleOrigin = getBundleOrigin();
-      const match = bundleOrigin?.match(/^(https?):\/\/([^/]+)/i);
-      if (match) {
-        const scheme = match[1].toLowerCase() === 'https' ? 'exps' : 'exp';
-        return `${scheme}://${match[2]}/--/${path}`;
-      }
-    } catch {
-      // fall through
-    }
-
-    try {
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const { NativeSourceCode } = require('react-native/unstable-internals-do-not-use') as {
-        NativeSourceCode?: { getConstants?: () => { scriptURL?: string | null } };
-      };
-      const nativeScriptUrl = NativeSourceCode?.getConstants?.()?.scriptURL;
-      const nativeMatch = nativeScriptUrl?.match(/^(https?):\/\/([^/]+)/i);
-      if (nativeMatch) {
-        const scheme = nativeMatch[1].toLowerCase() === 'https' ? 'exps' : 'exp';
-        return `${scheme}://${nativeMatch[2]}/--/${path}`;
-      }
-    } catch {
-      // fall through
-    }
-
-    const scriptUrl: string | undefined =
-      NativeModules.SourceCode?.getConstants?.()?.scriptURL ??
-      NativeModules.SourceCode?.scriptURL;
-
-    const scriptMatch = scriptUrl?.match(/^(https?):\/\/([^/]+)/i);
-    if (scriptMatch) {
-      const scheme = scriptMatch[1].toLowerCase() === 'https' ? 'exps' : 'exp';
-      return `${scheme}://${scriptMatch[2]}/--/${path}`;
-    }
-
-    const hostUri =
-      Constants.expoConfig?.hostUri ||
-      (Constants.expoGoConfig as { debuggerHost?: string } | null)?.debuggerHost;
-    if (hostUri) {
-      const cleanHost = hostUri.replace(/^[a-z]+:\/\//i, '').replace(/\/.*$/, '');
-      return `exp://${cleanHost}/--/${path}`;
-    }
-
-    if (Constants.linkingUri && /^exps?:\/\//i.test(Constants.linkingUri)) {
-      const base = Constants.linkingUri.replace(/\/+$/, '');
-      return base.endsWith('/--') ? `${base}/${path}` : `${base}/--/${path}`;
-    }
-  }
-
-  return Linking.createURL(path);
+  return buildRuntimeAppUrl(`invite/${cleanCode}`);
 }
 
 /**
