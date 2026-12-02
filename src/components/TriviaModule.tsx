@@ -29,6 +29,13 @@ import {
   TriviaGenre,
   TriviaQuestion,
 } from '@/src/data/triviaBank';
+import {
+  fetchAllActiveTriviaQuestions,
+  fetchRecentUsedQuestionIds,
+  pickRandomTriviaQuestion,
+  shuffleArray,
+  syncMonthlyTriviaFeedIfNeeded,
+} from '@/src/services/triviaSyncService';
 
 export type TriviaPlayMode = 'teams' | 'solo';
 export type TriviaGenreSelection = TriviaGenre | 'Random Mix';
@@ -78,6 +85,7 @@ interface TriviaModuleProps {
   attendees?: EventAttendee[];
   hostUserId?: string;
   venueName?: string;
+  onRoundActiveChange?: (isActive: boolean) => void;
 }
 
 const OPTION_LETTERS = ['A', 'B', 'C', 'D'] as const;
@@ -91,6 +99,7 @@ export function TriviaModule({
   attendees = [],
   hostUserId,
   venueName = '',
+  onRoundActiveChange,
 }: TriviaModuleProps) {
   const [state, setState] = useState<TriviaLiveState>({
     playMode: 'teams',
@@ -111,6 +120,7 @@ export function TriviaModule({
 
   const [customBank, setCustomBank] = useState<TriviaQuestion[]>([]);
   const [remoteBank, setRemoteBank] = useState<TriviaQuestion[]>([]);
+  const [monthlyFeedBank, setMonthlyFeedBank] = useState<TriviaQuestion[]>([]);
   const [usedQuestionIds, setUsedQuestionIds] = useState<string[]>([]);
   const [teamNameInput, setTeamNameInput] = useState('');
   const [showCustomForm, setShowCustomForm] = useState(false);
@@ -120,6 +130,18 @@ export function TriviaModule({
   const [secondsLeft, setSecondsLeft] = useState<number>(30);
 
   const channelRef = useRef<any>(null);
+
+  const isRoundActive = state.phase === 'question' || state.phase === 'revealed';
+
+  useEffect(() => {
+    onRoundActiveChange?.(isRoundActive);
+  }, [isRoundActive, onRoundActiveChange]);
+
+  useEffect(() => {
+    return () => {
+      onRoundActiveChange?.(false);
+    };
+  }, [onRoundActiveChange]);
 
   // Synced countdown computed from broadcast questionEndsAt timestamp
   useEffect(() => {
@@ -164,25 +186,13 @@ export function TriviaModule({
     return () => clearTimeout(timer);
   }, [isHost, state.phase, state.roundQuestionIndex, state.questionsPerRound, state.questionIndex]);
 
-  // Load previously used questions for this venue (across hosts) or host so we avoid repeats
+  // Load questions used in the last 30 days for this venue or host (auto-rotates monthly)
   useEffect(() => {
     if (!isHost || !hostUserId) return;
     const loadUsedHistory = async () => {
       try {
-        const venueKey = (venueName || '').trim().toLowerCase();
-        const baseQuery = supabase
-          .from('trivia_question_history')
-          .select('question_id')
-          .order('used_at', { ascending: false })
-          .limit(1000);
-
-        const { data, error } = venueKey
-          ? await baseQuery.or(`venue_key.eq.${venueKey},host_user_id.eq.${hostUserId}`)
-          : await baseQuery.eq('host_user_id', hostUserId);
-
-        if (!error && data) {
-          setUsedQuestionIds(data.map((r: any) => r.question_id));
-        }
+        const ids = await fetchRecentUsedQuestionIds(hostUserId, venueName);
+        setUsedQuestionIds(ids);
       } catch {
         // Ignore if migration 009 not applied yet
       }
@@ -217,55 +227,37 @@ export function TriviaModule({
   }, [eventId]);
 
   useEffect(() => {
+    let cancelled = false;
     const loadActiveQuestions = async () => {
       try {
-        let query = supabase
-          .from('trivia_questions')
-          .select('id, genre, question, options, correct_index, points, is_custom')
-          .eq('status', 'active');
-
-        if (state.genre !== 'Random Mix') {
-          query = query.eq('genre', state.genre);
-        }
-
-        const { data, error } = await query.limit(1000);
-        if (error || !data || data.length === 0) {
-          setRemoteBank([]);
-          return;
-        }
-
-        const mapped: TriviaQuestion[] = data
-          .filter((row: any) => Array.isArray(row.options) && row.options.length === 4)
-          .map((row: any) => ({
-            id: row.id,
-            genre: row.genre as TriviaGenre,
-            question: row.question,
-            options: row.options as [string, string, string, string],
-            correctIndex: row.correct_index as 0 | 1 | 2 | 3,
-            points: row.points || 100,
-            isCustom: Boolean(row.is_custom),
-          }));
-        setRemoteBank(mapped);
+        const [remote, monthly] = await Promise.all([
+          fetchAllActiveTriviaQuestions(state.genre),
+          syncMonthlyTriviaFeedIfNeeded(false),
+        ]);
+        if (cancelled) return;
+        setRemoteBank(remote);
+        setMonthlyFeedBank(monthly.questions);
       } catch {
         // Fallback to CURATED_TRIVIA_BANK if offline or migration 005 not applied yet
       }
     };
     loadActiveQuestions();
+    return () => {
+      cancelled = true;
+    };
   }, [state.genre]);
 
   const genreQuestions = useMemo(() => {
     const base = remoteBank.length > 0 ? remoteBank : CURATED_TRIVIA_BANK;
+    const combined = [...customBank, ...monthlyFeedBank, ...base];
     const all =
       state.genre === 'Random Mix'
-        ? [...customBank, ...base]
-        : [...customBank, ...base].filter((q) => q.genre === state.genre);
+        ? combined
+        : combined.filter((q) => q.genre === state.genre);
     const unused = all.filter((q) => !usedQuestionIds.includes(q.id));
     const pool = unused.length > 0 ? unused : all;
-    if (state.genre === 'Random Mix') {
-      return [...pool].sort(() => Math.random() - 0.5);
-    }
-    return pool;
-  }, [customBank, remoteBank, state.genre, usedQuestionIds]);
+    return shuffleArray(pool);
+  }, [customBank, monthlyFeedBank, remoteBank, state.genre, usedQuestionIds]);
 
   const myTeam = useMemo(
     () =>
@@ -335,7 +327,11 @@ export function TriviaModule({
   // Host actions
   const handleStartQuestion = (indexOverride?: number, roundQIdxOverride?: number, nextRoundNum?: number) => {
     const idx = indexOverride !== undefined ? indexOverride : state.questionIndex;
-    const q = genreQuestions[idx % Math.max(genreQuestions.length, 1)] || CURATED_TRIVIA_BANK[0];
+    const q = pickRandomTriviaQuestion(
+      genreQuestions,
+      usedQuestionIds,
+      state.activeQuestion?.id
+    );
     const dur = state.questionDurationSec || 30;
     recordQuestionUsed(q.id);
     broadcastState({
