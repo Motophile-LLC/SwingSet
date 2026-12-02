@@ -1,13 +1,15 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  SafeAreaView,
+  Linking,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
 import {
   BookUser,
@@ -36,85 +38,128 @@ export default function LittleBlackBookScreen() {
   const { profile } = useUser();
   const [activeTab, setActiveTab] = useState<'mutual' | 'taps'>('mutual');
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
   const [allTaps, setAllTaps] = useState<TapTonightRecord[]>([]);
   const [mutualContacts, setMutualContacts] = useState<UnlockedContactPayload[]>([]);
-  const [statusBanner, setStatusBanner] = useState('');
+  const [statusBanner, setStatusBanner] = useState<{ text: string; isError?: boolean } | null>(null);
 
   const exchangeService = useMemo(() => new ContactExchangeService(supabase), []);
 
   const loadLittleBlackBook = useCallback(async () => {
-    setLoading(true);
-    const {
-      data: { session },
-    } = await supabase.auth.getSession();
-    const uid = session?.user?.id || profile.userId;
+    try {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      const uid = session?.user?.id || profile.userId;
 
-    if (!uid) {
+      if (!uid) {
+        return;
+      }
+
+      const [tapsHistory, permanentContacts] = await Promise.all([
+        exchangeService.getTapsHistory(uid),
+        exchangeService.getPermanentAddressBook(uid),
+      ]);
+
+      setAllTaps(tapsHistory);
+      setMutualContacts(permanentContacts);
+    } catch {
+      setStatusBanner({ text: 'Could not load contacts right now. Pull down to retry.', isError: true });
+    } finally {
       setLoading(false);
-      return;
     }
-
-    const [tapsHistory, permanentContacts] = await Promise.all([
-      exchangeService.getTapsHistory(uid),
-      exchangeService.getPermanentAddressBook(uid),
-    ]);
-
-    setAllTaps(tapsHistory);
-    setMutualContacts(permanentContacts);
-    setLoading(false);
   }, [exchangeService, profile.userId]);
 
   useFocusEffect(
     useCallback(() => {
       if (profile.swingsetOptedIn) {
         loadLittleBlackBook();
+      } else {
+        setLoading(false);
       }
     }, [loadLittleBlackBook, profile.swingsetOptedIn])
   );
 
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    await loadLittleBlackBook();
+    setRefreshing(false);
+  };
+
   const handleRequestContact = async (item: TapTonightRecord) => {
-    const {
-      data: { session },
-    } = await supabase.auth.getSession();
-    const uid = session?.user?.id || profile.userId;
-    if (!uid) return;
+    if (busyId) return;
+    setBusyId(item.tap_id);
+    try {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      const uid = session?.user?.id || profile.userId;
+      if (!uid) return;
 
-    const { error } = await exchangeService.requestContactExchange({
-      eventId: item.event_id,
-      requesterUserId: uid,
-      recipientUserId: item.partner_user_id,
-    });
+      const { error } = await exchangeService.requestContactExchange({
+        eventId: item.event_id,
+        requesterUserId: uid,
+        recipientUserId: item.partner_user_id,
+      });
 
-    if (error) {
-      setStatusBanner(`Could not send request: ${error}`);
-    } else {
-      setStatusBanner(`Contact request sent to ${item.partner_display_name}!`);
-      await loadLittleBlackBook();
+      if (error) {
+        setStatusBanner({ text: `Could not send request: ${error}`, isError: true });
+      } else {
+        setStatusBanner({ text: `Contact request sent to ${item.partner_display_name}!` });
+        await loadLittleBlackBook();
+      }
+    } catch (err: any) {
+      setStatusBanner({ text: err?.message || 'Could not send contact request.', isError: true });
+    } finally {
+      setBusyId(null);
     }
   };
 
   const handleRespondToRequest = async (exchangeId: string, accept: boolean, name: string) => {
-    const {
-      data: { session },
-    } = await supabase.auth.getSession();
-    const uid = session?.user?.id || profile.userId;
-    if (!uid) return;
+    if (busyId) return;
+    setBusyId(exchangeId);
+    try {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      const uid = session?.user?.id || profile.userId;
+      if (!uid) return;
 
-    const { error } = await exchangeService.respondToContactExchange({
-      exchangeId,
-      recipientUserId: uid,
-      accept,
-    });
+      const { error } = await exchangeService.respondToContactExchange({
+        exchangeId,
+        recipientUserId: uid,
+        accept,
+      });
 
-    if (error) {
-      setStatusBanner(`Error: ${error}`);
-    } else {
-      setStatusBanner(
-        accept
-          ? `Mutual Contact Unlocked with ${name}! Added to your Little Black Book.`
-          : `Request from ${name} declined.`
-      );
-      await loadLittleBlackBook();
+      if (error) {
+        setStatusBanner({ text: `Error: ${error}`, isError: true });
+      } else {
+        setStatusBanner({
+          text: accept
+            ? `Mutual Contact Unlocked with ${name}! Added to your Little Black Book.`
+            : `Request from ${name} declined.`,
+        });
+        await loadLittleBlackBook();
+      }
+    } catch (err: any) {
+      setStatusBanner({ text: err?.message || 'Could not update request.', isError: true });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const openTel = (phone: string) => {
+    const digits = phone.replace(/[^\d+]/g, '');
+    if (digits) {
+      Linking.openURL(`tel:${digits}`).catch(() => {});
+    }
+  };
+
+  const openMailto = (emailAddr: string) => {
+    const clean = emailAddr.trim();
+    if (clean) {
+      Linking.openURL(`mailto:${clean}`).catch(() => {});
     }
   };
 
@@ -122,7 +167,7 @@ export default function LittleBlackBookScreen() {
 
   if (!profile.swingsetOptedIn) {
     return (
-      <SafeAreaView style={s.container}>
+      <SafeAreaView style={s.container} edges={['left', 'right']}>
         <View style={s.gateWrap}>
           <View style={s.gateCard}>
             <View style={s.gateIconCircle}>
@@ -136,7 +181,7 @@ export default function LittleBlackBookScreen() {
               style={s.gateBtn}
               onPress={() => router.replace('/(tabs)' as any)}
             >
-              <Text style={s.gateBtnText}>Return to Event Hub</Text>
+              <Text style={s.gateBtnText}>Return to Play Hub</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -145,8 +190,17 @@ export default function LittleBlackBookScreen() {
   }
 
   return (
-    <SafeAreaView style={s.container}>
-      <ScrollView contentContainerStyle={s.scroll}>
+    <SafeAreaView style={s.container} edges={['left', 'right']}>
+      <ScrollView
+        contentContainerStyle={s.scroll}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={handleRefresh}
+            tintColor={Colors.accent.copper}
+          />
+        }
+      >
         {/* Header Card */}
         <View style={s.headerCard}>
           <View style={s.headerTopRow}>
@@ -159,24 +213,22 @@ export default function LittleBlackBookScreen() {
                 Zero public directory • Only people you tapped in a game appear here
               </Text>
             </View>
-            <TouchableOpacity style={s.refreshBtn} onPress={loadLittleBlackBook}>
+            <TouchableOpacity style={s.refreshBtn} onPress={handleRefresh}>
               <RefreshCw size={16} color={Colors.accent.copper} />
             </TouchableOpacity>
-          </View>
-
-          <View style={s.tierRow}>
-            <Crown size={14} color={Colors.accent.copper} />
-            <Text style={s.tierText}>
-              Account Tier: {(profile.membership.tier || 'free').toUpperCase()} • All-Time History Saved
-            </Text>
           </View>
         </View>
 
         {statusBanner ? (
-          <View style={s.bannerBox}>
-            <Sparkles size={16} color={Colors.accent.emerald} />
-            <Text style={s.bannerText}>{statusBanner}</Text>
-            <TouchableOpacity onPress={() => setStatusBanner('')}>
+          <View style={[s.bannerBox, statusBanner.isError && s.bannerBoxErr]}>
+            <Sparkles
+              size={16}
+              color={statusBanner.isError ? Colors.accent.crimson : Colors.accent.emerald}
+            />
+            <Text style={[s.bannerText, statusBanner.isError && { color: Colors.accent.crimson }]}>
+              {statusBanner.text}
+            </Text>
+            <TouchableOpacity onPress={() => setStatusBanner(null)} hitSlop={8}>
               <X size={16} color={Colors.text.secondary} />
             </TouchableOpacity>
           </View>
@@ -251,45 +303,57 @@ export default function LittleBlackBookScreen() {
 
                   <View style={s.vaultList}>
                     {contact.phone ? (
-                      <View style={s.vaultRow}>
+                      <TouchableOpacity style={s.vaultRow} onPress={() => openTel(contact.phone!)}>
                         <Phone size={14} color={Colors.accent.copper} />
                         <Text style={s.vaultLabel}>Phone:</Text>
-                        <Text style={s.vaultVal}>{contact.phone}</Text>
-                      </View>
+                        <Text style={s.vaultValLink} selectable={true}>
+                          {contact.phone}
+                        </Text>
+                      </TouchableOpacity>
                     ) : null}
                     {contact.email ? (
-                      <View style={s.vaultRow}>
+                      <TouchableOpacity style={s.vaultRow} onPress={() => openMailto(contact.email!)}>
                         <Mail size={14} color={Colors.accent.copper} />
                         <Text style={s.vaultLabel}>Email:</Text>
-                        <Text style={s.vaultVal}>{contact.email}</Text>
-                      </View>
+                        <Text style={s.vaultValLink} selectable={true}>
+                          {contact.email}
+                        </Text>
+                      </TouchableOpacity>
                     ) : null}
                     {contact.instagram ? (
                       <View style={s.vaultRow}>
                         <Sparkles size={14} color={Colors.accent.copper} />
                         <Text style={s.vaultLabel}>Instagram:</Text>
-                        <Text style={s.vaultVal}>{contact.instagram}</Text>
+                        <Text style={s.vaultVal} selectable={true}>
+                          {contact.instagram}
+                        </Text>
                       </View>
                     ) : null}
                     {contact.sls ? (
                       <View style={s.vaultRow}>
                         <ShieldCheck size={14} color={Colors.accent.copper} />
                         <Text style={s.vaultLabel}>SLS:</Text>
-                        <Text style={s.vaultVal}>{contact.sls}</Text>
+                        <Text style={s.vaultVal} selectable={true}>
+                          {contact.sls}
+                        </Text>
                       </View>
                     ) : null}
                     {contact.club_account ? (
                       <View style={s.vaultRow}>
                         <Crown size={14} color={Colors.accent.copper} />
                         <Text style={s.vaultLabel}>Club:</Text>
-                        <Text style={s.vaultVal}>{contact.club_account}</Text>
+                        <Text style={s.vaultVal} selectable={true}>
+                          {contact.club_account}
+                        </Text>
                       </View>
                     ) : null}
                     {(contact.custom_fields || []).map((cf, cIdx) => (
                       <View key={cIdx} style={s.vaultRow}>
                         <Sparkles size={14} color={Colors.accent.copper} />
                         <Text style={s.vaultLabel}>{cf.label}:</Text>
-                        <Text style={s.vaultVal}>{cf.value}</Text>
+                        <Text style={s.vaultVal} selectable={true}>
+                          {cf.value}
+                        </Text>
                       </View>
                     ))}
                     {!contact.phone &&
@@ -318,87 +382,101 @@ export default function LittleBlackBookScreen() {
                 </Text>
               </View>
             ) : (
-              allTaps.map((item) => (
-                <View key={item.tap_id} style={s.tapCard}>
-                  <View style={s.contactHeader}>
-                    <View style={s.avatarSmall}>
-                      <Text style={s.avatarInitial}>
-                        {(item.partner_display_name || 'G').charAt(0).toUpperCase()}
-                      </Text>
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={s.contactName}>{item.partner_display_name}</Text>
-                      <Text style={s.contactEvent}>
-                        {item.event_title} • {item.interaction_context}
-                      </Text>
-                      <Text style={s.tapDate}>
-                        Tapped {new Date(item.tapped_at).toLocaleDateString()}
-                      </Text>
-                    </View>
-                  </View>
-
-                  {item.exchange_status === 'accepted' ? (
-                    <TouchableOpacity
-                      style={s.acceptedPill}
-                      onPress={() => setActiveTab('mutual')}
-                    >
-                      <Check size={14} color={Colors.accent.emerald} />
-                      <Text style={s.acceptedPillText}>
-                        Mutual Contact Unlocked — View in Mutual Contacts
-                      </Text>
-                    </TouchableOpacity>
-                  ) : item.exchange_status === 'pending' ? (
-                    <View style={s.pendingPill}>
-                      <Clock size={14} color={Colors.accent.copper} />
-                      <Text style={s.pendingPillText}>
-                        Contact Request Sent • Waiting for {item.partner_display_name}
-                      </Text>
-                    </View>
-                  ) : item.exchange_status === 'incoming_pending' && item.exchange_id ? (
-                    <View style={s.incomingBox}>
-                      <Text style={s.incomingTitle}>
-                        {item.partner_display_name} wants to mutually exchange contact info!
-                      </Text>
-                      <View style={s.incomingBtns}>
-                        <TouchableOpacity
-                          style={s.acceptBtn}
-                          onPress={() =>
-                            handleRespondToRequest(
-                              item.exchange_id!,
-                              true,
-                              item.partner_display_name
-                            )
-                          }
-                        >
-                          <Check size={14} color="#FFF" />
-                          <Text style={s.acceptBtnText}>Accept & Unlock</Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                          style={s.declineBtn}
-                          onPress={() =>
-                            handleRespondToRequest(
-                              item.exchange_id!,
-                              false,
-                              item.partner_display_name
-                            )
-                          }
-                        >
-                          <X size={14} color={Colors.accent.crimson} />
-                          <Text style={s.declineBtnText}>Decline</Text>
-                        </TouchableOpacity>
+              allTaps.map((item) => {
+                const isBusy =
+                  busyId === item.tap_id || (item.exchange_id && busyId === item.exchange_id);
+                return (
+                  <View key={item.tap_id} style={s.tapCard}>
+                    <View style={s.contactHeader}>
+                      <View style={s.avatarSmall}>
+                        <Text style={s.avatarInitial}>
+                          {(item.partner_display_name || 'G').charAt(0).toUpperCase()}
+                        </Text>
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={s.contactName}>{item.partner_display_name}</Text>
+                        <Text style={s.contactEvent}>
+                          {item.event_title} • {item.interaction_context}
+                        </Text>
+                        <Text style={s.tapDate}>
+                          Tapped {new Date(item.tapped_at).toLocaleDateString()}
+                        </Text>
                       </View>
                     </View>
-                  ) : (
-                    <TouchableOpacity
-                      style={s.requestBtn}
-                      onPress={() => handleRequestContact(item)}
-                    >
-                      <Send size={14} color="#FFF" />
-                      <Text style={s.requestBtnText}>Request Mutual Contact Exchange</Text>
-                    </TouchableOpacity>
-                  )}
-                </View>
-              ))
+
+                    {item.exchange_status === 'accepted' ? (
+                      <TouchableOpacity
+                        style={s.acceptedPill}
+                        onPress={() => setActiveTab('mutual')}
+                      >
+                        <Check size={14} color={Colors.accent.emerald} />
+                        <Text style={s.acceptedPillText}>
+                          Mutual Contact Unlocked — View in Mutual Contacts
+                        </Text>
+                      </TouchableOpacity>
+                    ) : item.exchange_status === 'pending' ? (
+                      <View style={s.pendingPill}>
+                        <Clock size={14} color={Colors.accent.copper} />
+                        <Text style={s.pendingPillText}>
+                          Contact Request Sent • Waiting for {item.partner_display_name}
+                        </Text>
+                      </View>
+                    ) : item.exchange_status === 'declined' ? (
+                      <View style={s.declinedPill}>
+                        <X size={14} color={Colors.text.muted} />
+                        <Text style={s.declinedPillText}>Exchange Declined</Text>
+                      </View>
+                    ) : item.exchange_status === 'incoming_pending' && item.exchange_id ? (
+                      <View style={s.incomingBox}>
+                        <Text style={s.incomingTitle}>
+                          {item.partner_display_name} wants to mutually exchange contact info!
+                        </Text>
+                        <View style={s.incomingBtns}>
+                          <TouchableOpacity
+                            style={[s.acceptBtn, isBusy && { opacity: 0.6 }]}
+                            disabled={Boolean(isBusy)}
+                            onPress={() =>
+                              handleRespondToRequest(
+                                item.exchange_id!,
+                                true,
+                                item.partner_display_name
+                              )
+                            }
+                          >
+                            <Check size={14} color="#FFF" />
+                            <Text style={s.acceptBtnText}>Accept & Unlock</Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            style={[s.declineBtn, isBusy && { opacity: 0.6 }]}
+                            disabled={Boolean(isBusy)}
+                            onPress={() =>
+                              handleRespondToRequest(
+                                item.exchange_id!,
+                                false,
+                                item.partner_display_name
+                              )
+                            }
+                          >
+                            <X size={14} color={Colors.accent.crimson} />
+                            <Text style={s.declineBtnText}>Decline</Text>
+                          </TouchableOpacity>
+                        </View>
+                      </View>
+                    ) : (
+                      <TouchableOpacity
+                        style={[s.requestBtn, isBusy && { opacity: 0.6 }]}
+                        disabled={Boolean(isBusy)}
+                        onPress={() => handleRequestContact(item)}
+                      >
+                        <Send size={14} color="#FFF" />
+                        <Text style={s.requestBtnText}>
+                          {isBusy ? 'Sending...' : 'Request Mutual Contact Exchange'}
+                        </Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                );
+              })
             )}
           </View>
         )}
@@ -424,7 +502,7 @@ const s = StyleSheet.create({
     width: 42,
     height: 42,
     borderRadius: 21,
-    backgroundColor: '#231B18',
+    backgroundColor: 'rgba(90, 107, 255, 0.14)',
     borderWidth: 1,
     borderColor: Colors.accent.copper,
     justifyContent: 'center',
@@ -439,16 +517,6 @@ const s = StyleSheet.create({
     borderColor: Colors.border.steelGray,
     borderRadius: BorderRadius.sm,
   },
-  tierRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: 'rgba(200, 109, 81, 0.12)',
-    borderRadius: BorderRadius.sm,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-  },
-  tierText: { fontSize: 11, fontWeight: '700', color: Colors.accent.copper },
   bannerBox: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -459,6 +527,10 @@ const s = StyleSheet.create({
     borderRadius: BorderRadius.md,
     padding: 10,
     marginBottom: Spacing.md,
+  },
+  bannerBoxErr: {
+    backgroundColor: 'rgba(255, 92, 122, 0.14)',
+    borderColor: Colors.accent.crimson,
   },
   bannerText: { flex: 1, fontSize: 12, fontWeight: '700', color: Colors.accent.emerald },
   tabBar: { flexDirection: 'row', gap: 8, marginBottom: Spacing.md },
@@ -474,7 +546,10 @@ const s = StyleSheet.create({
     borderRadius: BorderRadius.md,
     paddingVertical: 12,
   },
-  tabBtnActive: { borderColor: Colors.accent.copper, backgroundColor: '#231B18' },
+  tabBtnActive: {
+    borderColor: Colors.accent.copper,
+    backgroundColor: 'rgba(90, 107, 255, 0.14)',
+  },
   tabBtnText: { fontSize: 12, fontWeight: '700', color: Colors.text.secondary },
   tabBtnTextActive: { color: Colors.accent.copper, fontWeight: '800' },
   section: { gap: 10 },
@@ -510,7 +585,7 @@ const s = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: '#231B18',
+    backgroundColor: 'rgba(90, 107, 255, 0.14)',
     borderWidth: 1,
     borderColor: Colors.accent.copper,
     justifyContent: 'center',
@@ -544,6 +619,13 @@ const s = StyleSheet.create({
   vaultRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   vaultLabel: { fontSize: 12, fontWeight: '700', color: Colors.text.secondary, width: 72 },
   vaultVal: { fontSize: 13, fontWeight: '700', color: Colors.text.primary, flex: 1 },
+  vaultValLink: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: Colors.text.copper,
+    flex: 1,
+    textDecorationLine: 'underline',
+  },
   noVaultHint: { fontSize: 11, color: Colors.text.muted, fontStyle: 'italic' },
   acceptedPill: {
     flexDirection: 'row',
@@ -569,8 +651,20 @@ const s = StyleSheet.create({
     paddingVertical: 10,
   },
   pendingPillText: { fontSize: 12, fontWeight: '700', color: Colors.accent.copper },
+  declinedPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: Colors.background.inputBg,
+    borderWidth: 1,
+    borderColor: Colors.border.steelGray,
+    borderRadius: BorderRadius.md,
+    paddingVertical: 9,
+  },
+  declinedPillText: { fontSize: 12, fontWeight: '600', color: Colors.text.muted },
   incomingBox: {
-    backgroundColor: 'rgba(200, 109, 81, 0.14)',
+    backgroundColor: 'rgba(90, 107, 255, 0.14)',
     borderWidth: 1,
     borderColor: Colors.accent.copper,
     borderRadius: BorderRadius.md,

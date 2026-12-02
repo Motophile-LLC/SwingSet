@@ -1,8 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -10,6 +8,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Check, KeyRound, Lock } from 'lucide-react-native';
 import { BorderRadius, Colors, Spacing } from '@/constants/theme';
@@ -40,14 +39,16 @@ export default function EventCheckinScreen() {
   const params = useLocalSearchParams<{
     id?: string | string[];
     inviteCode?: string | string[];
+    doorPin?: string | string[];
   }>();
   const eventId = firstParam(params.id);
   const inviteCode = firstParam(params.inviteCode);
+  const initialDoorPin = (firstParam(params.doorPin) || '').replace(/\D/g, '').slice(0, 6);
   const { profile, refreshProfileFromSupabase } = useUser();
 
   const [checkingAccess, setCheckingAccess] = useState(true);
   const [eventInfo, setEventInfo] = useState<EventCheckinInfo | null>(null);
-  const [doorPin, setDoorPin] = useState('');
+  const [doorPin, setDoorPin] = useState(initialDoorPin);
   const [displayName, setDisplayName] = useState(() => profile.identity.displayName || '');
   const [gender, setGender] = useState<GenderType>(() => profile.identity.gender || 'man');
   const [interestedIn, setInterestedIn] = useState<InterestedInType[]>(
@@ -55,6 +56,18 @@ export default function EventCheckinScreen() {
   );
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+
+  useEffect(() => {
+    if (initialDoorPin) {
+      setDoorPin((prev) => prev || initialDoorPin);
+    }
+  }, [initialDoorPin]);
+
+  useEffect(() => {
+    if (!displayName && (profile.identity.displayName || profile.identity.ssoFullName)) {
+      setDisplayName(profile.identity.displayName || profile.identity.ssoFullName);
+    }
+  }, [displayName, profile.identity.displayName, profile.identity.ssoFullName]);
 
   useEffect(() => {
     let active = true;
@@ -144,8 +157,10 @@ export default function EventCheckinScreen() {
 
   const handleCheckIn = async () => {
     if (!eventId || !eventInfo) return;
-    if (!displayName.trim()) return setErrorMsg('Please enter your display name.');
-    if (!doorPin.trim()) return setErrorMsg('Please enter the 6-digit door PIN.');
+    const cleanPin = doorPin.replace(/\D/g, '');
+    const cleanName = displayName.trim();
+    if (!cleanName) return setErrorMsg('Please enter your display name.');
+    if (!/^\d{6}$/.test(cleanPin)) return setErrorMsg('Please enter the 6-digit door PIN.');
 
     setLoading(true);
     setErrorMsg('');
@@ -153,8 +168,8 @@ export default function EventCheckinScreen() {
     try {
       const { error } = await supabase.rpc('checkin_to_event', {
         p_event_id: eventId,
-        p_door_pin: doorPin.trim(),
-        p_display_name: displayName.trim(),
+        p_door_pin: cleanPin,
+        p_display_name: cleanName,
         p_bucket_type: profile.identity.whoYouAre || 'single',
         p_gender: gender,
         p_interested_in: interestedIn,
@@ -179,7 +194,6 @@ export default function EventCheckinScreen() {
         return;
       }
 
-      Alert.alert('Checked In!', `Welcome to ${eventInfo.title}!`);
       router.replace(`/event/${eventId}` as any);
     } catch (e: any) {
       setLoading(false);
@@ -189,7 +203,7 @@ export default function EventCheckinScreen() {
 
   if (checkingAccess) {
     return (
-      <SafeAreaView style={s.center}>
+      <SafeAreaView style={s.center} edges={['left', 'right', 'bottom']}>
         <ActivityIndicator size="large" color={Colors.accent.copper} />
       </SafeAreaView>
     );
@@ -197,7 +211,7 @@ export default function EventCheckinScreen() {
 
   if (!eventInfo) {
     return (
-      <SafeAreaView style={s.center}>
+      <SafeAreaView style={s.center} edges={['left', 'right', 'bottom']}>
         <View style={s.lockedCard}>
           <Lock size={26} color={Colors.accent.crimson} />
           <Text style={s.lockedTitle}>Event Not Found or Invitation Required</Text>
@@ -208,7 +222,7 @@ export default function EventCheckinScreen() {
             style={s.submitBtn}
             onPress={() => router.replace('/(tabs)' as any)}
           >
-            <Text style={s.submitBtnText}>Return to Event Hub</Text>
+            <Text style={s.submitBtnText}>Return to Play Hub</Text>
           </TouchableOpacity>
         </View>
       </SafeAreaView>
@@ -222,18 +236,18 @@ export default function EventCheckinScreen() {
     !eventInfo.has_valid_invite
   ) {
     return (
-      <SafeAreaView style={s.center}>
+      <SafeAreaView style={s.center} edges={['left', 'right', 'bottom']}>
         <View style={s.lockedCard}>
           <Lock size={26} color={Colors.accent.crimson} />
           <Text style={s.lockedTitle}>Invitation Required</Text>
           <Text style={s.lockedDesc}>
-            This Lifestyle event is invitation-only. Open the event with a valid invite link, invite code, or host email invitation.
+            This event is invitation-only. Open the event with a valid invite link, invite code, or host email invitation.
           </Text>
           <TouchableOpacity
             style={s.submitBtn}
             onPress={() => router.replace('/(tabs)' as any)}
           >
-            <Text style={s.submitBtnText}>Return to Event Hub</Text>
+            <Text style={s.submitBtnText}>Return to Play Hub</Text>
           </TouchableOpacity>
         </View>
       </SafeAreaView>
@@ -243,7 +257,7 @@ export default function EventCheckinScreen() {
   const showMatchPrefs = eventInfo.is_lifestyle || eventInfo.category === 'Singles';
 
   return (
-    <SafeAreaView style={s.container}>
+    <SafeAreaView style={s.container} edges={['left', 'right', 'bottom']}>
       <ScrollView
         automaticallyAdjustKeyboardInsets={true}
         contentContainerStyle={s.scroll}
@@ -253,7 +267,7 @@ export default function EventCheckinScreen() {
           <KeyRound size={22} color={Colors.accent.copper} />
           <View style={{ flex: 1 }}>
             <Text style={s.headerTitle}>
-              {eventInfo.is_lifestyle ? 'SWINGSET LIFESTYLE CHECK-IN' : 'LUDIVIC EVENT CHECK-IN'}
+              {eventInfo.is_lifestyle ? 'SWINGSET EVENT CHECK-IN' : 'EVENT CHECK-IN'}
             </Text>
             <Text style={s.headerSub}>{eventInfo.title}</Text>
           </View>
@@ -270,7 +284,10 @@ export default function EventCheckinScreen() {
           <TextInput
             style={s.pinInput}
             value={doorPin}
-            onChangeText={setDoorPin}
+            onChangeText={(v) => {
+              setDoorPin(v.replace(/\D/g, '').slice(0, 6));
+              setErrorMsg('');
+            }}
             placeholder="6-digit PIN"
             placeholderTextColor={Colors.text.muted}
             keyboardType="number-pad"
@@ -283,8 +300,11 @@ export default function EventCheckinScreen() {
           <TextInput
             style={s.input}
             value={displayName}
-            onChangeText={setDisplayName}
-            placeholder="e.g. Alex_Vibe"
+            onChangeText={(v) => {
+              setDisplayName(v);
+              setErrorMsg('');
+            }}
+            placeholder="e.g. Alex"
             placeholderTextColor={Colors.text.muted}
           />
         </View>
@@ -339,7 +359,7 @@ export default function EventCheckinScreen() {
           {loading ? (
             <ActivityIndicator color="#FFF" />
           ) : (
-            <Text style={s.submitBtnText}>Complete Check-In & Enter Event Hub</Text>
+            <Text style={s.submitBtnText}>Check In & Enter Room</Text>
           )}
         </TouchableOpacity>
       </ScrollView>
@@ -391,7 +411,7 @@ const s = StyleSheet.create({
     gap: 10,
   },
   headerTitle: { fontSize: 13, fontWeight: '800', color: Colors.accent.copper },
-  headerSub: { fontSize: 12, color: Colors.text.secondary, marginTop: 2 },
+  headerSub: { fontSize: 13, color: Colors.text.primary, fontWeight: '700', marginTop: 2 },
   errBox: {
     backgroundColor: 'rgba(217, 56, 58, 0.15)',
     borderColor: Colors.accent.crimson,
@@ -448,7 +468,10 @@ const s = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
   },
-  chipCardSel: { borderColor: Colors.accent.copper, backgroundColor: '#231B18' },
+  chipCardSel: {
+    borderColor: Colors.accent.copper,
+    backgroundColor: 'rgba(90, 107, 255, 0.14)',
+  },
   chipCardText: { color: Colors.text.secondary, fontSize: 13, fontWeight: '600' },
   chipCardTextSel: { color: Colors.accent.copper, fontWeight: '700' },
   submitBtn: {

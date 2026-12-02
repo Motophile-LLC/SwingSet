@@ -18,6 +18,7 @@ import {
   Eye,
   PlusCircle,
   RotateCcw,
+  Sliders,
 } from 'lucide-react-native';
 import { BorderRadius, Colors, Spacing } from '@/constants/theme';
 import { HostIntroBox } from '@/src/components/HostIntroBox';
@@ -124,6 +125,7 @@ export function TriviaModule({
   const [usedQuestionIds, setUsedQuestionIds] = useState<string[]>([]);
   const [teamNameInput, setTeamNameInput] = useState('');
   const [showCustomForm, setShowCustomForm] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
   const [customQ, setCustomQ] = useState('');
   const [customOpts, setCustomOpts] = useState<[string, string, string, string]>(['', '', '', '']);
   const [customCorrect, setCustomCorrect] = useState<0 | 1 | 2 | 3>(0);
@@ -565,7 +567,8 @@ export function TriviaModule({
                       'Host reveals the answer and awards +100 points per correct response.',
                     ]
               }
-              defaultExpanded={true}
+              defaultExpanded={false}
+              isRoundActive={isRoundActive}
             />
           ) : null}
 
@@ -591,58 +594,76 @@ export function TriviaModule({
             </TouchableOpacity>
           </View>
 
-          <Text style={s.subLabel}>Round Topic / Genre ({genreQuestions.length} unused Qs)</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.genreRow}>
-            {GENRE_CHOICES.map((g) => {
-              const active = state.genre === g;
-              return (
-                <TouchableOpacity
-                  key={g}
-                  style={[s.genreChip, active && s.genreChipActive]}
-                  onPress={() => broadcastState({ ...state, genre: g, questionIndex: 0 })}
-                >
-                  <Text style={[s.genreChipText, active && s.genreChipTextActive]}>{g}</Text>
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
+          <TouchableOpacity
+            style={s.customizeSummaryRow}
+            onPress={() => setShowSettings((prev) => !prev)}
+            activeOpacity={0.8}
+          >
+            <Text style={s.customizeSummaryText} numberOfLines={1}>
+              {state.genre} • {state.questionDurationSec}s • {state.questionsPerRound} Qs
+            </Text>
+            <View style={s.customizeBadge}>
+              <Sliders size={12} color={Colors.accent.copper} />
+              <Text style={s.customizeBadgeText}>{showSettings ? 'Done' : 'Customize'}</Text>
+            </View>
+          </TouchableOpacity>
 
-          <Text style={s.subLabel}>Question Timer</Text>
-          <View style={s.rowGap}>
-            {[15, 30, 45, 60].map((sec) => {
-              const active = state.questionDurationSec === sec;
-              return (
-                <TouchableOpacity
-                  key={sec}
-                  style={[s.timerChoiceBtn, active && s.timerChoiceBtnActive]}
-                  onPress={() => broadcastState({ ...state, questionDurationSec: sec })}
-                >
-                  <Clock size={12} color={active ? '#FFF' : Colors.text.secondary} />
-                  <Text style={[s.timerChoiceText, active && s.timerChoiceTextActive]}>
-                    {sec}s
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
+          {showSettings ? (
+            <View style={{ gap: 10 }}>
+              <Text style={s.subLabel}>Round Topic / Genre ({genreQuestions.length} unused Qs)</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.genreRow}>
+                {GENRE_CHOICES.map((g) => {
+                  const active = state.genre === g;
+                  return (
+                    <TouchableOpacity
+                      key={g}
+                      style={[s.genreChip, active && s.genreChipActive]}
+                      onPress={() => broadcastState({ ...state, genre: g, questionIndex: 0 })}
+                    >
+                      <Text style={[s.genreChipText, active && s.genreChipTextActive]}>{g}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
 
-          <Text style={s.subLabel}>Questions Per Round</Text>
-          <View style={s.rowGap}>
-            {[3, 5, 10].map((cnt) => {
-              const active = state.questionsPerRound === cnt;
-              return (
-                <TouchableOpacity
-                  key={cnt}
-                  style={[s.timerChoiceBtn, active && s.timerChoiceBtnActive]}
-                  onPress={() => broadcastState({ ...state, questionsPerRound: cnt })}
-                >
-                  <Text style={[s.timerChoiceText, active && s.timerChoiceTextActive]}>
-                    {cnt} Qs
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
+              <Text style={s.subLabel}>Question Timer</Text>
+              <View style={s.rowGap}>
+                {[15, 30, 45, 60].map((sec) => {
+                  const active = state.questionDurationSec === sec;
+                  return (
+                    <TouchableOpacity
+                      key={sec}
+                      style={[s.timerChoiceBtn, active && s.timerChoiceBtnActive]}
+                      onPress={() => broadcastState({ ...state, questionDurationSec: sec })}
+                    >
+                      <Clock size={12} color={active ? '#FFF' : Colors.text.secondary} />
+                      <Text style={[s.timerChoiceText, active && s.timerChoiceTextActive]}>
+                        {sec}s
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              <Text style={s.subLabel}>Questions Per Round</Text>
+              <View style={s.rowGap}>
+                {[3, 5, 10].map((cnt) => {
+                  const active = state.questionsPerRound === cnt;
+                  return (
+                    <TouchableOpacity
+                      key={cnt}
+                      style={[s.timerChoiceBtn, active && s.timerChoiceBtnActive]}
+                      onPress={() => broadcastState({ ...state, questionsPerRound: cnt })}
+                    >
+                      <Text style={[s.timerChoiceText, active && s.timerChoiceTextActive]}>
+                        {cnt} Qs
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </View>
+          ) : null}
 
           <View style={s.rowGap}>
             {state.phase === 'lobby' || state.phase === 'round_complete' ? (
@@ -684,7 +705,7 @@ export function TriviaModule({
               >
                 <PlusCircle size={14} color={Colors.text.copper} />
                 <Text style={s.customToggleText}>
-                  {showCustomForm ? 'Close Custom Question Builder' : 'Tier 2 Pro: Add Custom Q&A'}
+                  {showCustomForm ? 'Close Custom Question Builder' : 'Add Custom Question'}
                 </Text>
               </TouchableOpacity>
 
@@ -1104,6 +1125,29 @@ const s = StyleSheet.create({
     borderColor: Colors.border.steelGray,
   },
   customToggle: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 4 },
+  customizeSummaryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    backgroundColor: Colors.background.card,
+    borderWidth: 1,
+    borderColor: Colors.border.steelGray,
+    borderRadius: BorderRadius.sm,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  customizeSummaryText: { flex: 1, fontSize: 12, fontWeight: '700', color: Colors.text.secondary },
+  customizeBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: BorderRadius.sm,
+    backgroundColor: 'rgba(90, 107, 255, 0.14)',
+  },
+  customizeBadgeText: { fontSize: 11, fontWeight: '800', color: Colors.text.copper },
   customToggleText: { fontSize: 12, fontWeight: '700', color: Colors.text.copper },
   customForm: { gap: 8, marginTop: 6 },
   customOptRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },

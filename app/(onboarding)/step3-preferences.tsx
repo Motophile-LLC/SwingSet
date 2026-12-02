@@ -1,14 +1,14 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
-  View,
+  ActivityIndicator,
+  ScrollView,
+  StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
-  ScrollView,
-  StyleSheet,
-  SafeAreaView,
-  ActivityIndicator,
+  View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { ShieldCheck, Check, Sparkles, Phone, Crown } from 'lucide-react-native';
 import { Colors, Typography, Spacing, BorderRadius } from '@/constants/theme';
@@ -67,6 +67,7 @@ export default function Step3PreferencesScreen() {
   );
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const hydratedRef = useRef(false);
 
   useEffect(() => {
     if (!isLoadingProfile && !profile.swingsetOptedIn) {
@@ -74,9 +75,34 @@ export default function Step3PreferencesScreen() {
     }
   }, [isLoadingProfile, profile.swingsetOptedIn, router]);
 
+  useEffect(() => {
+    if (!isLoadingProfile && profile.swingsetOptedIn && !hydratedRef.current) {
+      hydratedRef.current = true;
+      setInterestedIn(
+        profile.identity.interestedIn?.length > 0
+          ? profile.identity.interestedIn
+          : ['everyone']
+      );
+      setBoundaries(profile.preferences.playBoundaries || []);
+      setPhone(profile.contactVault.phone || '');
+      setInstagram(profile.contactVault.instagram || '');
+      setSls(profile.contactVault.sls || '');
+      setClubAccount(profile.contactVault.clubAccount || '');
+    }
+  }, [
+    isLoadingProfile,
+    profile.swingsetOptedIn,
+    profile.identity.interestedIn,
+    profile.preferences.playBoundaries,
+    profile.contactVault.phone,
+    profile.contactVault.instagram,
+    profile.contactVault.sls,
+    profile.contactVault.clubAccount,
+  ]);
+
   if (isLoadingProfile || !profile.swingsetOptedIn) {
     return (
-      <SafeAreaView style={s.center}>
+      <SafeAreaView style={s.center} edges={['left', 'right', 'bottom']}>
         <ActivityIndicator size="large" color={Colors.accent.copper} />
       </SafeAreaView>
     );
@@ -201,7 +227,7 @@ export default function Step3PreferencesScreen() {
   };
 
   return (
-    <SafeAreaView style={s.container}>
+    <SafeAreaView style={s.container} edges={['left', 'right', 'bottom']}>
       <ScrollView
         automaticallyAdjustKeyboardInsets={true}
         contentContainerStyle={s.scroll}
@@ -392,7 +418,7 @@ const s = StyleSheet.create({
   },
   errText: { color: Colors.accent.crimson, fontWeight: '600', fontSize: 13 },
   banner: {
-    backgroundColor: 'rgba(200, 109, 81, 0.12)',
+    backgroundColor: 'rgba(90, 107, 255, 0.14)',
     borderWidth: 1,
     borderColor: Colors.accent.copper,
     borderRadius: BorderRadius.md,
@@ -422,7 +448,7 @@ const s = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
   },
-  chipSel: { borderColor: Colors.accent.copper, backgroundColor: '#231B18' },
+  chipSel: { borderColor: Colors.accent.copper, backgroundColor: 'rgba(90, 107, 255, 0.14)' },
   chipText: { color: Colors.text.secondary, fontSize: 13, fontWeight: '600' },
   chipTextSel: { color: Colors.accent.copper, fontWeight: '700' },
   vaultCard: {

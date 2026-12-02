@@ -1,28 +1,29 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
-  View,
-  Text,
-  TouchableOpacity,
+  ActivityIndicator,
+  RefreshControl,
   ScrollView,
   StyleSheet,
-  SafeAreaView,
+  Text,
   TextInput,
-  RefreshControl,
+  TouchableOpacity,
+  View,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useFocusEffect, useRouter } from 'expo-router';
 import {
-  Compass,
+  AlertCircle,
+  Clock,
   Heart,
   MapPin,
-  Clock,
+  QrCode,
   Search,
   Sparkles,
-  QrCode,
-  ShieldAlert,
   Trophy,
   Users,
+  X,
 } from 'lucide-react-native';
-import { Colors, Spacing, BorderRadius } from '@/constants/theme';
+import { BorderRadius, Colors, Spacing } from '@/constants/theme';
 import { supabase } from '@/src/lib/supabase';
 
 export type EventCategory =
@@ -41,14 +42,11 @@ export interface NearbyPublicEvent {
   hostName: string;
   title: string;
   category: EventCategory;
-  isLifestyle: boolean;
   venueName: string;
   address: string;
-  distanceMiles: number;
   timeLabel: string;
-  timeBucket: 'Tonight' | 'This Weekend';
-  dressCode: string;
-  entryNote: string;
+  timeBucket: 'Tonight' | 'This Weekend' | 'Upcoming';
+  sortTime: number;
   description: string;
   hasTriviaPoints?: boolean;
 }
@@ -66,7 +64,55 @@ const NEARBY_CATEGORIES: ('All' | EventCategory)[] = [
   ...MAINSTREAM_EVENT_CATEGORIES,
 ];
 
-const SAMPLE_NEARBY_EVENTS: NearbyPublicEvent[] = [];
+function classifyEventTime(startsAt?: string | null): {
+  timeLabel: string;
+  timeBucket: 'Tonight' | 'This Weekend' | 'Upcoming';
+  sortTime: number;
+} {
+  const now = new Date();
+  if (!startsAt) {
+    return { timeLabel: 'Live Now', timeBucket: 'Tonight', sortTime: now.getTime() };
+  }
+
+  const parsed = new Date(startsAt);
+  if (Number.isNaN(parsed.getTime())) {
+    return { timeLabel: 'Live Now', timeBucket: 'Tonight', sortTime: now.getTime() };
+  }
+
+  const startMs = parsed.getTime();
+  const nowMs = now.getTime();
+  const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999).getTime();
+  const timeStr = parsed.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
+  // Live right now or starting later today (including up to 4 hours after scheduled start)
+  if (startMs <= nowMs) {
+    if (startMs >= nowMs - 4 * 3600 * 1000 || startMs <= endOfToday) {
+      return { timeLabel: 'Live Now', timeBucket: 'Tonight', sortTime: startMs };
+    }
+  }
+  if (startMs > nowMs && startMs <= endOfToday) {
+    return { timeLabel: `Tonight • ${timeStr}`, timeBucket: 'Tonight', sortTime: startMs };
+  }
+
+  // Within next 7 days on Fri (5), Sat (6), or Sun (0)
+  const diffDays = (startMs - nowMs) / (24 * 3600 * 1000);
+  const day = parsed.getDay();
+  const weekday = parsed.toLocaleDateString([], { weekday: 'short' });
+  if (diffDays >= 0 && diffDays <= 7 && (day === 5 || day === 6 || day === 0)) {
+    return {
+      timeLabel: `${weekday} • ${timeStr}`,
+      timeBucket: 'This Weekend',
+      sortTime: startMs,
+    };
+  }
+
+  const dateStr = parsed.toLocaleDateString([], { month: 'short', day: 'numeric' });
+  return {
+    timeLabel: `${dateStr} • ${timeStr}`,
+    timeBucket: 'Upcoming',
+    sortTime: startMs,
+  };
+}
 
 export default function NearbyTabScreen() {
   const router = useRouter();
@@ -74,7 +120,9 @@ export default function NearbyTabScreen() {
   const [selectedCategory, setSelectedCategory] = useState<'All' | EventCategory>('All');
   const [selectedTime, setSelectedTime] = useState<TimeBucket>('All');
   const [notice, setNotice] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState('');
   const [liveEvents, setLiveEvents] = useState<NearbyPublicEvent[]>([]);
+  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [savedHostKeys, setSavedHostKeys] = useState<string[]>([]);
   const [followingOnly, setFollowingOnly] = useState(false);
@@ -95,93 +143,64 @@ export default function NearbyTabScreen() {
         setSavedHostKeys(data.map((r: any) => r.host_key));
       }
     } catch {
-      // Ignore if migration 007 not applied yet
+      // Non-blocking if saved_hosts isn't populated yet
     }
   }, []);
 
-  const toggleFollowHost = async (hostId: string, hostName: string) => {
-    const isFollowing = savedHostKeys.includes(hostId);
-    setSavedHostKeys((prev) =>
-      isFollowing ? prev.filter((k) => k !== hostId) : [...prev, hostId]
-    );
-    setNotice(
-      isFollowing
-        ? `Unfollowed ${hostName}.`
-        : `Following ${hostName}! Filter by "Following" anytime to see their upcoming events.`
-    );
-
-    try {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      const uid = session?.user?.id;
-      if (!uid) return;
-
-      if (isFollowing) {
-        await supabase
-          .from('saved_hosts')
-          .delete()
-          .eq('user_id', uid)
-          .eq('host_key', hostId);
-      } else {
-        await supabase.from('saved_hosts').upsert(
-          { user_id: uid, host_key: hostId, host_name: hostName },
-          { onConflict: 'user_id,host_key' }
-        );
-      }
-    } catch {
-      // Local state still works smoothly if migration 007 not applied yet
-    }
-  };
-
   const loadLivePublicEvents = useCallback(async () => {
+    setLoadError('');
     try {
       const { data, error } = await supabase
         .from('events')
-        .select('id, owner_id, title, description, dress_code, is_lifestyle, category, venue_name, venue_address, starts_at')
+        .select('id, owner_id, title, description, is_lifestyle, category, venue_name, venue_address, starts_at')
         .eq('is_public', true)
         .eq('status', 'active')
         .eq('is_lifestyle', false)
         .neq('category', 'Lifestyle')
         .order('starts_at', { ascending: true })
-        .limit(25);
+        .limit(30);
 
-      if (error || !data) return;
+      if (error) {
+        setLoadError('Could not load nearby events. Pull down to retry.');
+        return;
+      }
 
-      const mapped: NearbyPublicEvent[] = data
+      const mapped: NearbyPublicEvent[] = (data || [])
         .filter((row: any) => !row.is_lifestyle && row.category !== 'Lifestyle')
         .map((row: any) => {
           const cat: EventCategory = MAINSTREAM_EVENT_CATEGORIES.includes(row.category)
             ? row.category
             : 'Social Mixer';
+          const timing = classifyEventTime(row.starts_at);
           return {
             id: row.id,
             hostId: row.owner_id || `host_${row.id}`,
-            hostName: row.venue_name || 'Live Event Host',
+            hostName: row.venue_name || 'Event Host',
             title: row.title,
             category: cat,
-            isLifestyle: false,
-            venueName: row.venue_name || 'Live Hosted Venue',
+            venueName: row.venue_name || 'Local Venue',
             address: row.venue_address || 'Check in at venue for details',
-            distanceMiles: 0.5,
-            timeLabel: 'Live Now',
-            timeBucket: 'Tonight',
-            dressCode: row.dress_code || 'Casual',
-            entryNote: 'Check in at venue via Door Code or NFC/QR Tap',
+            timeLabel: timing.timeLabel,
+            timeBucket: timing.timeBucket,
+            sortTime: timing.sortTime,
             description: row.description || 'Live public event.',
             hasTriviaPoints: cat === 'Trivia Night',
           };
         });
       setLiveEvents(mapped);
     } catch {
-      // Silently keep sample events if offline or migration 004 not yet applied
+      setLoadError('Could not load nearby events. Pull down to retry.');
+    } finally {
+      setLoading(false);
     }
   }, []);
 
-  useEffect(() => {
-    loadLivePublicEvents();
-    loadSavedHosts();
-  }, [loadLivePublicEvents, loadSavedHosts]);
+  useFocusEffect(
+    useCallback(() => {
+      loadLivePublicEvents();
+      loadSavedHosts();
+    }, [loadLivePublicEvents, loadSavedHosts])
+  );
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -189,33 +208,77 @@ export default function NearbyTabScreen() {
     setRefreshing(false);
   };
 
-  const allEvents = useMemo(
-    () => [...liveEvents, ...SAMPLE_NEARBY_EVENTS],
-    [liveEvents]
-  );
+  const toggleFollowHost = async (hostId: string, hostName: string) => {
+    const isFollowing = savedHostKeys.includes(hostId);
+    const previous = savedHostKeys;
+    const optimistic = isFollowing
+      ? previous.filter((k) => k !== hostId)
+      : [...previous, hostId];
+    setSavedHostKeys(optimistic);
+
+    try {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      const uid = session?.user?.id;
+      if (!uid) {
+        setSavedHostKeys(previous);
+        setNotice('Sign in to follow hosts.');
+        return;
+      }
+
+      if (isFollowing) {
+        const { error } = await supabase
+          .from('saved_hosts')
+          .delete()
+          .eq('user_id', uid)
+          .eq('host_key', hostId);
+        if (error) {
+          setSavedHostKeys(previous);
+          setNotice(`Could not unfollow ${hostName}.`);
+          return;
+        }
+        setNotice(`Unfollowed ${hostName}.`);
+      } else {
+        const { error } = await supabase.from('saved_hosts').upsert(
+          { user_id: uid, host_key: hostId, host_name: hostName },
+          { onConflict: 'user_id,host_key' }
+        );
+        if (error) {
+          setSavedHostKeys(previous);
+          setNotice(`Could not follow ${hostName}.`);
+          return;
+        }
+        setNotice(`Following ${hostName}!`);
+      }
+    } catch {
+      setSavedHostKeys(previous);
+      setNotice('Could not update followed hosts right now.');
+    }
+  };
 
   const filteredEvents = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return allEvents.filter((ev) => {
-      if (ev.isLifestyle) return false;
-      if (followingOnly && !savedHostKeys.includes(ev.hostId)) return false;
-      if (selectedCategory !== 'All' && ev.category !== selectedCategory) return false;
-      if (selectedTime !== 'All' && ev.timeBucket !== selectedTime) return false;
-      if (q) {
-        const hay = `${ev.title} ${ev.hostName} ${ev.venueName} ${ev.address} ${ev.category}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    }).sort((a, b) => a.distanceMiles - b.distanceMiles);
-  }, [allEvents, followingOnly, savedHostKeys, searchQuery, selectedCategory, selectedTime]);
+    return liveEvents
+      .filter((ev) => {
+        if (followingOnly && !savedHostKeys.includes(ev.hostId)) return false;
+        if (selectedCategory !== 'All' && ev.category !== selectedCategory) return false;
+        if (selectedTime !== 'All' && ev.timeBucket !== selectedTime) return false;
+        if (q) {
+          const hay = `${ev.title} ${ev.hostName} ${ev.venueName} ${ev.address} ${ev.category}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => a.sortTime - b.sortTime);
+  }, [followingOnly, liveEvents, savedHostKeys, searchQuery, selectedCategory, selectedTime]);
 
   const handleCheckInPress = (ev: NearbyPublicEvent) => {
-    setNotice(`Ready to join "${ev.title}" — enter the venue Door Code or tap NFC at ${ev.venueName}.`);
     router.push(`/event/${ev.id}/checkin` as any);
   };
 
   return (
-    <SafeAreaView style={s.container}>
+    <SafeAreaView style={s.container} edges={['left', 'right']}>
       <ScrollView
         contentContainerStyle={s.scroll}
         keyboardShouldPersistTaps="handled"
@@ -227,17 +290,8 @@ export default function NearbyTabScreen() {
           />
         }
       >
-        {/* Header */}
-        <View style={s.headerCard}>
-          <View style={s.headerTitleRow}>
-            <Compass size={22} color={Colors.accent.copper} />
-            <Text style={s.headerTitle}>Nearby Public Events</Text>
-          </View>
-          <Text style={s.headerDesc}>
-            Looking for something to do? Browse public events around you, head to the address, and check in at the venue with a door code or NFC/QR tap.
-          </Text>
-
-          {/* Search */}
+        {/* Compact Search & Quick Filters */}
+        <View style={s.filterBar}>
           <View style={s.searchBox}>
             <Search size={16} color={Colors.text.muted} />
             <TextInput
@@ -249,18 +303,25 @@ export default function NearbyTabScreen() {
             />
           </View>
 
-          {/* Time & Following Quick Toggles */}
           <View style={s.quickFilterRow}>
             <View style={s.timePillGroup}>
-              {(['All', 'Tonight', 'This Weekend'] as TimeBucket[]).map((bucket) => {
-                const active = selectedTime === bucket;
+              {(
+                [
+                  { label: 'All', value: 'All' },
+                  { label: 'Tonight', value: 'Tonight' },
+                  { label: 'Weekend', value: 'This Weekend' },
+                ] as { label: string; value: TimeBucket }[]
+              ).map((bucket) => {
+                const active = selectedTime === bucket.value;
                 return (
                   <TouchableOpacity
-                    key={bucket}
+                    key={bucket.value}
                     style={[s.timePill, active && s.timePillActive]}
-                    onPress={() => setSelectedTime(bucket)}
+                    onPress={() => setSelectedTime(bucket.value)}
                   >
-                    <Text style={[s.timePillText, active && s.timePillTextActive]}>{bucket}</Text>
+                    <Text style={[s.timePillText, active && s.timePillTextActive]}>
+                      {bucket.label}
+                    </Text>
                   </TouchableOpacity>
                 );
               })}
@@ -293,18 +354,10 @@ export default function NearbyTabScreen() {
             return (
               <TouchableOpacity
                 key={cat}
-                style={[
-                  s.categoryChip,
-                  active && s.categoryChipActive,
-                ]}
+                style={[s.categoryChip, active && s.categoryChipActive]}
                 onPress={() => setSelectedCategory(cat)}
               >
-                <Text
-                  style={[
-                    s.categoryChipText,
-                    active && s.categoryChipTextActive,
-                  ]}
-                >
+                <Text style={[s.categoryChipText, active && s.categoryChipTextActive]}>
                   {cat}
                 </Text>
               </TouchableOpacity>
@@ -312,15 +365,28 @@ export default function NearbyTabScreen() {
           })}
         </ScrollView>
 
-        {notice ? (
-          <View style={s.noticeCard}>
-            <Sparkles size={16} color={Colors.accent.emerald} />
-            <Text style={s.noticeText}>{notice}</Text>
+        {loadError ? (
+          <View style={s.errCard}>
+            <AlertCircle size={16} color={Colors.accent.crimson} />
+            <Text style={s.errText}>{loadError}</Text>
           </View>
         ) : null}
 
-        {/* Event List */}
-        {filteredEvents.length === 0 ? (
+        {notice ? (
+          <View style={s.noticeCard}>
+            <Sparkles size={15} color={Colors.accent.emerald} />
+            <Text style={s.noticeText}>{notice}</Text>
+            <TouchableOpacity onPress={() => setNotice(null)} hitSlop={8}>
+              <X size={15} color={Colors.accent.emerald} />
+            </TouchableOpacity>
+          </View>
+        ) : null}
+
+        {loading ? (
+          <View style={s.loadingBox}>
+            <ActivityIndicator size="large" color={Colors.accent.copper} />
+          </View>
+        ) : filteredEvents.length === 0 ? (
           <View style={s.emptyCard}>
             <Users size={24} color={Colors.text.muted} />
             <Text style={s.emptyTitle}>No matching public events nearby</Text>
@@ -329,97 +395,68 @@ export default function NearbyTabScreen() {
             </Text>
           </View>
         ) : (
-          filteredEvents.map((ev) => (
-            <View
-              key={ev.id}
-              style={[s.eventCard, ev.isLifestyle && s.eventCardLifestyle]}
-            >
-              {/* Top Badges Row */}
-              <View style={s.badgeRow}>
-                <View
-                  style={[
-                    s.categoryBadge,
-                    ev.isLifestyle && s.lifestyleBadge,
-                  ]}
-                >
-                  {ev.isLifestyle ? (
-                    <ShieldAlert size={11} color="#FFB4C2" />
-                  ) : ev.hasTriviaPoints ? (
-                    <Trophy size={11} color={Colors.text.copper} />
-                  ) : null}
-                  <Text
-                    style={[
-                      s.categoryBadgeText,
-                      ev.isLifestyle && s.lifestyleBadgeText,
-                    ]}
+          filteredEvents.map((ev) => {
+            const isFollowing = savedHostKeys.includes(ev.hostId);
+            return (
+              <View key={ev.id} style={s.eventCard}>
+                {/* 1. Category + Time + Follow */}
+                <View style={s.badgeRow}>
+                  <View style={s.badgeLeft}>
+                    <View style={s.categoryBadge}>
+                      {ev.hasTriviaPoints ? (
+                        <Trophy size={11} color={Colors.text.copper} />
+                      ) : null}
+                      <Text style={s.categoryBadgeText}>{ev.category.toUpperCase()}</Text>
+                    </View>
+                    <View style={s.timeInline}>
+                      <Clock size={12} color={Colors.text.secondary} />
+                      <Text style={s.timeText}>{ev.timeLabel}</Text>
+                    </View>
+                  </View>
+
+                  <TouchableOpacity
+                    style={[s.followBtn, isFollowing && s.followBtnActive]}
+                    onPress={() => toggleFollowHost(ev.hostId, ev.hostName)}
                   >
-                    {ev.category.toUpperCase()}
+                    <Heart
+                      size={12}
+                      color={isFollowing ? '#FFFFFF' : Colors.text.copper}
+                      fill={isFollowing ? '#FFFFFF' : 'transparent'}
+                    />
+                    <Text style={[s.followBtnText, isFollowing && s.followBtnTextActive]}>
+                      {isFollowing ? 'Following' : 'Follow'}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+
+                {/* 2. Title */}
+                <Text style={s.eventTitle} numberOfLines={2}>
+                  {ev.title}
+                </Text>
+
+                {/* 3. Venue, Address & 2-line Description */}
+                <View style={s.metaRow}>
+                  <MapPin size={14} color={Colors.accent.copper} style={{ marginTop: 2 }} />
+                  <Text style={s.venueLine} numberOfLines={2}>
+                    <Text style={s.venueName}>{ev.venueName}</Text>
+                    {ev.address ? ` • ${ev.address}` : ''}
                   </Text>
                 </View>
 
-                <Text style={s.distanceText}>{ev.distanceMiles.toFixed(1)} mi away</Text>
-              </View>
-
-              <Text style={s.eventTitle}>{ev.title}</Text>
-
-              {/* Host & Follow Row */}
-              <View style={s.hostRow}>
-                <Text style={s.hostText}>Hosted by {ev.hostName}</Text>
-                <TouchableOpacity
-                  style={[
-                    s.followBtn,
-                    savedHostKeys.includes(ev.hostId) && s.followBtnActive,
-                  ]}
-                  onPress={() => toggleFollowHost(ev.hostId, ev.hostName)}
-                >
-                  <Heart
-                    size={12}
-                    color={savedHostKeys.includes(ev.hostId) ? '#FFFFFF' : Colors.text.copper}
-                    fill={savedHostKeys.includes(ev.hostId) ? '#FFFFFF' : 'transparent'}
-                  />
-                  <Text
-                    style={[
-                      s.followBtnText,
-                      savedHostKeys.includes(ev.hostId) && s.followBtnTextActive,
-                    ]}
-                  >
-                    {savedHostKeys.includes(ev.hostId) ? 'Following' : 'Follow Host'}
+                {ev.description ? (
+                  <Text style={s.eventDesc} numberOfLines={2}>
+                    {ev.description}
                   </Text>
+                ) : null}
+
+                {/* 4. Check In Action */}
+                <TouchableOpacity style={s.checkInBtn} onPress={() => handleCheckInPress(ev)}>
+                  <QrCode size={16} color="#FFFFFF" />
+                  <Text style={s.checkInBtnText}>Check In at Venue</Text>
                 </TouchableOpacity>
               </View>
-
-              {/* Venue & Address */}
-              <View style={s.metaRow}>
-                <MapPin size={14} color={Colors.accent.copper} />
-                <View style={{ flex: 1 }}>
-                  <Text style={s.venueName}>{ev.venueName}</Text>
-                  <Text style={s.addressText}>{ev.address}</Text>
-                </View>
-              </View>
-
-              <View style={s.metaRow}>
-                <Clock size={14} color={Colors.text.secondary} />
-                <Text style={s.timeText}>
-                  {ev.timeLabel} • Dress: {ev.dressCode}
-                </Text>
-              </View>
-
-              <Text style={s.eventDesc}>{ev.description}</Text>
-
-              <View style={s.entryBox}>
-                <QrCode size={14} color={Colors.accent.emerald} />
-                <Text style={s.entryText}>{ev.entryNote}</Text>
-              </View>
-
-              <TouchableOpacity
-                style={s.checkInBtn}
-                onPress={() => handleCheckInPress(ev)}
-              >
-                <QrCode size={16} color="#FFFFFF" />
-                <Text style={s.checkInBtnText}>Join at Venue (Code / Tap)</Text>
-              </TouchableOpacity>
-            </View>
-          ))
+            );
+          })
         )}
       </ScrollView>
     </SafeAreaView>
@@ -429,17 +466,15 @@ export default function NearbyTabScreen() {
 const s = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background.black },
   scroll: { padding: Spacing.md, paddingBottom: Spacing.xl },
-  headerCard: {
+  filterBar: {
     backgroundColor: Colors.background.darkSteel,
     borderWidth: 1,
     borderColor: Colors.border.steelGray,
     borderRadius: BorderRadius.md,
-    padding: Spacing.md,
-    marginBottom: Spacing.sm,
+    padding: Spacing.sm,
+    marginBottom: Spacing.xs,
+    gap: 8,
   },
-  headerTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 4 },
-  headerTitle: { fontSize: 18, fontWeight: '800', color: Colors.text.primary },
-  headerDesc: { fontSize: 12, color: Colors.text.secondary, lineHeight: 17, marginBottom: 12 },
   searchBox: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -450,7 +485,6 @@ const s = StyleSheet.create({
     borderRadius: BorderRadius.sm,
     paddingHorizontal: 10,
     paddingVertical: 8,
-    marginBottom: 10,
   },
   searchInput: { flex: 1, color: Colors.text.primary, fontSize: 13, padding: 0 },
   quickFilterRow: {
@@ -475,20 +509,21 @@ const s = StyleSheet.create({
   },
   timePillText: { fontSize: 11, fontWeight: '700', color: Colors.text.secondary },
   timePillTextActive: { color: '#FFFFFF' },
-  lifestyleToggle: {
+  followingToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: BorderRadius.full,
     borderWidth: 1,
-    borderColor: Colors.accent.crimson,
-    backgroundColor: 'rgba(255, 92, 122, 0.12)',
-  },
-  lifestyleToggleOff: {
-    borderColor: Colors.border.steelGray,
+    borderColor: Colors.accent.copper,
     backgroundColor: Colors.background.card,
   },
-  lifestyleToggleText: { fontSize: 11, fontWeight: '700', color: '#FFB4C2' },
-  lifestyleToggleTextOff: { color: Colors.text.muted },
+  followingToggleActive: {
+    backgroundColor: Colors.accent.copper,
+  },
+  followingToggleText: { fontSize: 11, fontWeight: '700', color: Colors.text.copper },
   categoryStrip: {
     paddingVertical: 8,
     gap: 8,
@@ -506,12 +541,20 @@ const s = StyleSheet.create({
     backgroundColor: Colors.accent.copper,
     borderColor: Colors.accent.copper,
   },
-  categoryChipLifestyleActive: {
-    backgroundColor: Colors.accent.crimson,
-    borderColor: Colors.accent.crimson,
-  },
   categoryChipText: { fontSize: 12, fontWeight: '700', color: Colors.text.secondary },
   categoryChipTextActive: { color: '#FFFFFF' },
+  errCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(255, 92, 122, 0.14)',
+    borderWidth: 1,
+    borderColor: Colors.accent.crimson,
+    borderRadius: BorderRadius.md,
+    padding: 12,
+    marginBottom: Spacing.md,
+  },
+  errText: { color: Colors.accent.crimson, fontWeight: '700', fontSize: 12, flex: 1 },
   noticeCard: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -520,10 +563,11 @@ const s = StyleSheet.create({
     borderWidth: 1,
     borderColor: Colors.accent.emerald,
     borderRadius: BorderRadius.md,
-    padding: 12,
+    padding: 10,
     marginBottom: Spacing.md,
   },
   noticeText: { color: Colors.accent.emerald, fontWeight: '700', fontSize: 12, flex: 1 },
+  loadingBox: { paddingVertical: 36, alignItems: 'center' },
   emptyCard: {
     alignItems: 'center',
     justifyContent: 'center',
@@ -543,15 +587,20 @@ const s = StyleSheet.create({
     borderRadius: BorderRadius.md,
     padding: Spacing.md,
     marginBottom: Spacing.md,
-  },
-  eventCardLifestyle: {
-    borderColor: 'rgba(255, 92, 122, 0.45)',
+    gap: 8,
   },
   badgeRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 8,
+    gap: 8,
+  },
+  badgeLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flex: 1,
+    flexWrap: 'wrap',
   },
   categoryBadge: {
     flexDirection: 'row',
@@ -564,86 +613,42 @@ const s = StyleSheet.create({
     paddingVertical: 3,
     borderRadius: BorderRadius.sm,
   },
-  lifestyleBadge: {
-    borderColor: Colors.accent.crimson,
-    backgroundColor: 'rgba(255, 92, 122, 0.14)',
-  },
   categoryBadgeText: {
     color: Colors.text.copper,
     fontSize: 10,
     fontWeight: '800',
     letterSpacing: 0.4,
   },
-  lifestyleBadgeText: {
-    color: '#FFB4C2',
-  },
-  distanceText: { fontSize: 12, fontWeight: '700', color: Colors.text.secondary },
+  timeInline: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  timeText: { fontSize: 12, fontWeight: '600', color: Colors.text.secondary },
   eventTitle: {
     fontSize: 18,
     fontWeight: '800',
     color: Colors.text.primary,
-    marginBottom: 8,
   },
   metaRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    gap: 8,
-    marginBottom: 6,
+    gap: 6,
   },
-  venueName: { fontSize: 13, fontWeight: '700', color: Colors.text.primary },
-  addressText: { fontSize: 12, color: Colors.text.secondary, marginTop: 1 },
-  timeText: { fontSize: 12, fontWeight: '600', color: Colors.text.secondary, flex: 1 },
+  venueLine: { flex: 1, fontSize: 13, color: Colors.text.secondary, lineHeight: 18 },
+  venueName: { fontWeight: '700', color: Colors.text.primary },
   eventDesc: {
     fontSize: 13,
     color: Colors.text.secondary,
     lineHeight: 18,
-    marginTop: 4,
-    marginBottom: 10,
   },
-  entryBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: Colors.background.card,
-    borderRadius: BorderRadius.sm,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    marginBottom: 12,
-  },
-  entryText: { fontSize: 12, fontWeight: '600', color: Colors.accent.emerald, flex: 1 },
   checkInBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
     backgroundColor: Colors.accent.copper,
-    paddingVertical: 12,
+    paddingVertical: 11,
     borderRadius: BorderRadius.sm,
+    marginTop: 2,
   },
   checkInBtnText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
-  followingToggle: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: BorderRadius.full,
-    borderWidth: 1,
-    borderColor: Colors.accent.copper,
-    backgroundColor: Colors.background.card,
-  },
-  followingToggleActive: {
-    backgroundColor: Colors.accent.copper,
-  },
-  followingToggleText: { fontSize: 11, fontWeight: '700', color: Colors.text.copper },
-  hostRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 8,
-    gap: 8,
-  },
-  hostText: { fontSize: 12, fontWeight: '700', color: Colors.text.copper, flex: 1 },
   followBtn: {
     flexDirection: 'row',
     alignItems: 'center',

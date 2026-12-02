@@ -1,18 +1,18 @@
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  View,
+  ScrollView,
+  StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
-  ScrollView,
-  StyleSheet,
-  SafeAreaView,
+  View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { RefreshCw, ArrowRight, Users, Check, User } from 'lucide-react-native';
-import { Colors, Typography, Spacing, BorderRadius } from '@/constants/theme';
-import { useUser, PlayStyleType } from '@/context/UserContext';
+import { ArrowRight, Check, RefreshCw, User, Users } from 'lucide-react-native';
+import { BorderRadius, Colors, Spacing, Typography } from '@/constants/theme';
+import { PlayStyleType, useUser } from '@/context/UserContext';
 import { AttendeeBucketType, GenderType } from '@/src/types/swingset';
 
 const PLAY_STYLES: PlayStyleType[] = [
@@ -79,22 +79,38 @@ export default function Step2PartnerScreen() {
 
   if (isLoadingProfile || !profile.swingsetOptedIn) {
     return (
-      <SafeAreaView style={s.center}>
+      <SafeAreaView style={s.center} edges={['left', 'right', 'bottom']}>
         <ActivityIndicator size="large" color={Colors.accent.copper} />
       </SafeAreaView>
     );
   }
 
-  const isCouple = whoYouAre === 'couple';
+  const isSingle = whoYouAre === 'single';
+
+  const handleSelectWho = (value: AttendeeBucketType) => {
+    setWhoYouAre(value);
+    if (value === 'single') {
+      setIsLinked(false);
+      setEnteredCode('');
+      setLinkMsg('');
+      updatePartner({
+        enteredCode: '',
+        isLinked: false,
+        partnerName: '',
+      });
+    }
+  };
 
   const handleLink = () => {
-    if (enteredCode.length < 4) return setLinkMsg('Please enter a valid 4-digit code.');
+    const clean = enteredCode.replace(/\D/g, '');
+    if (clean.length < 4) return setLinkMsg('Please enter a valid 4-digit code.');
     setIsLinked(true);
-    setLinkMsg(`Partner linked! (Code #${enteredCode})`);
+    setEnteredCode(clean);
+    setLinkMsg(`Partner code #${clean} saved.`);
     updatePartner({
-      enteredCode,
+      enteredCode: clean,
       isLinked: true,
-      partnerName: `Partner #${enteredCode}`,
+      partnerName: `Partner #${clean}`,
       playStyle,
     });
   };
@@ -112,7 +128,11 @@ export default function Step2PartnerScreen() {
 
   const handleNext = () => {
     updateIdentity({ whoYouAre, gender });
-    updatePartner({ enteredCode, isLinked, playStyle });
+    updatePartner(
+      isSingle
+        ? { enteredCode: '', isLinked: false, partnerName: '', playStyle }
+        : { enteredCode, isLinked, playStyle }
+    );
     router.push({
       pathname: '/(onboarding)/step3-preferences',
       params: {
@@ -123,7 +143,7 @@ export default function Step2PartnerScreen() {
   };
 
   return (
-    <SafeAreaView style={s.container}>
+    <SafeAreaView style={s.container} edges={['left', 'right', 'bottom']}>
       <ScrollView
         automaticallyAdjustKeyboardInsets={true}
         contentContainerStyle={s.scroll}
@@ -135,11 +155,11 @@ export default function Step2PartnerScreen() {
         <View style={s.barBg}>
           <View style={[s.barFill, { width: '50%' }]} />
         </View>
-        <Text style={Typography.header}>SwingSet Profile & Partner Link</Text>
+        <Text style={Typography.header}>SwingSet Profile</Text>
         <Text style={[Typography.subtitle, { marginBottom: Spacing.md }]}>
-          {isCouple
-            ? 'Set your profile details and connect with your partner for duo quests.'
-            : 'Set your SwingSet profile details and optional partner link.'}
+          {isSingle
+            ? 'Set how you attend events and your gender.'
+            : 'Set your attending details and optional partner link for duo quests.'}
         </Text>
 
         {/* Who You Are */}
@@ -152,7 +172,7 @@ export default function Step2PartnerScreen() {
                 <TouchableOpacity
                   key={item.value}
                   style={[s.chipCard, sel && s.chipCardSel]}
-                  onPress={() => setWhoYouAre(item.value)}
+                  onPress={() => handleSelectWho(item.value)}
                 >
                   <User size={14} color={sel ? Colors.accent.copper : Colors.text.secondary} />
                   <Text style={[s.chipText, sel && s.chipTextSel]}>{item.label}</Text>
@@ -183,95 +203,91 @@ export default function Step2PartnerScreen() {
           </View>
         </View>
 
-        {/* Share your random code card */}
-        <View style={s.card}>
-          <Text style={s.cardTitle}>Your Random 4-Digit Partner Code</Text>
-          <Text style={s.cardSub}>
-            Share this code with your partner so they can link with you.
-          </Text>
-          <View style={s.codeRow}>
-            <Text style={s.codeText}>{profile.partner.linkCode}</Text>
-            <TouchableOpacity style={s.regenBtn} onPress={generatePartnerCode}>
-              <RefreshCw size={14} color={Colors.accent.copper} />
-              <Text style={s.regenText}>Regenerate Code</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
+        {/* Partner Link + Play Style only for Couples / Groups */}
+        {!isSingle ? (
+          <>
+            <View style={s.card}>
+              <Text style={s.cardTitle}>Your 4-Digit Partner Code</Text>
+              <Text style={s.cardSub}>
+                Share this code with your partner so you can pair up for events.
+              </Text>
+              <View style={s.codeRow}>
+                <Text style={s.codeText}>{profile.partner.linkCode}</Text>
+                <TouchableOpacity style={s.regenBtn} onPress={generatePartnerCode}>
+                  <RefreshCw size={14} color={Colors.accent.copper} />
+                  <Text style={s.regenText}>Regenerate</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
 
-        {/* Enter partner's code card */}
-        <View style={s.card}>
-          <Text style={s.cardTitle}>Enter Partner's 4-Digit Code</Text>
-          <Text style={s.cardSub}>
-            Alternatively, enter your partner's code below to connect profiles.
-          </Text>
-          <View style={s.inputRow}>
-            <TextInput
-              style={s.codeInput}
-              placeholder="e.g. 7392"
-              placeholderTextColor={Colors.text.muted}
-              keyboardType="number-pad"
-              maxLength={4}
-              value={enteredCode}
-              onChangeText={(text) => {
-                setEnteredCode(text);
-                setLinkMsg('');
-              }}
-            />
-            {isLinked ? (
-              <TouchableOpacity style={s.unlinkBtn} onPress={handleUnlink}>
-                <Text style={s.unlinkBtnText}>Unlink</Text>
-              </TouchableOpacity>
-            ) : (
-              <TouchableOpacity style={s.linkBtn} onPress={handleLink}>
-                <Text style={s.linkBtnText}>Link Code</Text>
-              </TouchableOpacity>
-            )}
-          </View>
-          {linkMsg ? <Text style={isLinked ? s.msgOk : s.msgErr}>{linkMsg}</Text> : null}
-        </View>
+            <View style={s.card}>
+              <Text style={s.cardTitle}>Enter Partner's 4-Digit Code (Optional)</Text>
+              <Text style={s.cardSub}>
+                Enter your partner's code to link your profiles together.
+              </Text>
+              <View style={s.inputRow}>
+                <TextInput
+                  style={s.codeInput}
+                  placeholder="e.g. 7392"
+                  placeholderTextColor={Colors.text.muted}
+                  keyboardType="number-pad"
+                  maxLength={4}
+                  value={enteredCode}
+                  onChangeText={(text) => {
+                    setEnteredCode(text.replace(/\D/g, '').slice(0, 4));
+                    setLinkMsg('');
+                  }}
+                />
+                {isLinked ? (
+                  <TouchableOpacity style={s.unlinkBtn} onPress={handleUnlink}>
+                    <Text style={s.unlinkBtnText}>Unlink</Text>
+                  </TouchableOpacity>
+                ) : (
+                  <TouchableOpacity style={s.linkBtn} onPress={handleLink}>
+                    <Text style={s.linkBtnText}>Link</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+              {linkMsg ? <Text style={isLinked ? s.msgOk : s.msgErr}>{linkMsg}</Text> : null}
+            </View>
 
-        {/* Play Style */}
-        <View style={s.group}>
-          <Text style={s.label}>Play Style / Interaction Mode</Text>
-          {PLAY_STYLES.map((style) => {
-            const sel = playStyle === style;
-            return (
-              <TouchableOpacity
-                key={style}
-                style={[s.toggleCard, sel && s.toggleCardSel]}
-                onPress={() => setPlayStyle(style)}
-              >
-                <View style={s.toggleRow}>
-                  <Users
-                    size={16}
-                    color={sel ? Colors.accent.copper : Colors.border.brushedSteel}
-                  />
-                  <Text style={[s.toggleTitle, sel && { color: Colors.accent.copper }]}>
-                    {style}
-                  </Text>
-                  {sel && (
-                    <Check
-                      size={14}
-                      color={Colors.accent.copper}
-                      style={{ marginLeft: 'auto' }}
-                    />
-                  )}
-                </View>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
+            <View style={s.group}>
+              <Text style={s.label}>Play Style / Interaction Mode</Text>
+              {PLAY_STYLES.map((style) => {
+                const sel = playStyle === style;
+                return (
+                  <TouchableOpacity
+                    key={style}
+                    style={[s.toggleCard, sel && s.toggleCardSel]}
+                    onPress={() => setPlayStyle(style)}
+                  >
+                    <View style={s.toggleRow}>
+                      <Users
+                        size={16}
+                        color={sel ? Colors.accent.copper : Colors.border.brushedSteel}
+                      />
+                      <Text style={[s.toggleTitle, sel && { color: Colors.accent.copper }]}>
+                        {style}
+                      </Text>
+                      {sel && (
+                        <Check
+                          size={14}
+                          color={Colors.accent.copper}
+                          style={{ marginLeft: 'auto' }}
+                        />
+                      )}
+                    </View>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </>
+        ) : null}
 
         <TouchableOpacity style={s.primaryBtn} onPress={handleNext}>
           <Text style={s.btnText}>Continue to Preferences & Contact Vault</Text>
           <ArrowRight size={18} color="#FFF" style={{ marginLeft: 6 }} />
         </TouchableOpacity>
-
-        {!isCouple && (
-          <TouchableOpacity style={s.skipBtn} onPress={handleNext}>
-            <Text style={s.skipBtnText}>Skip Partner Link (Proceed Solo)</Text>
-          </TouchableOpacity>
-        )}
       </ScrollView>
     </SafeAreaView>
   );
@@ -316,7 +332,10 @@ const s = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
   },
-  chipCardSel: { borderColor: Colors.accent.copper, backgroundColor: '#231B18' },
+  chipCardSel: {
+    borderColor: Colors.accent.copper,
+    backgroundColor: 'rgba(90, 107, 255, 0.14)',
+  },
   chipText: { color: Colors.text.secondary, fontSize: 13, fontWeight: '600' },
   chipTextSel: { color: Colors.accent.copper, fontWeight: '700' },
   card: {
@@ -402,7 +421,10 @@ const s = StyleSheet.create({
     padding: 12,
     marginBottom: 8,
   },
-  toggleCardSel: { borderColor: Colors.accent.copper, backgroundColor: '#231B18' },
+  toggleCardSel: {
+    borderColor: Colors.accent.copper,
+    backgroundColor: 'rgba(90, 107, 255, 0.14)',
+  },
   toggleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   toggleTitle: { fontSize: 13, fontWeight: '700', color: Colors.text.primary },
   primaryBtn: {
@@ -415,11 +437,4 @@ const s = StyleSheet.create({
     marginTop: Spacing.sm,
   },
   btnText: { color: Colors.text.primary, fontSize: 15, fontWeight: '800' },
-  skipBtn: { paddingVertical: 12, alignItems: 'center' },
-  skipBtnText: {
-    color: Colors.text.secondary,
-    fontSize: 12,
-    fontWeight: '600',
-    textDecorationLine: 'underline',
-  },
 });

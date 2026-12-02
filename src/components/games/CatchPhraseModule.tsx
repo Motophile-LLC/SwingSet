@@ -14,6 +14,7 @@ import {
   Play,
   RotateCcw,
   Shuffle,
+  Sliders,
   Square,
   Trophy,
   Users,
@@ -133,6 +134,7 @@ export function CatchPhraseModule({
   );
   const [hostJoinsGame, setHostJoinsGame] = useState<boolean>(true);
   const [benchedUserIds, setBenchedUserIds] = useState<string[]>([]);
+  const [showSettings, setShowSettings] = useState(false);
   const [codePassError, setCodePassError] = useState<string | null>(null);
   const [bumpClockMs, setBumpClockMs] = useState<number>(() => Date.now());
 
@@ -1662,13 +1664,14 @@ export function CatchPhraseModule({
         gameTitle={subModeDef.name}
         readAloudScript={subModeDef.hostIntro.readAloudScript}
         howToPlay={subModeDef.hostIntro.howToPlay}
-        defaultExpanded={state.phase === 'lobby' && state.roundNumber === 0}
+        defaultExpanded={false}
+        isRoundActive={isRoundActive}
       />
 
       {/* Host Game Config & Roster Card */}
       <View style={s.hostCard}>
         <View style={s.hostHeaderRow}>
-          <Text style={s.eyebrow}>GAME SETTINGS & TEAMS</Text>
+          <Text style={s.eyebrow}>TEAMS & LAUNCH</Text>
           <TouchableOpacity style={s.muteBtn} onPress={toggleMute}>
             {isMuted ? (
               <VolumeX size={16} color={Colors.accent.crimson} />
@@ -1678,93 +1681,113 @@ export function CatchPhraseModule({
           </TouchableOpacity>
         </View>
 
-        {/* Word Deck Picker */}
-        <Text style={s.sectionLabel}>WORD DECK</Text>
-        <View style={s.chipWrap}>
-          {availableDecks.map((deck) => {
-            const active = state.deckId === deck.id;
-            return (
-              <Pressable
-                key={deck.id}
-                onPress={() => handleHostSelectDeck(deck.id)}
-                style={[s.configChip, active && s.configChipActive]}
-              >
-                <Text
-                  style={[s.configChipText, active && s.configChipTextActive]}
-                >
-                  {deck.label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
+        <TouchableOpacity
+          style={s.customizeSummaryRow}
+          onPress={() => setShowSettings((prev) => !prev)}
+          activeOpacity={0.8}
+        >
+          <Text style={s.customizeSummaryText} numberOfLines={1}>
+            {availableDecks.find((d) => d.id === state.deckId)?.label || 'Mixed'} • First to{' '}
+            {state.pointsToWin} •{' '}
+            {TIMER_PRESETS.find((t) => t.id === state.timerPreset)?.label || 'Classic'}
+          </Text>
+          <View style={s.customizeBadge}>
+            <Sliders size={12} color={Colors.accent.copper} />
+            <Text style={s.customizeBadgeText}>{showSettings ? 'Done' : 'Customize'}</Text>
+          </View>
+        </TouchableOpacity>
 
-        {/* Target Score & Timer Preset */}
-        <View style={s.twoColConfig}>
-          <View style={{ flex: 1, gap: 6 }}>
-            <Text style={s.sectionLabel}>TARGET SCORE</Text>
+        {showSettings ? (
+          <View style={{ gap: 10 }}>
+            {/* Word Deck Picker */}
+            <Text style={s.sectionLabel}>WORD DECK</Text>
             <View style={s.chipWrap}>
-              {TARGET_SCORES.map((pts) => {
-                const active = state.pointsToWin === pts;
+              {availableDecks.map((deck) => {
+                const active = state.deckId === deck.id;
                 return (
                   <Pressable
-                    key={pts}
-                    onPress={() => handleHostSelectTargetScore(pts)}
+                    key={deck.id}
+                    onPress={() => handleHostSelectDeck(deck.id)}
                     style={[s.configChip, active && s.configChipActive]}
                   >
                     <Text
-                      style={[
-                        s.configChipText,
-                        active && s.configChipTextActive,
-                      ]}
+                      style={[s.configChipText, active && s.configChipTextActive]}
                     >
-                      {pts} pts
+                      {deck.label}
                     </Text>
                   </Pressable>
                 );
               })}
             </View>
-          </View>
-        </View>
 
-        <Text style={s.sectionLabel}>HIDDEN TIMER RANGE</Text>
-        <View style={s.chipWrap}>
-          {TIMER_PRESETS.map((preset) => {
-            const active = state.timerPreset === preset.id;
-            return (
-              <Pressable
-                key={preset.id}
-                onPress={() => handleHostSelectTimerPreset(preset.id)}
-                style={[s.configChip, active && s.configChipActive]}
-              >
-                <Text
-                  style={[s.configChipText, active && s.configChipTextActive]}
-                >
-                  {preset.label} ({preset.range})
+            {/* Target Score & Timer Preset */}
+            <View style={s.twoColConfig}>
+              <View style={{ flex: 1, gap: 6 }}>
+                <Text style={s.sectionLabel}>TARGET SCORE</Text>
+                <View style={s.chipWrap}>
+                  {TARGET_SCORES.map((pts) => {
+                    const active = state.pointsToWin === pts;
+                    return (
+                      <Pressable
+                        key={pts}
+                        onPress={() => handleHostSelectTargetScore(pts)}
+                        style={[s.configChip, active && s.configChipActive]}
+                      >
+                        <Text
+                          style={[
+                            s.configChipText,
+                            active && s.configChipTextActive,
+                          ]}
+                        >
+                          {pts} pts
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+            </View>
+
+            <Text style={s.sectionLabel}>HIDDEN TIMER RANGE</Text>
+            <View style={s.chipWrap}>
+              {TIMER_PRESETS.map((preset) => {
+                const active = state.timerPreset === preset.id;
+                return (
+                  <Pressable
+                    key={preset.id}
+                    onPress={() => handleHostSelectTimerPreset(preset.id)}
+                    style={[s.configChip, active && s.configChipActive]}
+                  >
+                    <Text
+                      style={[s.configChipText, active && s.configChipTextActive]}
+                    >
+                      {preset.label} ({preset.range})
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            {/* Host Joins Toggle */}
+            <View style={s.toggleRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={s.toggleTitle}>Host Joins Game</Text>
+                <Text style={s.toggleSub}>
+                  Play on a team while still controlling rounds
                 </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-
-        {/* Host Joins Toggle */}
-        <View style={s.toggleRow}>
-          <View style={{ flex: 1 }}>
-            <Text style={s.toggleTitle}>Host Joins Game</Text>
-            <Text style={s.toggleSub}>
-              Play on a team while still controlling rounds
-            </Text>
+              </View>
+              <Switch
+                value={hostJoinsGame}
+                onValueChange={setHostJoinsGame}
+                trackColor={{
+                  false: Colors.border.steelGray,
+                  true: Colors.accent.copper,
+                }}
+                thumbColor="#FFFFFF"
+              />
+            </View>
           </View>
-          <Switch
-            value={hostJoinsGame}
-            onValueChange={setHostJoinsGame}
-            trackColor={{
-              false: Colors.border.steelGray,
-              true: Colors.accent.copper,
-            }}
-            thumbColor="#FFFFFF"
-          />
-        </View>
+        ) : null}
 
         {/* Team A vs Team B Roster Builder */}
         <View style={s.rosterHeaderRow}>
@@ -1892,6 +1915,38 @@ export function CatchPhraseModule({
 const s = StyleSheet.create({
   wrap: {
     gap: 12,
+  },
+  customizeSummaryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    backgroundColor: Colors.background.darkSteel,
+    borderWidth: 1,
+    borderColor: Colors.border.steelGray,
+    borderRadius: BorderRadius.sm,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  customizeSummaryText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '700',
+    color: Colors.text.secondary,
+  },
+  customizeBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: BorderRadius.sm,
+    backgroundColor: 'rgba(90, 107, 255, 0.14)',
+  },
+  customizeBadgeText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: Colors.text.copper,
   },
   hostCard: {
     backgroundColor: Colors.background.card,

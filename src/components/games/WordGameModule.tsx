@@ -373,7 +373,8 @@ export function WordGameModule({
           gameTitle={subModeDef.name}
           readAloudScript={subModeDef.hostIntro.readAloudScript}
           howToPlay={subModeDef.hostIntro.howToPlay}
-          defaultExpanded={state.phase === 'lobby'}
+          defaultExpanded={false}
+          isRoundActive={state.phase === 'playing'}
         />
 
         {/* Host Action Controls */}

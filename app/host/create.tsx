@@ -1,8 +1,6 @@
 import React, { useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -10,22 +8,22 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import {
   CalendarPlus,
+  ChevronDown,
+  ChevronUp,
   Globe,
   Lock,
-  MapPin,
-  Layers,
-  Trophy,
+  RefreshCw,
   ShieldAlert,
+  Trophy,
 } from 'lucide-react-native';
 import { BorderRadius, Colors, Spacing } from '@/constants/theme';
 import { useUser } from '@/context/UserContext';
 import { supabase } from '@/src/lib/supabase';
 import { MAINSTREAM_EVENT_CATEGORIES, EventCategory } from '@/app/(tabs)/locations';
-
-type HostTierChoice = 'tier_1' | 'tier_2';
 
 function generateRandomPin6(): string {
   return Math.floor(100000 + Math.random() * 900000).toString();
@@ -44,16 +42,13 @@ export default function HostCreateEventScreen() {
   const router = useRouter();
   const { profile } = useUser();
 
-  // Step 1: Public vs. Private
-  const [isPublic, setIsPublic] = useState<boolean>(false);
-  // Step 2: Category / Vibe
+  const [title, setTitle] = useState('');
   const [category, setCategory] = useState<EventCategory>('Social Mixer');
-  // Step 3: Host Tier & Location Planner
-  const [hostTier, setHostTier] = useState<HostTierChoice>('tier_1');
+  const [isPublic, setIsPublic] = useState<boolean>(false);
   const [venueName, setVenueName] = useState('');
   const [venueAddress, setVenueAddress] = useState('');
-  // Step 4: Details & Codes
-  const [title, setTitle] = useState('');
+
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [description, setDescription] = useState('');
   const [dressCode, setDressCode] = useState('Smart Casual');
   const [doorPin, setDoorPin] = useState(generateRandomPin6);
@@ -69,7 +64,6 @@ export default function HostCreateEventScreen() {
   const isLifestyle = category === 'Lifestyle';
   const effectiveIsPublic = isLifestyle ? false : isPublic;
   const isTrivia = category === 'Trivia Night';
-  const isMultiLocation = hostTier === 'tier_2';
 
   const handleSelectCategory = (cat: EventCategory) => {
     setCategory(cat);
@@ -79,41 +73,45 @@ export default function HostCreateEventScreen() {
   };
 
   const handleCreateEvent = async () => {
+    const cleanTitle = title.trim();
+    const cleanAddress = venueAddress.trim();
+    const cleanPin = doorPin.replace(/\D/g, '');
+    const cleanInvite = inviteCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+
     if (isLifestyle && !profile.swingsetOptedIn) {
       return setErrorMsg('SwingSet access is required to host Lifestyle events.');
     }
-    if (!title.trim()) return setErrorMsg('Please enter an event title.');
-    if (effectiveIsPublic && !venueAddress.trim()) {
-      return setErrorMsg('Public events in Nearby require a venue address so attendees know where to go.');
+    if (!cleanTitle) return setErrorMsg('Please enter an event title.');
+    if (effectiveIsPublic && !cleanAddress) {
+      return setErrorMsg('Public events in Nearby require a venue address so guests know where to go.');
     }
-    if (doorPin.trim().length !== 6) return setErrorMsg('Door PIN must be 6 digits.');
+    if (!/^\d{6}$/.test(cleanPin)) {
+      return setErrorMsg('Door PIN must be exactly 6 digits.');
+    }
+    if (!/^[A-Z0-9]{4,8}$/.test(cleanInvite)) {
+      return setErrorMsg('Invite Code must be 4–8 letters or numbers.');
+    }
 
     setLoading(true);
     setErrorMsg('');
 
     try {
-      if (!process.env.EXPO_PUBLIC_SUPABASE_URL || !process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY) {
-        setLoading(false);
-        return setErrorMsg('Missing EXPO_PUBLIC_SUPABASE_URL or ANON_KEY in .env (restart Expo with -c).');
-      }
-
-      let { data: sessionData } = await supabase.auth.getSession();
-      if (!sessionData.session) {
-        const { data: anonData, error: anonErr } = await supabase.auth.signInAnonymously();
-        if (anonErr) {
-          setLoading(false);
-          return setErrorMsg(`Supabase Auth Error: ${anonErr.message}`);
-        }
-        sessionData = { session: anonData.session };
-      }
+      const { data: sessionData } = await supabase.auth.getSession();
       const uid = sessionData.session?.user?.id;
       if (!uid) {
         setLoading(false);
-        return setErrorMsg('Auth session error: no user ID returned.');
+        setErrorMsg('Please sign in to host an event.');
+        router.replace('/(auth)/login' as any);
+        return;
       }
 
+      const fallbackName =
+        profile.identity.displayName?.trim() ||
+        profile.identity.ssoFullName?.trim() ||
+        'Host';
+
       await supabase.from('profiles').upsert(
-        { id: uid, default_display_name: 'Host User', bucket_type: 'single' },
+        { id: uid, default_display_name: fallbackName, bucket_type: 'single' },
         { onConflict: 'id', ignoreDuplicates: true }
       );
 
@@ -122,13 +120,13 @@ export default function HostCreateEventScreen() {
 
       const basePayload = {
         owner_id: uid,
-        title: title.trim(),
+        title: cleanTitle,
         description: description.trim() || `${isLifestyle ? 'SwingSet ' : ''}${category} Event`,
-        dress_code: dressCode.trim(),
+        dress_code: dressCode.trim() || 'Smart Casual',
         is_lifestyle: isLifestyle,
         status: 'active' as const,
-        invite_code: inviteCode.trim().toUpperCase(),
-        checkin_pin_6: doorPin.trim(),
+        invite_code: cleanInvite,
+        checkin_pin_6: cleanPin,
         starts_at: startsAt,
         ends_at: endsAt,
       };
@@ -138,9 +136,9 @@ export default function HostCreateEventScreen() {
         is_public: effectiveIsPublic,
         category,
         venue_name: venueName.trim() || null,
-        venue_address: venueAddress.trim() || null,
-        host_tier: hostTier,
-        is_multi_location: isMultiLocation,
+        venue_address: cleanAddress || null,
+        host_tier: 'tier_1',
+        is_multi_location: false,
       };
 
       let { data: newEv, error: evErr } = await supabase
@@ -149,7 +147,7 @@ export default function HostCreateEventScreen() {
         .select()
         .single();
 
-      // Graceful fallback if migration 004 hasn't been applied to the remote DB yet
+      // Graceful fallback if optional columns aren't present on an older schema
       if (evErr && /column .* does not exist/i.test(evErr.message)) {
         const retry = await supabase
           .from('events')
@@ -162,6 +160,10 @@ export default function HostCreateEventScreen() {
 
       if (evErr || !newEv) {
         setLoading(false);
+        if (evErr?.code === '23505' || /duplicate key/i.test(evErr?.message || '')) {
+          setShowAdvanced(true);
+          return setErrorMsg('That Invite Code is already taken — tap Regenerate or pick another.');
+        }
         return setErrorMsg(evErr?.message || 'Failed to create event.');
       }
 
@@ -169,7 +171,7 @@ export default function HostCreateEventScreen() {
         ? 'Round 1: Live Trivia Kickoff'
         : 'Round 1: Fuse & Spark Scramble';
 
-      await supabase.from('timeline_blocks').insert([
+      const { error: blockErr } = await supabase.from('timeline_blocks').insert([
         {
           event_id: newEv.id,
           sort_order: 1,
@@ -193,32 +195,30 @@ export default function HostCreateEventScreen() {
         },
       ]);
 
+      if (blockErr) {
+        console.warn('Starter block insert warning:', blockErr.message);
+      }
+
       setLoading(false);
-      Alert.alert(
-        'Event Created!',
-        `${effectiveIsPublic ? 'Public (Nearby)' : 'Private (Invite-Only)'} • ${category}\nInvite Code: ${newEv.invite_code} | Door PIN: ${newEv.checkin_pin_6}`
-      );
       router.replace(`/event/${newEv.id}` as any);
     } catch (e: any) {
       setLoading(false);
-      setErrorMsg(e.message || 'Error creating event.');
+      setErrorMsg(e?.message || 'Error creating event.');
     }
   };
 
   return (
-    <SafeAreaView style={s.container}>
+    <SafeAreaView style={s.container} edges={['left', 'right', 'bottom']}>
       <ScrollView
         automaticallyAdjustKeyboardInsets={true}
         contentContainerStyle={s.scroll}
         keyboardShouldPersistTaps="handled"
       >
         <View style={s.headerBox}>
-          <CalendarPlus size={22} color={Colors.accent.copper} />
+          <CalendarPlus size={20} color={Colors.accent.copper} />
           <View style={{ flex: 1 }}>
             <Text style={s.headerTitle}>CREATE EVENT</Text>
-            <Text style={s.headerSub}>
-              Step 1: Choose Public (Nearby) or Private, then set vibe & location planner
-            </Text>
+            <Text style={s.headerSub}>Set your title, vibe, and venue to open your room.</Text>
           </View>
         </View>
 
@@ -228,48 +228,23 @@ export default function HostCreateEventScreen() {
           </View>
         ) : null}
 
-        {/* STEP 1: PUBLIC VS PRIVATE */}
+        {/* 1. TITLE & CATEGORY */}
         <View style={s.card}>
-          <Text style={s.label}>1. Event Visibility *</Text>
-          <View style={s.choiceRow}>
-            <TouchableOpacity
-              style={[
-                s.choiceCard,
-                effectiveIsPublic && s.choiceCardActive,
-                isLifestyle && { opacity: 0.45 },
-              ]}
-              disabled={isLifestyle}
-              onPress={() => setIsPublic(true)}
-            >
-              <Globe
-                size={18}
-                color={effectiveIsPublic ? Colors.accent.copper : Colors.text.secondary}
-              />
-              <Text style={[s.choiceTitle, effectiveIsPublic && s.choiceTitleActive]}>Public</Text>
-              <Text style={s.choiceDesc}>
-                {isLifestyle
-                  ? 'Not available for Lifestyle events — always Private & Invite-Only.'
-                  : 'Listed in Nearby with address. Join at venue via code/tap.'}
-              </Text>
-            </TouchableOpacity>
+          <Text style={s.label}>Event Title *</Text>
+          <TextInput
+            style={s.input}
+            value={title}
+            onChangeText={(v) => {
+              setTitle(v);
+              setErrorMsg('');
+            }}
+            placeholder={
+              isTrivia ? 'e.g. Tuesday 90s Trivia Night' : 'e.g. Saturday Night Social Mixer'
+            }
+            placeholderTextColor={Colors.text.muted}
+          />
 
-            <TouchableOpacity
-              style={[s.choiceCard, !effectiveIsPublic && s.choiceCardActive]}
-              onPress={() => setIsPublic(false)}
-            >
-              <Lock
-                size={18}
-                color={!effectiveIsPublic ? Colors.accent.copper : Colors.text.secondary}
-              />
-              <Text style={[s.choiceTitle, !effectiveIsPublic && s.choiceTitleActive]}>Private</Text>
-              <Text style={s.choiceDesc}>Hidden from Nearby. Invite-only via link, code, or email.</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-
-        {/* STEP 2: CATEGORY / VIBE */}
-        <View style={s.card}>
-          <Text style={s.label}>2. Event Vibe / Category *</Text>
+          <Text style={[s.subLabel, { marginTop: 8 }]}>Event Category *</Text>
           <View style={s.pillWrap}>
             {availableCategories.map((cat) => {
               const active = category === cat;
@@ -293,7 +268,7 @@ export default function HostCreateEventScreen() {
             <View style={s.badgeInfo}>
               <ShieldAlert size={14} color="#FFB4C2" />
               <Text style={s.badgeInfoText}>
-                Private, invitation-only SwingSet event. Hidden from Nearby — invite guests via Invite Code, Invite Link, or Email Invites inside the Event Studio.
+                Private SwingSet event — hidden from Nearby and invite-only.
               </Text>
             </View>
           ) : null}
@@ -302,48 +277,55 @@ export default function HostCreateEventScreen() {
             <View style={s.badgeInfoTrivia}>
               <Trophy size={14} color={Colors.text.copper} />
               <Text style={s.badgeInfoTriviaText}>
-                Enables Trivia points, Captain Consensus team mode, and live scoreboards.
+                Includes Trivia scoring, Team Captain & Solo modes, and live leaderboards.
               </Text>
             </View>
           ) : null}
         </View>
 
-        {/* STEP 3: HOST TIER & LOCATION PLANNER */}
+        {/* 2. VISIBILITY */}
         <View style={s.card}>
-          <Text style={s.label}>3. Host Tier & Planner Mode</Text>
+          <Text style={s.label}>Visibility *</Text>
           <View style={s.choiceRow}>
             <TouchableOpacity
-              style={[s.choiceCard, hostTier === 'tier_1' && s.choiceCardActive]}
-              onPress={() => setHostTier('tier_1')}
+              style={[
+                s.choiceCard,
+                effectiveIsPublic && s.choiceCardActive,
+                isLifestyle && { opacity: 0.45 },
+              ]}
+              disabled={isLifestyle}
+              onPress={() => setIsPublic(true)}
             >
-              <MapPin
+              <Globe
                 size={18}
-                color={hostTier === 'tier_1' ? Colors.accent.copper : Colors.text.secondary}
+                color={effectiveIsPublic ? Colors.accent.copper : Colors.text.secondary}
               />
-              <Text style={[s.choiceTitle, hostTier === 'tier_1' && s.choiceTitleActive]}>
-                Tier 1: Standard
+              <Text style={[s.choiceTitle, effectiveIsPublic && s.choiceTitleActive]}>Public</Text>
+              <Text style={s.choiceDesc}>
+                {isLifestyle
+                  ? 'Locked to Private for Lifestyle.'
+                  : 'Listed in Nearby with venue address.'}
               </Text>
-              <Text style={s.choiceDesc}>Single-location event & simple preset planner.</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
-              style={[s.choiceCard, hostTier === 'tier_2' && s.choiceCardActive]}
-              onPress={() => setHostTier('tier_2')}
+              style={[s.choiceCard, !effectiveIsPublic && s.choiceCardActive]}
+              onPress={() => setIsPublic(false)}
             >
-              <Layers
+              <Lock
                 size={18}
-                color={hostTier === 'tier_2' ? Colors.accent.copper : Colors.text.secondary}
+                color={!effectiveIsPublic ? Colors.accent.copper : Colors.text.secondary}
               />
-              <Text style={[s.choiceTitle, hostTier === 'tier_2' && s.choiceTitleActive]}>
-                Tier 2: Pro
-              </Text>
-              <Text style={s.choiceDesc}>Multi-location routes, custom Q&A, & live photo reel.</Text>
+              <Text style={[s.choiceTitle, !effectiveIsPublic && s.choiceTitleActive]}>Private</Text>
+              <Text style={s.choiceDesc}>Hidden from Nearby. Join via link, code, or PIN.</Text>
             </TouchableOpacity>
           </View>
+        </View>
 
-          <Text style={[s.subLabel, { marginTop: 8 }]}>
-            {isMultiLocation ? 'Starting Venue Name' : 'Venue Name'}
-          </Text>
+        {/* 3. VENUE */}
+        <View style={s.card}>
+          <Text style={s.label}>Venue</Text>
+          <Text style={s.subLabel}>Venue Name</Text>
           <TextInput
             style={s.input}
             value={venueName}
@@ -358,77 +340,103 @@ export default function HostCreateEventScreen() {
           <TextInput
             style={s.input}
             value={venueAddress}
-            onChangeText={setVenueAddress}
+            onChangeText={(v) => {
+              setVenueAddress(v);
+              setErrorMsg('');
+            }}
             placeholder="e.g. 5108 Centennial Blvd, Nashville, TN"
             placeholderTextColor={Colors.text.muted}
           />
         </View>
 
-        {/* STEP 4: DETAILS */}
+        {/* 4. OPTIONAL DETAILS & CODES DISCLOSURE */}
         <View style={s.card}>
-          <Text style={s.label}>4. Event Title *</Text>
-          <TextInput
-            style={s.input}
-            value={title}
-            onChangeText={setTitle}
-            placeholder={
-              isTrivia
-                ? 'e.g. Tuesday 90s Trivia Night'
-                : 'e.g. Saturday Night Social Mixer'
-            }
-            placeholderTextColor={Colors.text.muted}
-          />
+          <TouchableOpacity
+            style={s.disclosureHeader}
+            onPress={() => setShowAdvanced((prev) => !prev)}
+            activeOpacity={0.8}
+          >
+            <View style={{ flex: 1 }}>
+              <Text style={s.label}>Optional Details & Codes</Text>
+              <Text style={s.disclosureSummary}>
+                Invite: {inviteCode || '------'} • Door PIN: {doorPin || '------'}
+              </Text>
+            </View>
+            {showAdvanced ? (
+              <ChevronUp size={18} color={Colors.text.secondary} />
+            ) : (
+              <ChevronDown size={18} color={Colors.text.secondary} />
+            )}
+          </TouchableOpacity>
 
-          <Text style={[s.subLabel, { marginTop: 8 }]}>Event Description</Text>
-          <TextInput
-            style={s.input}
-            value={description}
-            onChangeText={setDescription}
-            placeholder="What should attendees expect?"
-            placeholderTextColor={Colors.text.muted}
-          />
+          {showAdvanced ? (
+            <View style={{ gap: 10, marginTop: 6 }}>
+              <View>
+                <Text style={s.subLabel}>Description</Text>
+                <TextInput
+                  style={s.input}
+                  value={description}
+                  onChangeText={setDescription}
+                  placeholder="What should guests expect?"
+                  placeholderTextColor={Colors.text.muted}
+                />
+              </View>
 
-          <Text style={[s.subLabel, { marginTop: 8 }]}>Dress Code</Text>
-          <TextInput
-            style={s.input}
-            value={dressCode}
-            onChangeText={setDressCode}
-            placeholder="e.g. Casual / Smart Casual / Cocktail"
-            placeholderTextColor={Colors.text.muted}
-          />
-        </View>
+              <View>
+                <Text style={s.subLabel}>Dress Code</Text>
+                <TextInput
+                  style={s.input}
+                  value={dressCode}
+                  onChangeText={setDressCode}
+                  placeholder="e.g. Smart Casual"
+                  placeholderTextColor={Colors.text.muted}
+                />
+              </View>
 
-        <View style={s.rowCards}>
-          <View style={[s.card, { flex: 1 }]}>
-            <Text style={s.label}>Door PIN (6 digits) *</Text>
-            <TextInput
-              style={s.pinInput}
-              value={doorPin}
-              onChangeText={setDoorPin}
-              keyboardType="number-pad"
-              maxLength={6}
-            />
-          </View>
+              <View style={s.rowCards}>
+                <View style={{ flex: 1, gap: 6 }}>
+                  <View style={s.codeHeaderRow}>
+                    <Text style={s.subLabel}>Door PIN (6 digits)</Text>
+                    <TouchableOpacity onPress={() => setDoorPin(generateRandomPin6())} hitSlop={8}>
+                      <RefreshCw size={13} color={Colors.accent.copper} />
+                    </TouchableOpacity>
+                  </View>
+                  <TextInput
+                    style={s.pinInput}
+                    value={doorPin}
+                    onChangeText={(v) => setDoorPin(v.replace(/\D/g, '').slice(0, 6))}
+                    keyboardType="number-pad"
+                    maxLength={6}
+                  />
+                </View>
 
-          <View style={[s.card, { flex: 1 }]}>
-            <Text style={s.label}>Invite Code *</Text>
-            <TextInput
-              style={s.pinInput}
-              value={inviteCode}
-              onChangeText={(v) => setInviteCode(v.toUpperCase())}
-              autoCapitalize="characters"
-              maxLength={6}
-            />
-          </View>
+                <View style={{ flex: 1, gap: 6 }}>
+                  <View style={s.codeHeaderRow}>
+                    <Text style={s.subLabel}>Invite Code</Text>
+                    <TouchableOpacity onPress={() => setInviteCode(generateInviteCode())} hitSlop={8}>
+                      <RefreshCw size={13} color={Colors.accent.copper} />
+                    </TouchableOpacity>
+                  </View>
+                  <TextInput
+                    style={s.pinInput}
+                    value={inviteCode}
+                    onChangeText={(v) =>
+                      setInviteCode(v.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8))
+                    }
+                    autoCapitalize="characters"
+                    maxLength={8}
+                  />
+                </View>
+              </View>
+            </View>
+          ) : null}
         </View>
 
         <TouchableOpacity style={s.submitBtn} onPress={handleCreateEvent} disabled={loading}>
           {loading ? (
             <ActivityIndicator color="#FFF" />
           ) : (
-            <Text style={s.submitBtnText}>
-              Create {effectiveIsPublic ? 'Public' : 'Private'} Event & Launch Studio
-            </Text>
+            <Text style={s.submitBtnText}>Create Event & Open Room</Text>
           )}
         </TouchableOpacity>
       </ScrollView>
@@ -450,7 +458,7 @@ const s = StyleSheet.create({
     gap: 10,
   },
   headerTitle: { fontSize: 13, fontWeight: '800', color: Colors.accent.copper, letterSpacing: 0.5 },
-  headerSub: { fontSize: 11, color: Colors.text.secondary },
+  headerSub: { fontSize: 12, color: Colors.text.secondary },
   errBox: {
     backgroundColor: 'rgba(255, 92, 122, 0.14)',
     borderColor: Colors.accent.crimson,
@@ -458,7 +466,7 @@ const s = StyleSheet.create({
     borderRadius: BorderRadius.md,
     padding: 10,
   },
-  errText: { color: Colors.accent.crimson, fontWeight: '600', fontSize: 13 },
+  errText: { color: Colors.accent.crimson, fontWeight: '700', fontSize: 13 },
   card: {
     backgroundColor: Colors.background.darkSteel,
     borderWidth: 1,
@@ -526,6 +534,9 @@ const s = StyleSheet.create({
     backgroundColor: 'rgba(90, 107, 255, 0.14)',
   },
   badgeInfoTriviaText: { fontSize: 11, color: Colors.text.copper, flex: 1, fontWeight: '600' },
+  disclosureHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  disclosureSummary: { fontSize: 12, color: Colors.text.copper, fontWeight: '700', marginTop: 2 },
+  codeHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   input: {
     backgroundColor: Colors.background.inputBg,
     borderWidth: 1,

@@ -18,6 +18,7 @@ import {
   Play,
   Shuffle,
   SkipForward,
+  Sliders,
   Square,
   Trash2,
   Users,
@@ -147,7 +148,8 @@ export function TelestrationsModule({
       roster: [],
     });
 
-  // Host solo test drawing canvas
+  // Host solo test drawing canvas & settings toggle
+  const [showSettings, setShowSettings] = useState<boolean>(false);
   const [testCanvasOpen, setTestCanvasOpen] = useState<boolean>(false);
   const [testStrokes, setTestStrokes] = useState<DrawingStroke[]>([]);
   const [testColor, setTestColor] = useState<string>(DRAWING_COLORS[0]);
@@ -1567,12 +1569,13 @@ export function TelestrationsModule({
         gameTitle={subModeDef.name}
         readAloudScript={subModeDef.hostIntro.readAloudScript}
         howToPlay={subModeDef.hostIntro.howToPlay}
-        defaultExpanded={true}
+        defaultExpanded={false}
+        isRoundActive={isRoundActive}
       />
 
       <View style={s.hostCard}>
         <View style={s.hostHeaderRow}>
-          <Text style={s.eyebrow}>GAME SETTINGS & PLAYER RING</Text>
+          <Text style={s.eyebrow}>PLAYER RING & LAUNCH</Text>
           <TouchableOpacity style={s.muteBtn} onPress={toggleMute}>
             {isMuted ? (
               <VolumeX size={16} color={Colors.accent.crimson} />
@@ -1582,159 +1585,247 @@ export function TelestrationsModule({
           </TouchableOpacity>
         </View>
 
-        {/* Prompt Deck Picker */}
-        <Text style={s.sectionLabel}>PROMPT DECK</Text>
-        <View style={s.chipWrap}>
-          {availableDecks.map((d) => {
-            const active = deckId === d.id;
-            return (
+        <TouchableOpacity
+          style={s.customizeSummaryRow}
+          onPress={() => setShowSettings((prev) => !prev)}
+          activeOpacity={0.8}
+        >
+          <Text style={s.customizeSummaryText} numberOfLines={1}>
+            {availableDecks.find((d) => d.id === deckId)?.label || 'Mixed'} •{' '}
+            {scoringMode === 'competitive' ? 'Competitive' : 'Casual'} •{' '}
+            {(
+              TELESTRATIONS_TIMER_PRESETS.find((t) => t.id === timerPreset) ||
+              TELESTRATIONS_TIMER_PRESETS[1]
+            ).drawSec}
+            s/
+            {(
+              TELESTRATIONS_TIMER_PRESETS.find((t) => t.id === timerPreset) ||
+              TELESTRATIONS_TIMER_PRESETS[1]
+            ).guessSec}
+            s
+          </Text>
+          <View style={s.customizeBadge}>
+            <Sliders size={12} color={Colors.accent.copper} />
+            <Text style={s.customizeBadgeText}>{showSettings ? 'Done' : 'Customize'}</Text>
+          </View>
+        </TouchableOpacity>
+
+        {showSettings ? (
+          <View style={{ gap: 10 }}>
+            {/* Prompt Deck Picker */}
+            <Text style={s.sectionLabel}>PROMPT DECK</Text>
+            <View style={s.chipWrap}>
+              {availableDecks.map((d) => {
+                const active = deckId === d.id;
+                return (
+                  <Pressable
+                    key={d.id}
+                    style={[s.configChip, active && s.configChipActive]}
+                    onPress={() => setDeckId(d.id)}
+                  >
+                    <Text
+                      style={[s.configChipText, active && s.configChipTextActive]}
+                    >
+                      {d.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            {deckId === 'custom' ? (
+              <View style={s.customPromptWrap}>
+                <Text style={s.sectionLabel}>
+                  CUSTOM PROMPTS (ONE PER LINE — UNFILLED SLOTS USE CLASSIC)
+                </Text>
+                <TextInput
+                  style={s.customPromptInput}
+                  value={customPromptsText}
+                  onChangeText={setCustomPromptsText}
+                  placeholder={
+                    'A flamingo stealing tacos\nParallel parking in a monster truck\nKaraoke gone sideways'
+                  }
+                  placeholderTextColor={Colors.text.muted}
+                  multiline
+                  textAlignVertical="top"
+                />
+              </View>
+            ) : null}
+
+            {/* Scoring Mode */}
+            <Text style={s.sectionLabel}>SCORING MODE</Text>
+            <View style={s.chipWrap}>
               <Pressable
-                key={d.id}
-                style={[s.configChip, active && s.configChipActive]}
-                onPress={() => setDeckId(d.id)}
+                style={[
+                  s.configChip,
+                  scoringMode === 'casual' && s.configChipActive,
+                ]}
+                onPress={() => setScoringMode('casual')}
               >
                 <Text
-                  style={[s.configChipText, active && s.configChipTextActive]}
+                  style={[
+                    s.configChipText,
+                    scoringMode === 'casual' && s.configChipTextActive,
+                  ]}
                 >
-                  {d.label}
+                  Casual (Awards Only)
                 </Text>
               </Pressable>
-            );
-          })}
-        </View>
+              <Pressable
+                style={[
+                  s.configChip,
+                  scoringMode === 'competitive' && s.configChipActive,
+                ]}
+                onPress={() => setScoringMode('competitive')}
+              >
+                <Text
+                  style={[
+                    s.configChipText,
+                    scoringMode === 'competitive' && s.configChipTextActive,
+                  ]}
+                >
+                  Competitive (+1 Match / Awards)
+                </Text>
+              </Pressable>
+            </View>
 
-        {deckId === 'custom' ? (
-          <View style={s.customPromptWrap}>
-            <Text style={s.sectionLabel}>
-              CUSTOM PROMPTS (ONE PER LINE — UNFILLED SLOTS USE CLASSIC)
-            </Text>
-            <TextInput
-              style={s.customPromptInput}
-              value={customPromptsText}
-              onChangeText={setCustomPromptsText}
-              placeholder={
-                'A flamingo stealing tacos\nParallel parking in a monster truck\nKaraoke gone sideways'
-              }
-              placeholderTextColor={Colors.text.muted}
-              multiline
-              textAlignVertical="top"
-            />
+            {/* Timer Preset */}
+            <Text style={s.sectionLabel}>STEP TIMERS</Text>
+            <View style={s.chipWrap}>
+              {TELESTRATIONS_TIMER_PRESETS.map((preset) => {
+                const active = timerPreset === preset.id;
+                return (
+                  <Pressable
+                    key={preset.id}
+                    style={[s.configChip, active && s.configChipActive]}
+                    onPress={() => setTimerPreset(preset.id)}
+                  >
+                    <Text
+                      style={[s.configChipText, active && s.configChipTextActive]}
+                    >
+                      {preset.label} ({preset.drawSec}s / {preset.guessSec}s)
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            {/* Chain Length */}
+            <Text style={s.sectionLabel}>CHAIN LENGTH</Text>
+            <View style={s.chipWrap}>
+              <Pressable
+                style={[
+                  s.configChip,
+                  lengthMode === 'auto' && s.configChipActive,
+                ]}
+                onPress={() => setLengthMode('auto')}
+              >
+                <Text
+                  style={[
+                    s.configChipText,
+                    lengthMode === 'auto' && s.configChipTextActive,
+                  ]}
+                >
+                  Auto (Up to 6 Steps)
+                </Text>
+              </Pressable>
+              <Pressable
+                style={[
+                  s.configChip,
+                  lengthMode === 'full' && s.configChipActive,
+                ]}
+                onPress={() => setLengthMode('full')}
+              >
+                <Text
+                  style={[
+                    s.configChipText,
+                    lengthMode === 'full' && s.configChipTextActive,
+                  ]}
+                >
+                  Full Ring
+                </Text>
+              </Pressable>
+            </View>
+
+            {/* Host Joins Game Toggle */}
+            <View style={s.toggleRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={s.toggleTitle}>Host Joins Game</Text>
+                <Text style={s.toggleSub}>
+                  Sketch & guess on your own phone alongside guests
+                </Text>
+              </View>
+              <Switch
+                value={hostJoinsGame}
+                onValueChange={setHostJoinsGame}
+                trackColor={{
+                  false: Colors.border.steelGray,
+                  true: Colors.accent.copper,
+                }}
+                thumbColor="#FFFFFF"
+              />
+            </View>
+
+            {/* Solo Test Drawing Canvas Preview */}
+            <TouchableOpacity
+              style={s.testCanvasToggle}
+              onPress={() => {
+                const next = !testCanvasOpen;
+                setTestCanvasOpen(next);
+                if (!next) onScrollLockChange?.(false);
+              }}
+            >
+              <Pencil size={14} color={Colors.text.copper} />
+              <Text style={s.testCanvasToggleText}>
+                {testCanvasOpen
+                  ? 'Hide Test Drawing Canvas'
+                  : 'Test Drawing Canvas'}
+              </Text>
+            </TouchableOpacity>
+
+            {testCanvasOpen ? (
+              <View style={s.testCanvasBox}>
+                <NormalizedDrawingCanvas
+                  strokes={testStrokes}
+                  onStrokesChange={setTestStrokes}
+                  color={testColor}
+                  strokeWidth={7}
+                  editable={true}
+                  onDrawingActiveChange={onScrollLockChange}
+                />
+                <View style={s.testToolsRow}>
+                  <View style={s.testSwatches}>
+                    {DRAWING_COLORS.slice(0, 6).map((c) => (
+                      <Pressable
+                        key={c}
+                        onPress={() => setTestColor(c)}
+                        style={[
+                          s.testSwatch,
+                          { backgroundColor: c },
+                          c === '#FFFFFF' && {
+                            borderWidth: 1,
+                            borderColor: '#64748B',
+                          },
+                          testColor === c && {
+                            borderWidth: 2.5,
+                            borderColor: Colors.accent.copper,
+                          },
+                        ]}
+                      />
+                    ))}
+                  </View>
+                  <TouchableOpacity
+                    style={s.testClearBtn}
+                    onPress={() => setTestStrokes([])}
+                  >
+                    <Trash2 size={13} color={Colors.accent.crimson} />
+                    <Text style={s.testClearText}>Clear</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            ) : null}
           </View>
         ) : null}
-
-        {/* Scoring Mode */}
-        <Text style={s.sectionLabel}>SCORING MODE</Text>
-        <View style={s.chipWrap}>
-          <Pressable
-            style={[
-              s.configChip,
-              scoringMode === 'casual' && s.configChipActive,
-            ]}
-            onPress={() => setScoringMode('casual')}
-          >
-            <Text
-              style={[
-                s.configChipText,
-                scoringMode === 'casual' && s.configChipTextActive,
-              ]}
-            >
-              Casual (Awards Only)
-            </Text>
-          </Pressable>
-          <Pressable
-            style={[
-              s.configChip,
-              scoringMode === 'competitive' && s.configChipActive,
-            ]}
-            onPress={() => setScoringMode('competitive')}
-          >
-            <Text
-              style={[
-                s.configChipText,
-                scoringMode === 'competitive' && s.configChipTextActive,
-              ]}
-            >
-              Competitive (+1 Match / Awards)
-            </Text>
-          </Pressable>
-        </View>
-
-        {/* Timer Preset */}
-        <Text style={s.sectionLabel}>STEP TIMERS</Text>
-        <View style={s.chipWrap}>
-          {TELESTRATIONS_TIMER_PRESETS.map((preset) => {
-            const active = timerPreset === preset.id;
-            return (
-              <Pressable
-                key={preset.id}
-                style={[s.configChip, active && s.configChipActive]}
-                onPress={() => setTimerPreset(preset.id)}
-              >
-                <Text
-                  style={[s.configChipText, active && s.configChipTextActive]}
-                >
-                  {preset.label} ({preset.drawSec}s / {preset.guessSec}s)
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-
-        {/* Chain Length */}
-        <Text style={s.sectionLabel}>CHAIN LENGTH</Text>
-        <View style={s.chipWrap}>
-          <Pressable
-            style={[
-              s.configChip,
-              lengthMode === 'auto' && s.configChipActive,
-            ]}
-            onPress={() => setLengthMode('auto')}
-          >
-            <Text
-              style={[
-                s.configChipText,
-                lengthMode === 'auto' && s.configChipTextActive,
-              ]}
-            >
-              Auto (Up to 6 Steps)
-            </Text>
-          </Pressable>
-          <Pressable
-            style={[
-              s.configChip,
-              lengthMode === 'full' && s.configChipActive,
-            ]}
-            onPress={() => setLengthMode('full')}
-          >
-            <Text
-              style={[
-                s.configChipText,
-                lengthMode === 'full' && s.configChipTextActive,
-              ]}
-            >
-              Full Ring
-            </Text>
-          </Pressable>
-        </View>
-
-        {/* Host Joins Game Toggle */}
-        <View style={s.toggleRow}>
-          <View style={{ flex: 1 }}>
-            <Text style={s.toggleTitle}>Host Joins Game</Text>
-            <Text style={s.toggleSub}>
-              Sketch & guess on your own phone alongside guests
-            </Text>
-          </View>
-          <Switch
-            value={hostJoinsGame}
-            onValueChange={setHostJoinsGame}
-            trackColor={{
-              false: Colors.border.steelGray,
-              true: Colors.accent.copper,
-            }}
-            thumbColor="#FFFFFF"
-          />
-        </View>
 
         {/* Ring Roster Builder */}
         <View style={s.rosterHeaderRow}>
@@ -1793,65 +1884,6 @@ export function TelestrationsModule({
           </View>
         ) : null}
 
-        {/* Solo Test Drawing Canvas Preview */}
-        <TouchableOpacity
-          style={s.testCanvasToggle}
-          onPress={() => {
-            const next = !testCanvasOpen;
-            setTestCanvasOpen(next);
-            if (!next) onScrollLockChange?.(false);
-          }}
-        >
-          <Pencil size={14} color={Colors.text.copper} />
-          <Text style={s.testCanvasToggleText}>
-            {testCanvasOpen
-              ? 'Hide Test Drawing Canvas'
-              : 'Test Drawing Canvas'}
-          </Text>
-        </TouchableOpacity>
-
-        {testCanvasOpen ? (
-          <View style={s.testCanvasBox}>
-            <NormalizedDrawingCanvas
-              strokes={testStrokes}
-              onStrokesChange={setTestStrokes}
-              color={testColor}
-              strokeWidth={7}
-              editable={true}
-              onDrawingActiveChange={onScrollLockChange}
-            />
-            <View style={s.testToolsRow}>
-              <View style={s.testSwatches}>
-                {DRAWING_COLORS.slice(0, 6).map((c) => (
-                  <Pressable
-                    key={c}
-                    onPress={() => setTestColor(c)}
-                    style={[
-                      s.testSwatch,
-                      { backgroundColor: c },
-                      c === '#FFFFFF' && {
-                        borderWidth: 1,
-                        borderColor: '#64748B',
-                      },
-                      testColor === c && {
-                        borderWidth: 2.5,
-                        borderColor: Colors.accent.copper,
-                      },
-                    ]}
-                  />
-                ))}
-              </View>
-              <TouchableOpacity
-                style={s.testClearBtn}
-                onPress={() => setTestStrokes([])}
-              >
-                <Trash2 size={13} color={Colors.accent.crimson} />
-                <Text style={s.testClearText}>Clear</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        ) : null}
-
         {!canLaunch ? (
           <Text style={s.warnText}>
             Check in at least 1 other guest so 2+ players are in the ring (4+
@@ -1880,6 +1912,38 @@ export function TelestrationsModule({
 const s = StyleSheet.create({
   wrap: {
     gap: 12,
+  },
+  customizeSummaryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    backgroundColor: Colors.background.darkSteel,
+    borderWidth: 1,
+    borderColor: Colors.border.steelGray,
+    borderRadius: BorderRadius.sm,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  customizeSummaryText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '700',
+    color: Colors.text.secondary,
+  },
+  customizeBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: BorderRadius.sm,
+    backgroundColor: 'rgba(90, 107, 255, 0.14)',
+  },
+  customizeBadgeText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: Colors.text.copper,
   },
   overviewCard: {
     backgroundColor: Colors.background.card,

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, BackHandler, Pressable, SafeAreaView, ScrollView, Share, StyleSheet, Text, TextInput, TouchableOpacity, View, KeyboardAvoidingView, Platform } from 'react-native';
+import { ActivityIndicator, Alert, BackHandler, Modal, Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import {
   AlertTriangle,
@@ -7,6 +8,8 @@ import {
   Briefcase,
   Camera,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Compass,
   Cpu,
   Disc,
@@ -15,6 +18,7 @@ import {
   Flame,
   FlaskConical,
   HeartPulse,
+  HelpCircle,
   Key,
   Lock,
   Mic,
@@ -32,6 +36,7 @@ import {
   Type,
   Users,
   Wine,
+  X,
   Zap,
 } from 'lucide-react-native';
 import { BorderRadius, Colors, Spacing } from '@/constants/theme';
@@ -134,6 +139,8 @@ export default function EventDetailRoomScreen() {
   const [isPartyRoundActive, setIsPartyRoundActive] = useState(false);
   const [isCanvasScrollLocked, setIsCanvasScrollLocked] = useState(false);
   const [lockBannerVisible, setLockBannerVisible] = useState(false);
+  const [shareModalVisible, setShareModalVisible] = useState(false);
+  const [showGuestHowToPlay, setShowGuestHowToPlay] = useState(false);
   const modeChannelRef = React.useRef<any>(null);
   const hostScrollRef = React.useRef<any>(null);
   const guestScrollRef = React.useRef<any>(null);
@@ -375,28 +382,40 @@ export default function EventDetailRoomScreen() {
     }
   };
 
+  const performDeleteEvent = async () => {
+    const { error } = await supabase.from('events').delete().eq('id', eventId);
+    if (error) {
+      if (Platform.OS === 'web') {
+        window.alert(`Delete Failed: ${error.message}`);
+      } else {
+        Alert.alert('Delete Failed', error.message);
+      }
+      return;
+    }
+    setShareModalVisible(false);
+    allowExitRef.current = true;
+    router.replace('/(tabs)' as any);
+  };
+
   const handleDeleteEvent = () => {
     if (!eventData) return;
-    Alert.alert(
-      'Delete Event?',
-      `Permanently delete "${eventData.title}"? This removes the event, timeline, and check-ins.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            const { error } = await supabase.from('events').delete().eq('id', eventId);
-            if (error) {
-              Alert.alert('Delete Failed', error.message);
-              return;
-            }
-            allowExitRef.current = true;
-            router.replace('/(tabs)/host' as any);
-          },
+    const msg = `Permanently delete "${eventData.title}"? This removes the event, timeline, and check-ins.`;
+    if (Platform.OS === 'web') {
+      if (typeof window !== 'undefined' && window.confirm(msg)) {
+        void performDeleteEvent();
+      }
+      return;
+    }
+    Alert.alert('Delete Event?', msg, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: () => {
+          void performDeleteEvent();
         },
-      ]
-    );
+      },
+    ]);
   };
 
   const handleShareInvite = async () => {
@@ -539,7 +558,7 @@ export default function EventDetailRoomScreen() {
 
   if (loading) {
     return (
-      <SafeAreaView style={s.center}>
+      <SafeAreaView style={s.center} edges={['left', 'right', 'bottom']}>
         <ActivityIndicator size="large" color={Colors.accent.copper} />
       </SafeAreaView>
     );
@@ -547,7 +566,7 @@ export default function EventDetailRoomScreen() {
 
   if (!eventData) {
     return (
-      <SafeAreaView style={s.center}>
+      <SafeAreaView style={s.center} edges={['left', 'right', 'bottom']}>
         <Text style={s.errText}>Event not found.</Text>
       </SafeAreaView>
     );
@@ -559,7 +578,7 @@ export default function EventDetailRoomScreen() {
 
   if (isHost) {
     return (
-      <SafeAreaView style={s.container}>
+      <SafeAreaView style={s.container} edges={['left', 'right', 'bottom']}>
         {lockBannerVisible ? (
           <View style={s.lockBanner}>
             <Lock size={14} color="#FFFFFF" />
@@ -568,46 +587,30 @@ export default function EventDetailRoomScreen() {
             </Text>
           </View>
         ) : null}
-        <ScrollView ref={hostScrollRef} scrollEnabled={!isCanvasScrollLocked} automaticallyAdjustKeyboardInsets={true} contentContainerStyle={{paddingBottom: 160}} keyboardShouldPersistTaps="handled">
-          {/* Share Invite Code & Door PIN Card */}
-          <View style={s.hostShareCard}>
-            <View style={s.shareRow}>
-              <View>
-                <Text style={s.codeLabel}>INVITE CODE</Text>
-                <Text style={s.shareCode}>{eventData.invite_code}</Text>
-              </View>
-              <View>
-                <Text style={s.codeLabel}>DOOR PIN</Text>
-                <Text style={s.shareCode}>{eventData.checkin_pin_6}</Text>
-              </View>
-              <TouchableOpacity style={s.shareBtn} onPress={handleShareInvite}>
-                <Share2 size={16} color="#FFF" />
-                <Text style={s.shareBtnText}>Share</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={s.deleteEventBtn} onPress={handleDeleteEvent}>
-                <Trash2 size={16} color={Colors.accent.crimson} />
-              </TouchableOpacity>
+        <ScrollView ref={hostScrollRef} scrollEnabled={!isCanvasScrollLocked} automaticallyAdjustKeyboardInsets={true} contentContainerStyle={{paddingBottom: 140}} keyboardShouldPersistTaps="handled">
+          {/* Compact Host Top Bar */}
+          <View style={s.hostCompactHeader}>
+            <View style={{ flex: 1 }}>
+              <Text style={s.hostHeaderTitle} numberOfLines={1}>
+                {eventData.title}
+              </Text>
+              <Text style={s.hostHeaderMeta}>
+                Code: <Text style={s.hostHeaderCode}>{eventData.invite_code}</Text> • PIN:{' '}
+                <Text style={s.hostHeaderCode}>{eventData.checkin_pin_6}</Text>
+              </Text>
             </View>
+            <TouchableOpacity style={s.shareBtn} onPress={() => setShareModalVisible(true)}>
+              <Share2 size={15} color="#FFF" />
+              <Text style={s.shareBtnText}>Share & Invites</Text>
+            </TouchableOpacity>
           </View>
 
-          {!eventData.is_public ||
-          eventData.is_lifestyle ||
-          eventData.category === 'Lifestyle' ? (
-            <EventInvitationsCard
-              eventId={eventId}
-              eventTitle={eventData.title}
-              isLifestyle={Boolean(
-                eventData.is_lifestyle || eventData.category === 'Lifestyle'
-              )}
-              inviteCode={eventData.invite_code}
-              checkinPin={eventData.checkin_pin_6}
-              hostUserId={currentUserId}
-              onShareInvite={handleShareInvite}
-            />
-          ) : null}
-
-          {/* Mode Switcher: Host controls active mode for the room */}
-          <View style={s.roomModeBar}>
+          {/* Horizontal Mode Switcher */}
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={s.roomModeBar}
+          >
             <TouchableOpacity
               style={[s.roomModeBtn, roomMode === 'social' && s.roomModeBtnActive]}
               onPress={() => handleHostChangeMode('social')}
@@ -641,7 +644,7 @@ export default function EventDetailRoomScreen() {
             >
               <Flame size={14} color={roomMode === 'party' ? '#FFF' : Colors.text.secondary} />
               <Text style={[s.roomModeText, roomMode === 'party' && s.roomModeTextActive]}>
-                Party Mode
+                Party
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
@@ -650,10 +653,10 @@ export default function EventDetailRoomScreen() {
             >
               <Camera size={14} color={roomMode === 'photos' ? '#FFF' : Colors.text.secondary} />
               <Text style={[s.roomModeText, roomMode === 'photos' && s.roomModeTextActive]}>
-                Photo / MadLib
+                Photos
               </Text>
             </TouchableOpacity>
-          </View>
+          </ScrollView>
 
           {roomMode === 'trivia' ? (
             <View style={{ paddingHorizontal: Spacing.md }}>
@@ -704,59 +707,121 @@ export default function EventDetailRoomScreen() {
             </View>
           ) : (
             <>
-          {/* Add Any of the 5 Social Games */}
-          <View style={s.builderCard}>
-            <Text style={s.builderTitle}>ADD HOST-INITIATED GAME ROUND</Text>
-            <ScrollView automaticallyAdjustKeyboardInsets={true} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-              {SKIN_LIST.map((skinId) => {
-                const skin = GAME_SKINS[skinId];
-                const active = selectedSkin === skinId;
-                return (
-                  <Pressable
-                    key={skinId}
-                    onPress={() => setSelectedSkin(skinId)}
-                    style={[s.skinChip, active && s.skinChipActive]}
-                  >
-                    <Text style={[s.skinChipText, active && s.skinChipTextActive]}>
-                      {skin.name}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-            <Text style={s.skinTagline}>{GAME_SKINS[selectedSkin].tagline}</Text>
-            <HostIntroBox
-              gameTitle={GAME_SKINS[selectedSkin].name}
-              readAloudScript={GAME_SKINS[selectedSkin].hostIntro.readAloudScript}
-              howToPlay={GAME_SKINS[selectedSkin].hostIntro.howToPlay}
-              defaultExpanded={true}
-            />
-            <TouchableOpacity
-              style={s.addRoundBtn}
-              onPress={handleAddGameBlock}
-              disabled={addingBlock}
-            >
-              <Plus size={16} color="#FFF" />
-              <Text style={s.addRoundText}>
-                {addingBlock ? 'Adding...' : `Add ${GAME_SKINS[selectedSkin].name} to Timeline`}
-              </Text>
-            </TouchableOpacity>
-          </View>
+              {/* Add Any of the 5 Social Games */}
+              <View style={s.builderCard}>
+                <Text style={s.builderTitle}>ADD SOCIAL GAME ROUND</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+                  {SKIN_LIST.map((skinId) => {
+                    const skin = GAME_SKINS[skinId];
+                    const active = selectedSkin === skinId;
+                    return (
+                      <Pressable
+                        key={skinId}
+                        onPress={() => setSelectedSkin(skinId)}
+                        style={[s.skinChip, active && s.skinChipActive]}
+                      >
+                        <Text style={[s.skinChipText, active && s.skinChipTextActive]}>
+                          {skin.name}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+                <Text style={s.skinTagline}>{GAME_SKINS[selectedSkin].tagline}</Text>
+                <HostIntroBox
+                  gameTitle={GAME_SKINS[selectedSkin].name}
+                  readAloudScript={GAME_SKINS[selectedSkin].hostIntro.readAloudScript}
+                  howToPlay={GAME_SKINS[selectedSkin].hostIntro.howToPlay}
+                  defaultExpanded={false}
+                  isRoundActive={Boolean(liveRound)}
+                />
+                <TouchableOpacity
+                  style={s.addRoundBtn}
+                  onPress={handleAddGameBlock}
+                  disabled={addingBlock}
+                >
+                  <Plus size={16} color="#FFF" />
+                  <Text style={s.addRoundText}>
+                    {addingBlock ? 'Adding...' : `Add ${GAME_SKINS[selectedSkin].name} to Timeline`}
+                  </Text>
+                </TouchableOpacity>
+              </View>
 
-          <HostLiveDashboard
-            eventTitle={eventData.title}
-            blocks={blocks}
-            attendees={attendees}
-            liveRound={liveRound}
-            onTransitionBlock={handleTransitionBlock}
-            onExtendMingle={handleExtendMingle}
-            onTogglePause={handleTogglePause}
-            onRateBlock={handleRateBlock}
-            onRemoveAttendeeConfirmed={handleRemoveAttendeeConfirmed}
-          />
+              <HostLiveDashboard
+                eventTitle={eventData.title}
+                blocks={blocks}
+                attendees={attendees}
+                liveRound={liveRound}
+                onTransitionBlock={handleTransitionBlock}
+                onExtendMingle={handleExtendMingle}
+                onTogglePause={handleTogglePause}
+                onRateBlock={handleRateBlock}
+                onRemoveAttendeeConfirmed={handleRemoveAttendeeConfirmed}
+              />
             </>
           )}
         </ScrollView>
+
+        {/* Host Share, Invitations & Settings Modal */}
+        <Modal
+          visible={shareModalVisible}
+          animationType="slide"
+          presentationStyle="pageSheet"
+          onRequestClose={() => setShareModalVisible(false)}
+        >
+          <SafeAreaView style={s.modalSafe} edges={['top', 'left', 'right', 'bottom']}>
+            <View style={s.modalHeader}>
+              <Text style={s.modalTitle}>Share & Event Settings</Text>
+              <TouchableOpacity
+                style={s.modalCloseBtn}
+                onPress={() => setShareModalVisible(false)}
+                hitSlop={8}
+              >
+                <X size={20} color={Colors.text.primary} />
+              </TouchableOpacity>
+            </View>
+            <ScrollView contentContainerStyle={s.modalScroll} keyboardShouldPersistTaps="handled">
+              <View style={s.modalCodesCard}>
+                <View style={s.shareRow}>
+                  <View>
+                    <Text style={s.codeLabel}>INVITE CODE</Text>
+                    <Text style={s.shareCode}>{eventData.invite_code}</Text>
+                  </View>
+                  <View>
+                    <Text style={s.codeLabel}>DOOR PIN</Text>
+                    <Text style={s.shareCode}>{eventData.checkin_pin_6}</Text>
+                  </View>
+                </View>
+                <TouchableOpacity style={s.modalShareBtn} onPress={handleShareInvite}>
+                  <Share2 size={16} color="#FFF" />
+                  <Text style={s.shareBtnText}>Share Invite Link</Text>
+                </TouchableOpacity>
+              </View>
+
+              {!eventData.is_public ||
+              eventData.is_lifestyle ||
+              eventData.category === 'Lifestyle' ? (
+                <EventInvitationsCard
+                  eventId={eventId}
+                  eventTitle={eventData.title}
+                  isLifestyle={Boolean(
+                    eventData.is_lifestyle || eventData.category === 'Lifestyle'
+                  )}
+                  inviteCode={eventData.invite_code}
+                  checkinPin={eventData.checkin_pin_6}
+                  hostUserId={currentUserId}
+                  onShareInvite={handleShareInvite}
+                  embedded={true}
+                />
+              ) : null}
+
+              <TouchableOpacity style={s.modalDeleteBtn} onPress={handleDeleteEvent}>
+                <Trash2 size={16} color={Colors.accent.crimson} />
+                <Text style={s.modalDeleteText}>Delete Event</Text>
+              </TouchableOpacity>
+            </ScrollView>
+          </SafeAreaView>
+        </Modal>
       </SafeAreaView>
     );
   }
@@ -767,6 +832,7 @@ export default function EventDetailRoomScreen() {
 
   return (
     <SafeAreaView
+      edges={['left', 'right', 'bottom']}
       style={[
         s.container,
         isSocialRoundFullScreen && myAssignment?.role_color_hex
@@ -784,15 +850,18 @@ export default function EventDetailRoomScreen() {
       ) : null}
       <ScrollView ref={guestScrollRef} scrollEnabled={!isCanvasScrollLocked} automaticallyAdjustKeyboardInsets={true} contentContainerStyle={s.scroll} keyboardShouldPersistTaps="handled">
         <View style={s.headerBox}>
-          <Text style={s.headerEyebrow}>
-            {eventData.is_lifestyle || eventData.category === 'Lifestyle'
-              ? 'SWINGSET LIVE ROOM'
-              : 'LUDIVIC LIVE ROOM'}
-          </Text>
-          <Text style={s.headerTitle}>{eventData.title}</Text>
-          <Text style={s.headerSub}>
-            Invite: {eventData.invite_code} • Your Tap Code: {myAttendee?.short_code_3 || '---'}
-          </Text>
+          <View style={s.guestHeaderRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={s.headerTitle} numberOfLines={1}>
+                {eventData.title}
+              </Text>
+              <Text style={s.headerSub}>Invite: {eventData.invite_code}</Text>
+            </View>
+            <View style={s.tapCodePill}>
+              <Text style={s.tapCodeLabel}>TAP CODE</Text>
+              <Text style={s.tapCodeVal}>{myAttendee?.short_code_3 || '---'}</Text>
+            </View>
+          </View>
         </View>
 
         {roomMode === 'trivia' ? (
@@ -885,12 +954,32 @@ export default function EventDetailRoomScreen() {
             {tapStatus ? <Text style={s.tapFeedback}>{tapStatus}</Text> : null}
 
             {GAME_SKINS[liveRound.skin_id] ? (
-              <HostIntroBox
-                gameTitle={`How to Play: ${GAME_SKINS[liveRound.skin_id].name}`}
-                readAloudScript={GAME_SKINS[liveRound.skin_id].tagline}
-                howToPlay={GAME_SKINS[liveRound.skin_id].hostIntro.howToPlay}
-                defaultExpanded={false}
-              />
+              <View style={s.guestHowToBox}>
+                <TouchableOpacity
+                  style={s.guestHowToHeader}
+                  onPress={() => setShowGuestHowToPlay((prev) => !prev)}
+                  activeOpacity={0.8}
+                >
+                  <HelpCircle size={15} color={Colors.accent.copper} />
+                  <Text style={s.guestHowToTitle}>
+                    How to Play: {GAME_SKINS[liveRound.skin_id].name}
+                  </Text>
+                  {showGuestHowToPlay ? (
+                    <ChevronUp size={16} color={Colors.text.secondary} />
+                  ) : (
+                    <ChevronDown size={16} color={Colors.text.secondary} />
+                  )}
+                </TouchableOpacity>
+                {showGuestHowToPlay ? (
+                  <View style={{ gap: 4 }}>
+                    {GAME_SKINS[liveRound.skin_id].hostIntro.howToPlay.map((step, i) => (
+                      <Text key={i} style={s.guestHowToStep}>
+                        {i + 1}. {step}
+                      </Text>
+                    ))}
+                  </View>
+                ) : null}
+              </View>
             ) : null}
           </View>
         ) : (
@@ -994,24 +1083,118 @@ const s = StyleSheet.create({
   center: { flex: 1, backgroundColor: Colors.background.black, justifyContent: 'center', alignItems: 'center' },
   scroll: { padding: Spacing.md, gap: Spacing.md, paddingBottom: Spacing.xl },
   errText: { color: Colors.accent.crimson, fontSize: 16, fontWeight: '700' },
-  hostShareCard: {
+  hostCompactHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
     backgroundColor: Colors.background.darkSteel,
     borderBottomWidth: 1,
     borderColor: Colors.border.steelGray,
-    padding: Spacing.md,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: 12,
   },
-  shareRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  hostHeaderTitle: {
+    color: Colors.text.primary,
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  hostHeaderMeta: {
+    color: Colors.text.secondary,
+    fontSize: 12,
+    marginTop: 2,
+  },
+  hostHeaderCode: {
+    color: Colors.text.copper,
+    fontWeight: '800',
+  },
+  shareRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around' },
   shareCode: { color: Colors.accent.copper, fontSize: 22, fontWeight: '900', letterSpacing: 2 },
   shareBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     backgroundColor: Colors.accent.copper,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
     borderRadius: BorderRadius.md,
   },
-  shareBtnText: { color: '#FFF', fontWeight: '800', fontSize: 13 },
+  shareBtnText: { color: '#FFF', fontWeight: '800', fontSize: 12 },
+  modalSafe: { flex: 1, backgroundColor: Colors.background.black },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: Spacing.md,
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border.steelGray,
+  },
+  modalTitle: { fontSize: 18, fontWeight: '800', color: Colors.text.primary },
+  modalCloseBtn: {
+    padding: 7,
+    borderRadius: BorderRadius.full,
+    backgroundColor: Colors.background.darkSteel,
+    borderWidth: 1,
+    borderColor: Colors.border.steelGray,
+  },
+  modalScroll: { padding: Spacing.md, gap: Spacing.md, paddingBottom: 40 },
+  modalCodesCard: {
+    backgroundColor: Colors.background.darkSteel,
+    borderWidth: 1,
+    borderColor: Colors.border.steelGray,
+    borderRadius: BorderRadius.md,
+    padding: Spacing.md,
+    gap: 14,
+  },
+  modalShareBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: Colors.accent.copper,
+    borderRadius: BorderRadius.md,
+    paddingVertical: 12,
+  },
+  modalDeleteBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(255, 92, 122, 0.12)',
+    borderWidth: 1,
+    borderColor: Colors.accent.crimson,
+    borderRadius: BorderRadius.md,
+    paddingVertical: 13,
+    marginTop: Spacing.sm,
+  },
+  modalDeleteText: { color: Colors.accent.crimson, fontWeight: '800', fontSize: 14 },
+  guestHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  tapCodePill: {
+    backgroundColor: Colors.background.inputBg,
+    borderWidth: 1,
+    borderColor: Colors.accent.copper,
+    borderRadius: BorderRadius.sm,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    alignItems: 'center',
+  },
+  tapCodeLabel: { fontSize: 9, fontWeight: '800', color: Colors.text.secondary, letterSpacing: 0.5 },
+  tapCodeVal: { fontSize: 16, fontWeight: '900', color: Colors.text.copper, letterSpacing: 2 },
+  guestHowToBox: {
+    backgroundColor: Colors.background.card,
+    borderWidth: 1,
+    borderColor: Colors.border.steelGray,
+    borderRadius: BorderRadius.md,
+    padding: 10,
+    gap: 8,
+  },
+  guestHowToHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  guestHowToTitle: { flex: 1, fontSize: 12, fontWeight: '700', color: Colors.text.primary },
+  guestHowToStep: { fontSize: 12, color: Colors.text.secondary, lineHeight: 17 },
   builderCard: {
     margin: Spacing.md,
     marginBottom: 0,
@@ -1031,7 +1214,7 @@ const s = StyleSheet.create({
     borderWidth: 1,
     borderColor: Colors.border.steelGray,
   },
-  skinChipActive: { borderColor: Colors.accent.copper, backgroundColor: 'rgba(200,109,81,0.18)' },
+  skinChipActive: { borderColor: Colors.accent.copper, backgroundColor: 'rgba(90, 107, 255, 0.16)' },
   skinChipText: { color: Colors.text.secondary, fontSize: 12, fontWeight: '700' },
   skinChipTextActive: { color: Colors.accent.copper },
   skinTagline: { color: Colors.text.secondary, fontSize: 12 },
@@ -1050,11 +1233,11 @@ const s = StyleSheet.create({
     borderWidth: 1,
     borderColor: Colors.border.steelGray,
     borderRadius: BorderRadius.md,
-    padding: Spacing.md,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: 12,
   },
-  headerEyebrow: { color: Colors.accent.copper, fontSize: 11, fontWeight: '800', letterSpacing: 1 },
-  headerTitle: { color: Colors.text.primary, fontSize: 20, fontWeight: '800', marginTop: 2 },
-  headerSub: { color: Colors.text.secondary, fontSize: 12, marginTop: 4 },
+  headerTitle: { color: Colors.text.primary, fontSize: 17, fontWeight: '800' },
+  headerSub: { color: Colors.text.secondary, fontSize: 12, marginTop: 2 },
   liveCard: {
     backgroundColor: Colors.background.darkSteel,
     borderWidth: 2,
@@ -1144,14 +1327,12 @@ const s = StyleSheet.create({
   backBtnText: { color: Colors.text.secondary, fontWeight: '800', fontSize: 14 },
   roomModeBar: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     gap: 8,
-    marginHorizontal: Spacing.md,
-    marginBottom: Spacing.sm,
+    paddingHorizontal: Spacing.md,
+    paddingTop: Spacing.sm,
+    paddingBottom: Spacing.sm,
   },
   roomModeBtn: {
-    flexGrow: 1,
-    minWidth: '30%',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -1159,9 +1340,9 @@ const s = StyleSheet.create({
     backgroundColor: Colors.background.darkSteel,
     borderWidth: 1,
     borderColor: Colors.border.steelGray,
-    borderRadius: BorderRadius.md,
-    paddingVertical: 10,
-    paddingHorizontal: 8,
+    borderRadius: BorderRadius.full,
+    paddingVertical: 8,
+    paddingHorizontal: 14,
   },
   roomModeBtnActive: {
     backgroundColor: Colors.accent.copper,

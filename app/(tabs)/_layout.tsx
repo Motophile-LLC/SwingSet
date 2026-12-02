@@ -2,7 +2,7 @@ import { Tabs } from 'expo-router';
 import React from 'react';
 import { Image } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Zap, BookUser, Compass, Sliders, User } from 'lucide-react-native';
+import { Zap, BookUser, Compass, User } from 'lucide-react-native';
 import { Colors } from '@/constants/theme';
 import { useUser } from '@/context/UserContext';
 
@@ -66,14 +66,6 @@ export default function TabsLayout() {
           headerTitle: 'Little Black Book',
           href: profile.swingsetOptedIn ? undefined : null,
           tabBarIcon: ({ color, size }) => <BookUser color={color} size={size} />,
-        }}
-      />
-      <Tabs.Screen
-        name="host"
-        options={{
-          title: 'Host Deck',
-          headerTitle: 'Event Host Deck',
-          tabBarIcon: ({ color, size }) => <Sliders color={color} size={size} />,
         }}
       />
       <Tabs.Screen

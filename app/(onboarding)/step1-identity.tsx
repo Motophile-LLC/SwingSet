@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -9,6 +8,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { ArrowRight, LogOut, MapPin, Sparkles, User } from 'lucide-react-native';
 import { BRAND } from '@/constants/brand';
@@ -19,7 +19,7 @@ import { supabase } from '@/src/lib/supabase';
 
 export default function Step1IdentityScreen() {
   const router = useRouter();
-  const { profile, updateIdentity, completeOnboarding, resetOnboarding } = useUser();
+  const { profile, updateIdentity, completeOnboarding, logout } = useUser();
 
   const [displayName, setDisplayName] = useState(
     () => profile.identity.displayName || profile.identity.ssoFullName || ''
@@ -36,14 +36,15 @@ export default function Step1IdentityScreen() {
       setHomeCity(profile.identity.homeCity);
     }
   }, [
+    displayName,
+    homeCity,
     profile.identity.displayName,
     profile.identity.ssoFullName,
     profile.identity.homeCity,
   ]);
 
   const handleSignOut = async () => {
-    await supabase.auth.signOut();
-    resetOnboarding();
+    await logout();
     router.replace('/(auth)/login' as any);
   };
 
@@ -53,11 +54,6 @@ export default function Step1IdentityScreen() {
 
     setErrorMsg('');
     setSaving(true);
-
-    updateIdentity({
-      displayName: cleanName,
-      homeCity: homeCity.trim(),
-    });
 
     try {
       const {
@@ -71,30 +67,43 @@ export default function Step1IdentityScreen() {
           onboarding_completed: true,
           updated_at: new Date().toISOString(),
         };
-        const { error } = await supabase
+        let { error } = await supabase
           .from('profiles')
           .upsert({ ...baseUpdate, home_city: homeCity.trim() || null }, { onConflict: 'id' });
 
         if (error && /column .* does not exist/i.test(error.message)) {
-          await supabase.from('profiles').upsert(baseUpdate, { onConflict: 'id' });
+          const retry = await supabase.from('profiles').upsert(baseUpdate, { onConflict: 'id' });
+          error = retry.error;
+        }
+
+        if (error) {
+          setSaving(false);
+          setErrorMsg(error.message || 'Could not save your profile. Please try again.');
+          return;
         }
       }
-    } catch {
-      // Local state still completes cleanly
-    }
 
-    setSaving(false);
-    completeOnboarding();
-    const pendingCode = await consumePendingInviteCode();
-    if (pendingCode) {
-      router.replace(`/invite/${encodeURIComponent(pendingCode)}` as any);
-    } else {
-      router.replace('/(tabs)' as any);
+      updateIdentity({
+        displayName: cleanName,
+        homeCity: homeCity.trim(),
+      });
+      completeOnboarding();
+      setSaving(false);
+
+      const pendingCode = await consumePendingInviteCode();
+      if (pendingCode) {
+        router.replace(`/invite/${encodeURIComponent(pendingCode)}` as any);
+      } else {
+        router.replace('/(tabs)' as any);
+      }
+    } catch (err: any) {
+      setSaving(false);
+      setErrorMsg(err?.message || 'Could not save your profile. Please try again.');
     }
   };
 
   return (
-    <SafeAreaView style={s.container}>
+    <SafeAreaView style={s.container} edges={['left', 'right', 'bottom']}>
       <ScrollView
         automaticallyAdjustKeyboardInsets={true}
         contentContainerStyle={s.scroll}
@@ -112,7 +121,7 @@ export default function Step1IdentityScreen() {
 
         <Text style={Typography.header}>Welcome to {BRAND.name}!</Text>
         <Text style={[Typography.subtitle, { marginBottom: Spacing.md }]}>
-          {BRAND.tagline} Confirm your display name to browse Nearby events, play live Trivia, and join neighborhood social games.
+          {BRAND.tagline} Confirm your display name to browse Nearby events, play live Trivia, and join social games.
         </Text>
 
         {errorMsg ? (
@@ -140,14 +149,14 @@ export default function Step1IdentityScreen() {
             <View style={s.ssoHintRow}>
               <Sparkles size={12} color={Colors.accent.copper} />
               <Text style={s.ssoHintText}>
-                Synced from SSO ({profile.identity.ssoFullName}) — use your name or a fun nickname.
+                Synced from account ({profile.identity.ssoFullName}) — use your name or a fun nickname.
               </Text>
             </View>
           ) : null}
         </View>
 
         <View style={s.group}>
-          <Text style={s.label}>Home City (Optional — for Nearby & Local Rankings)</Text>
+          <Text style={s.label}>Home City (Optional)</Text>
           <View style={s.inputRow}>
             <MapPin size={16} color={Colors.accent.copper} />
             <TextInput

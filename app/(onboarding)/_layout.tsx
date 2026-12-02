@@ -23,7 +23,7 @@ export default function OnboardingLayout() {
       <Stack.Screen
         name="step1-identity"
         options={{
-          title: 'Identity & Icebreakers',
+          title: 'Quick Setup',
           headerBackVisible: false,
         }}
       />

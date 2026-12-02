@@ -71,6 +71,8 @@ export function PhotoMadLibModule({
   const [localReelPlaying, setLocalReelPlaying] = useState(false);
   const [storyScope, setStoryScope] = useState<'mine' | 'room'>(isHost ? 'room' : 'mine');
   const [capturingSlot, setCapturingSlot] = useState<number | null>(null);
+  const [showHostCapture, setShowHostCapture] = useState(false);
+  const [attendeeTab, setAttendeeTab] = useState<'prompts' | 'reel'>('prompts');
   const channelRef = useRef<any>(null);
 
   const activeStory = useMemo(
@@ -325,6 +327,20 @@ export function PhotoMadLibModule({
       ? reelFrames[reelIndex % reelFrames.length]
       : null;
 
+  const myDoneCount = useMemo(
+    () =>
+      activeStory.slots.filter((slot) =>
+        state.submissions.some(
+          (sub) =>
+            sub.storyId === activeStory.id &&
+            sub.slotIndex === slot.slotIndex &&
+            sub.userId === currentUserId &&
+            sub.status !== 'rejected'
+        )
+      ).length,
+    [activeStory.id, activeStory.slots, currentUserId, state.submissions]
+  );
+
   return (
     <View style={s.wrapper}>
       {/* Header */}
@@ -371,7 +387,7 @@ export function PhotoMadLibModule({
             gameTitle="Mad-Lib Photo Story"
             readAloudScript={activeStory.readAloudScript}
             howToPlay={activeStory.howToPlay}
-            defaultExpanded={true}
+            defaultExpanded={false}
           />
 
           <Text style={s.subLabel}>Choose Story Template</Text>
@@ -463,162 +479,219 @@ export function PhotoMadLibModule({
           )}
         </View>
       ) : (
-        <View style={s.card}>
-          <Text style={s.sectionLabel}>HOW THE PHOTO STORY WORKS</Text>
-          {activeStory.howToPlay.map((step, i) => (
-            <Text key={i} style={s.guideStep}>
-              {i + 1}. {step}
-            </Text>
-          ))}
-        </View>
+        <>
+          <View style={s.card}>
+            <Text style={s.sectionLabel}>HOW THE PHOTO STORY WORKS</Text>
+            {activeStory.howToPlay.map((step, i) => (
+              <Text key={i} style={s.guideStep}>
+                {i + 1}. {step}
+              </Text>
+            ))}
+          </View>
+
+          <View style={s.attendeeTabRow}>
+            <TouchableOpacity
+              style={[s.attendeeTabBtn, attendeeTab === 'prompts' && s.attendeeTabBtnActive]}
+              onPress={() => setAttendeeTab('prompts')}
+            >
+              <Camera
+                size={14}
+                color={attendeeTab === 'prompts' ? '#FFFFFF' : Colors.text.secondary}
+              />
+              <Text
+                style={[
+                  s.attendeeTabText,
+                  attendeeTab === 'prompts' && s.attendeeTabTextActive,
+                ]}
+              >
+                Prompts ({myDoneCount}/{activeStory.slots.length})
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[s.attendeeTabBtn, attendeeTab === 'reel' && s.attendeeTabBtnActive]}
+              onPress={() => setAttendeeTab('reel')}
+            >
+              <Film
+                size={14}
+                color={attendeeTab === 'reel' ? '#FFFFFF' : Colors.text.secondary}
+              />
+              <Text
+                style={[
+                  s.attendeeTabText,
+                  attendeeTab === 'reel' && s.attendeeTabTextActive,
+                ]}
+              >
+                Story Reel ({visibleStoryFrames.length})
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </>
       )}
 
-      {/* Directed Photo Prompts */}
-      <View style={s.card}>
-        <Text style={s.sectionLabel}>DIRECTED PHOTO PROMPTS ({activeStory.slots.length})</Text>
-        {activeStory.slots.map((slot) => {
-          const isBusy = capturingSlot === slot.slotIndex;
-          const mySub = state.submissions.find(
-            (sub) =>
-              sub.storyId === activeStory.id &&
-              sub.slotIndex === slot.slotIndex &&
-              sub.userId === currentUserId &&
-              sub.status !== 'rejected'
-          );
-          const isDone = Boolean(mySub);
+      {isHost ? (
+        <TouchableOpacity
+          style={s.hostCaptureToggle}
+          onPress={() => setShowHostCapture((prev) => !prev)}
+        >
+          <Camera size={15} color={Colors.text.copper} />
+          <Text style={s.hostCaptureToggleText}>
+            {showHostCapture
+              ? 'Hide Host Photo Capture Prompts'
+              : `Participate & Snap Photos (Host) • ${myDoneCount}/${activeStory.slots.length}`}
+          </Text>
+        </TouchableOpacity>
+      ) : null}
 
-          return (
-            <View key={slot.slotIndex} style={[s.slotCard, isDone && s.slotCardDone]}>
-              <View style={s.slotTopRow}>
-                <View style={s.slotBadge}>
-                  <Text style={s.slotBadgeText}>
-                    FRAME {slot.slotIndex + 1} • {slot.mode.toUpperCase()}
-                  </Text>
-                </View>
-                {mySub ? (
-                  <View style={s.doneBadge}>
-                    <Check size={11} color={Colors.accent.emerald} />
-                    <Text style={s.doneBadgeText}>
-                      {mySub.status === 'approved' ? 'APPROVED' : 'SUBMITTED'}
+      {/* Directed Photo Prompts */}
+      {(isHost ? showHostCapture : attendeeTab === 'prompts') ? (
+        <View style={s.card}>
+          <Text style={s.sectionLabel}>DIRECTED PHOTO PROMPTS ({activeStory.slots.length})</Text>
+          {activeStory.slots.map((slot) => {
+            const isBusy = capturingSlot === slot.slotIndex;
+            const mySub = state.submissions.find(
+              (sub) =>
+                sub.storyId === activeStory.id &&
+                sub.slotIndex === slot.slotIndex &&
+                sub.userId === currentUserId &&
+                sub.status !== 'rejected'
+            );
+            const isDone = Boolean(mySub);
+
+            return (
+              <View key={slot.slotIndex} style={[s.slotCard, isDone && s.slotCardDone]}>
+                <View style={s.slotTopRow}>
+                  <View style={s.slotBadge}>
+                    <Text style={s.slotBadgeText}>
+                      FRAME {slot.slotIndex + 1} • {slot.mode.toUpperCase()}
                     </Text>
                   </View>
-                ) : null}
+                  {mySub ? (
+                    <View style={s.doneBadge}>
+                      <Check size={11} color={Colors.accent.emerald} />
+                      <Text style={s.doneBadgeText}>
+                        {mySub.status === 'approved' ? 'APPROVED' : 'SUBMITTED'}
+                      </Text>
+                    </View>
+                  ) : null}
+                </View>
+                <Text style={[s.slotPrompt, isDone && s.slotPromptDone]}>{slot.prompt}</Text>
+                {isDone ? (
+                  <View style={s.doneBar}>
+                    <Check size={14} color={Colors.accent.emerald} />
+                    <Text style={s.doneBarText}>
+                      {mySub?.status === 'approved'
+                        ? 'Completed — Live on Story Timeline'
+                        : 'Completed — Waiting for Host Approval'}
+                    </Text>
+                  </View>
+                ) : (
+                  <View style={s.rowGap}>
+                    <TouchableOpacity
+                      style={s.snapBtn}
+                      disabled={isBusy}
+                      onPress={() => handleCapturePhoto(slot, true)}
+                    >
+                      <Camera size={15} color="#FFF" />
+                      <Text style={s.snapBtnText}>{isBusy ? 'Opening...' : 'Snap Photo'}</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={s.libBtn}
+                      disabled={isBusy}
+                      onPress={() => handleCapturePhoto(slot, false)}
+                    >
+                      <ImageIcon size={15} color={Colors.text.copper} />
+                      <Text style={s.libBtnText}>Library</Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
               </View>
-              <Text style={[s.slotPrompt, isDone && s.slotPromptDone]}>{slot.prompt}</Text>
-              {isDone ? (
-                <View style={s.doneBar}>
-                  <Check size={14} color={Colors.accent.emerald} />
-                  <Text style={s.doneBarText}>
-                    {mySub?.status === 'approved'
-                      ? 'Completed — Live on Story Timeline'
-                      : 'Completed — Waiting for Host Approval'}
-                  </Text>
-                </View>
-              ) : (
-                <View style={s.rowGap}>
-                  <TouchableOpacity
-                    style={s.snapBtn}
-                    disabled={isBusy}
-                    onPress={() => handleCapturePhoto(slot, true)}
-                  >
-                    <Camera size={15} color="#FFF" />
-                    <Text style={s.snapBtnText}>{isBusy ? 'Opening...' : 'Snap Photo'}</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={s.libBtn}
-                    disabled={isBusy}
-                    onPress={() => handleCapturePhoto(slot, false)}
-                  >
-                    <ImageIcon size={15} color={Colors.text.copper} />
-                    <Text style={s.libBtnText}>Library</Text>
-                  </TouchableOpacity>
-                </View>
-              )}
-            </View>
-          );
-        })}
-      </View>
+            );
+          })}
+        </View>
+      ) : null}
 
       {/* Compiled Still-Frame Story Timeline */}
-      <View style={s.card}>
-        <View style={[s.rowGap, { justifyContent: 'space-between' }]}>
-          <View style={s.rowGap}>
-            <Film size={16} color={Colors.accent.copper} />
-            <Text style={s.sectionLabel}>
-              {storyScope === 'mine' ? 'MY STORY TIMELINE' : 'ROOM STORY TIMELINE'} (
-              {visibleStoryFrames.length})
-            </Text>
-          </View>
-          <TouchableOpacity onPress={loadSavedPhotos} hitSlop={8}>
-            <RefreshCw size={14} color={Colors.text.copper} />
-          </TouchableOpacity>
-        </View>
-
-        <View style={s.rowGap}>
-          {!isHost ? (
-            <TouchableOpacity
-              style={[s.toggleBtn, storyScope === 'mine' && s.toggleBtnActive]}
-              onPress={() => setStoryScope('mine')}
-            >
-              <Text style={[s.toggleBtnText, storyScope === 'mine' && { color: '#FFF' }]}>
-                My Story
+      {(isHost || attendeeTab === 'reel') ? (
+        <View style={s.card}>
+          <View style={[s.rowGap, { justifyContent: 'space-between' }]}>
+            <View style={s.rowGap}>
+              <Film size={16} color={Colors.accent.copper} />
+              <Text style={s.sectionLabel}>
+                {storyScope === 'mine' ? 'MY STORY TIMELINE' : 'ROOM STORY TIMELINE'} (
+                {visibleStoryFrames.length})
               </Text>
-            </TouchableOpacity>
-          ) : null}
-          <TouchableOpacity
-            style={[s.toggleBtn, storyScope === 'room' && s.toggleBtnActive]}
-            onPress={() => setStoryScope('room')}
-          >
-            <Text style={[s.toggleBtnText, storyScope === 'room' && { color: '#FFF' }]}>
-              Room Story
-            </Text>
-          </TouchableOpacity>
-          {visibleStoryFrames.length > 0 ? (
-            <TouchableOpacity
-              style={[s.toggleBtn, localReelPlaying && s.reelBtnActive]}
-              onPress={() => {
-                const nextPlaying = !localReelPlaying;
-                setReelIndex(0);
-                setLocalReelPlaying(nextPlaying);
-                if (nextPlaying) onReelStart?.();
-              }}
-            >
-              <Play size={13} color="#FFF" />
-              <Text style={[s.toggleBtnText, { color: '#FFF' }]}>
-                {localReelPlaying ? 'Stop Reel' : 'Play Reel'}
-              </Text>
-            </TouchableOpacity>
-          ) : null}
-        </View>
-
-        {visibleStoryFrames.length === 0 ? (
-          <Text style={s.emptyInboxText}>
-            {storyScope === 'mine'
-              ? 'Your approved photos will compile into your personal story timeline here!'
-              : 'Approved photos from the room will compile into a still-frame story here!'}
-          </Text>
-        ) : (
-          visibleStoryFrames.map((frame, i) => (
-            <View key={frame.id} style={s.timelineFrame}>
-              <View style={s.timelineTop}>
-                <Text style={s.timelineNum}>SCENE {i + 1}</Text>
-                <Text style={s.timelineBy}>Starring {frame.displayName}</Text>
-                {isHost ? (
-                  <TouchableOpacity onPress={() => handleModerate(frame.id, 'rejected')}>
-                    <Trash2 size={14} color={Colors.accent.crimson} />
-                  </TouchableOpacity>
-                ) : null}
-              </View>
-              <Image
-                source={{ uri: frame.imageDataUrl }}
-                style={s.timelineImage}
-                resizeMode="cover"
-              />
-              <Text style={s.timelineCaption}>{frame.storyCaption}</Text>
             </View>
-          ))
-        )}
-      </View>
+            <TouchableOpacity onPress={loadSavedPhotos} hitSlop={8}>
+              <RefreshCw size={14} color={Colors.text.copper} />
+            </TouchableOpacity>
+          </View>
+
+          <View style={s.rowGap}>
+            {!isHost ? (
+              <TouchableOpacity
+                style={[s.toggleBtn, storyScope === 'mine' && s.toggleBtnActive]}
+                onPress={() => setStoryScope('mine')}
+              >
+                <Text style={[s.toggleBtnText, storyScope === 'mine' && { color: '#FFF' }]}>
+                  My Story
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+            <TouchableOpacity
+              style={[s.toggleBtn, storyScope === 'room' && s.toggleBtnActive]}
+              onPress={() => setStoryScope('room')}
+            >
+              <Text style={[s.toggleBtnText, storyScope === 'room' && { color: '#FFF' }]}>
+                Room Story
+              </Text>
+            </TouchableOpacity>
+            {visibleStoryFrames.length > 0 ? (
+              <TouchableOpacity
+                style={[s.toggleBtn, localReelPlaying && s.reelBtnActive]}
+                onPress={() => {
+                  const nextPlaying = !localReelPlaying;
+                  setReelIndex(0);
+                  setLocalReelPlaying(nextPlaying);
+                  if (nextPlaying) onReelStart?.();
+                }}
+              >
+                <Play size={13} color="#FFF" />
+                <Text style={[s.toggleBtnText, { color: '#FFF' }]}>
+                  {localReelPlaying ? 'Stop Reel' : 'Play Reel'}
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+
+          {visibleStoryFrames.length === 0 ? (
+            <Text style={s.emptyInboxText}>
+              {storyScope === 'mine'
+                ? 'Your approved photos will compile into your personal story timeline here!'
+                : 'Approved photos from the room will compile into a still-frame story here!'}
+            </Text>
+          ) : (
+            visibleStoryFrames.map((frame, i) => (
+              <View key={frame.id} style={s.timelineFrame}>
+                <View style={s.timelineTop}>
+                  <Text style={s.timelineNum}>SCENE {i + 1}</Text>
+                  <Text style={s.timelineBy}>Starring {frame.displayName}</Text>
+                  {isHost ? (
+                    <TouchableOpacity onPress={() => handleModerate(frame.id, 'rejected')}>
+                      <Trash2 size={14} color={Colors.accent.crimson} />
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
+                <Image
+                  source={{ uri: frame.imageDataUrl }}
+                  style={s.timelineImage}
+                  resizeMode="cover"
+                />
+                <Text style={s.timelineCaption}>{frame.storyCaption}</Text>
+              </View>
+            ))
+          )}
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -812,4 +885,35 @@ const s = StyleSheet.create({
     paddingVertical: 8,
   },
   doneBarText: { fontSize: 12, fontWeight: '700', color: Colors.accent.emerald },
+  attendeeTabRow: { flexDirection: 'row', gap: 8 },
+  attendeeTabBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: Colors.background.darkSteel,
+    borderWidth: 1,
+    borderColor: Colors.border.steelGray,
+    borderRadius: BorderRadius.md,
+    paddingVertical: 11,
+  },
+  attendeeTabBtnActive: {
+    backgroundColor: Colors.accent.copper,
+    borderColor: Colors.accent.copper,
+  },
+  attendeeTabText: { fontSize: 12, fontWeight: '800', color: Colors.text.secondary },
+  attendeeTabTextActive: { color: '#FFFFFF' },
+  hostCaptureToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: Colors.background.darkSteel,
+    borderWidth: 1,
+    borderColor: Colors.border.steelGray,
+    borderRadius: BorderRadius.md,
+    paddingVertical: 11,
+  },
+  hostCaptureToggleText: { fontSize: 12, fontWeight: '800', color: Colors.text.copper },
 });

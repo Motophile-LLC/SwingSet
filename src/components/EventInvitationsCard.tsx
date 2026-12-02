@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
+  Platform,
   StyleSheet,
   Text,
   TextInput,
@@ -20,6 +22,7 @@ interface EventInvitationsCardProps {
   checkinPin: string;
   hostUserId: string | null;
   onShareInvite: () => void;
+  embedded?: boolean;
 }
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -31,6 +34,7 @@ export const EventInvitationsCard: React.FC<EventInvitationsCardProps> = ({
   inviteCode,
   hostUserId,
   onShareInvite,
+  embedded = false,
 }) => {
   const [invitations, setInvitations] = useState<EventInvitationRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -80,6 +84,14 @@ export const EventInvitationsCard: React.FC<EventInvitationsCardProps> = ({
       return;
     }
 
+    const alreadyAccepted = invitations.some(
+      (i) => i.invited_email.toLowerCase() === cleanEmail && i.status === 'accepted'
+    );
+    if (alreadyAccepted) {
+      setErrorMsg('That guest has already accepted their invitation.');
+      return;
+    }
+
     setSaving(true);
     try {
       const { error } = await supabase.from('event_invitations').upsert(
@@ -110,7 +122,7 @@ export const EventInvitationsCard: React.FC<EventInvitationsCardProps> = ({
     }
   };
 
-  const handleRevoke = async (invId: string) => {
+  const performRevoke = async (invId: string) => {
     setErrorMsg('');
     setStatusMsg('');
     try {
@@ -131,8 +143,32 @@ export const EventInvitationsCard: React.FC<EventInvitationsCardProps> = ({
     }
   };
 
+  const handleRevoke = (inv: EventInvitationRecord) => {
+    if (inv.status === 'accepted') {
+      const msg = `Revoke the accepted invitation for ${inv.invited_email}?`;
+      if (Platform.OS === 'web') {
+        if (typeof window !== 'undefined' && window.confirm(msg)) {
+          void performRevoke(inv.id);
+        }
+        return;
+      }
+      Alert.alert('Revoke Accepted Invitation?', msg, [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Revoke',
+          style: 'destructive',
+          onPress: () => {
+            void performRevoke(inv.id);
+          },
+        },
+      ]);
+      return;
+    }
+    void performRevoke(inv.id);
+  };
+
   return (
-    <View style={[s.card, isLifestyle && s.cardLifestyle]}>
+    <View style={[s.card, embedded && s.cardEmbedded, isLifestyle && s.cardLifestyle]}>
       <View style={s.headerRow}>
         {isLifestyle ? (
           <ShieldAlert size={16} color="#FFB4C2" />
@@ -145,9 +181,7 @@ export const EventInvitationsCard: React.FC<EventInvitationsCardProps> = ({
       </View>
 
       <Text style={s.desc}>
-        {isLifestyle
-          ? `Invite guests to "${eventTitle}" by email or share code ${inviteCode}. Only invited guests can open the SwingSet Gate.`
-          : `Invite guests to "${eventTitle}" by email or share code ${inviteCode}.`}
+        Add a guest's email to unlock check-in access in their Play tab, or share the Invite Link & Code ({inviteCode}) for "{eventTitle}".
       </Text>
 
       <View style={s.inputRow}>
@@ -219,7 +253,7 @@ export const EventInvitationsCard: React.FC<EventInvitationsCardProps> = ({
                 {inv.status !== 'revoked' ? (
                   <TouchableOpacity
                     style={s.revokeBtn}
-                    onPress={() => handleRevoke(inv.id)}
+                    onPress={() => handleRevoke(inv)}
                   >
                     <X size={13} color={Colors.accent.crimson} />
                   </TouchableOpacity>
@@ -245,6 +279,9 @@ const s = StyleSheet.create({
     borderRadius: BorderRadius.md,
     padding: Spacing.md,
     gap: 10,
+  },
+  cardEmbedded: {
+    margin: 0,
   },
   cardLifestyle: {
     borderColor: 'rgba(255, 92, 122, 0.5)',
@@ -313,7 +350,7 @@ const s = StyleSheet.create({
     borderWidth: 1,
   },
   badgePending: {
-    backgroundColor: 'rgba(200, 109, 81, 0.14)',
+    backgroundColor: 'rgba(90, 107, 255, 0.14)',
     borderColor: Colors.accent.copper,
   },
   badgeAccepted: {

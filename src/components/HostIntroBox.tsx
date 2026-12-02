@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { ChevronDown, ChevronUp, Megaphone } from 'lucide-react-native';
 import { BorderRadius, Colors } from '@/constants/theme';
@@ -8,15 +8,23 @@ interface HostIntroBoxProps {
   readAloudScript: string;
   howToPlay: string[];
   defaultExpanded?: boolean;
+  isRoundActive?: boolean;
 }
 
 export function HostIntroBox({
   gameTitle,
   readAloudScript,
   howToPlay,
-  defaultExpanded = true,
+  defaultExpanded = false,
+  isRoundActive,
 }: HostIntroBoxProps) {
   const [expanded, setExpanded] = useState(defaultExpanded);
+
+  useEffect(() => {
+    if (isRoundActive) {
+      setExpanded(false);
+    }
+  }, [isRoundActive]);
 
   return (
     <View style={s.box}>
@@ -26,8 +34,8 @@ export function HostIntroBox({
         activeOpacity={0.8}
       >
         <Megaphone size={15} color={Colors.accent.copper} />
-        <Text style={s.headerTitle}>
-          HOST INTRO ({gameTitle.toUpperCase()}) — READ ALOUD
+        <Text style={s.headerTitle} numberOfLines={1}>
+          HOST SCRIPT • {gameTitle.toUpperCase()}
         </Text>
         {expanded ? (
           <ChevronUp size={16} color={Colors.text.secondary} />

@@ -1,8 +1,9 @@
 import React, { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
+  Platform,
   RefreshControl,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -10,29 +11,44 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
 import {
+  AlertCircle,
   ArrowRight,
   CalendarPlus,
-  Compass,
   Mail,
   QrCode,
   Radio,
   ShieldAlert,
-  Sparkles,
-  Zap,
+  Trash2,
 } from 'lucide-react-native';
 import { BorderRadius, Colors, Spacing } from '@/constants/theme';
 import { useUser } from '@/context/UserContext';
 import { supabase } from '@/src/lib/supabase';
 import { EventLookupResult, PendingUserInvitation } from '@/src/types/swingset';
 
-interface ActiveEventSummary {
+interface HostedEventRow {
   id: string;
+  owner_id: string;
   title: string;
   invite_code: string;
+  checkin_pin_6: string;
   category?: string | null;
   venue_name?: string | null;
+  status: string;
+  created_at?: string;
+}
+
+interface RoomSummary {
+  id: string;
+  owner_id?: string;
+  title: string;
+  invite_code: string;
+  checkin_pin_6?: string;
+  category?: string | null;
+  venue_name?: string | null;
+  status: string;
   role: 'Host' | 'Checked In';
 }
 
@@ -42,35 +58,48 @@ export default function PlayHubScreen() {
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [activeEvents, setActiveEvents] = useState<ActiveEventSummary[]>([]);
+  const [loadError, setLoadError] = useState('');
+  const [currentUid, setCurrentUid] = useState<string | null>(null);
+  const [activeRooms, setActiveRooms] = useState<RoomSummary[]>([]);
+  const [otherHostedEvents, setOtherHostedEvents] = useState<RoomSummary[]>([]);
   const [invitations, setInvitations] = useState<PendingUserInvitation[]>([]);
   const [joinCode, setJoinCode] = useState('');
   const [joinError, setJoinError] = useState('');
   const [joining, setJoining] = useState(false);
 
   const loadMyActiveEvents = useCallback(async () => {
+    setLoadError('');
     try {
       const {
         data: { session },
       } = await supabase.auth.getSession();
       const uid = session?.user?.id || profile.userId;
+      setCurrentUid(uid || null);
       if (!uid) {
-        setActiveEvents([]);
+        setActiveRooms([]);
+        setOtherHostedEvents([]);
         setInvitations([]);
         setLoading(false);
         return;
       }
 
-      const [hostedRes, attendedRes, invRes] = await Promise.all([
+      const [ownedRes, coHostedRes, attendedRes, invRes] = await Promise.all([
         supabase
           .from('events')
-          .select('id, title, invite_code, category, venue_name')
+          .select('id, owner_id, title, invite_code, checkin_pin_6, category, venue_name, status, created_at')
           .eq('owner_id', uid)
-          .eq('status', 'active')
           .order('created_at', { ascending: false }),
         supabase
+          .from('event_hosts')
+          .select('event_id, events(id, owner_id, title, invite_code, checkin_pin_6, category, venue_name, status, created_at)')
+          .eq('user_id', uid)
+          .then(
+            (res) => res,
+            () => ({ data: null, error: null })
+          ),
+        supabase
           .from('event_attendees')
-          .select('event_id, events!inner(id, title, invite_code, status, category, venue_name)')
+          .select('event_id, events!inner(id, owner_id, title, invite_code, status, category, venue_name)')
           .eq('user_id', uid)
           .eq('is_removed', false)
           .eq('is_checked_in', true),
@@ -80,42 +109,72 @@ export default function PlayHubScreen() {
         ),
       ]);
 
-      const map = new Map<string, ActiveEventSummary>();
+      if (ownedRes.error && attendedRes.error) {
+        setLoadError('Could not load your events right now. Pull down or tap Retry.');
+      }
 
-      (hostedRes.data || []).forEach((ev: any) => {
-        map.set(ev.id, {
+      const hostedMap = new Map<string, HostedEventRow>();
+      (ownedRes.data || []).forEach((ev: any) => {
+        if (ev?.id) hostedMap.set(ev.id, ev as HostedEventRow);
+      });
+      (coHostedRes.data || []).forEach((row: any) => {
+        const ev = row?.events;
+        if (ev?.id && !hostedMap.has(ev.id)) {
+          hostedMap.set(ev.id, ev as HostedEventRow);
+        }
+      });
+
+      const activeList: RoomSummary[] = [];
+      const pastOrScheduledList: RoomSummary[] = [];
+      const activeIds = new Set<string>();
+
+      hostedMap.forEach((ev) => {
+        const item: RoomSummary = {
           id: ev.id,
+          owner_id: ev.owner_id,
           title: ev.title,
           invite_code: ev.invite_code,
+          checkin_pin_6: ev.checkin_pin_6,
           category: ev.category,
           venue_name: ev.venue_name,
+          status: ev.status,
           role: 'Host',
-        });
+        };
+        if (ev.status === 'active') {
+          activeList.push(item);
+          activeIds.add(ev.id);
+        } else {
+          pastOrScheduledList.push(item);
+        }
       });
 
       (attendedRes.data || []).forEach((row: any) => {
         const ev = row.events;
-        if (ev && ev.status === 'active' && !map.has(ev.id)) {
-          map.set(ev.id, {
+        if (ev && ev.status === 'active' && !activeIds.has(ev.id)) {
+          activeIds.add(ev.id);
+          activeList.push({
             id: ev.id,
+            owner_id: ev.owner_id,
             title: ev.title,
             invite_code: ev.invite_code,
             category: ev.category,
             venue_name: ev.venue_name,
+            status: ev.status,
             role: 'Checked In',
           });
         }
       });
 
-      setActiveEvents(Array.from(map.values()));
+      setActiveRooms(activeList);
+      setOtherHostedEvents(pastOrScheduledList);
+
       if (!invRes.error && Array.isArray(invRes.data)) {
         setInvitations(invRes.data as PendingUserInvitation[]);
       } else {
         setInvitations([]);
       }
     } catch {
-      setActiveEvents([]);
-      setInvitations([]);
+      setLoadError('Could not load your events right now. Pull down or tap Retry.');
     } finally {
       setLoading(false);
     }
@@ -134,8 +193,53 @@ export default function PlayHubScreen() {
     setRefreshing(false);
   };
 
-  const handleOpenInvitation = (inv: PendingUserInvitation) => {
-    if (inv.is_lifestyle && !profile.swingsetOptedIn) {
+  const performDeleteEvent = async (ev: RoomSummary) => {
+    try {
+      const { error } = await supabase.from('events').delete().eq('id', ev.id);
+      if (error) {
+        if (Platform.OS === 'web') {
+          window.alert(`Delete Failed: ${error.message}`);
+        } else {
+          Alert.alert('Delete Failed', error.message);
+        }
+        return;
+      }
+      setActiveRooms((prev) => prev.filter((item) => item.id !== ev.id));
+      setOtherHostedEvents((prev) => prev.filter((item) => item.id !== ev.id));
+    } catch (err: any) {
+      const msg = err?.message || 'Could not delete event.';
+      if (Platform.OS === 'web') {
+        window.alert(msg);
+      } else {
+        Alert.alert('Delete Failed', msg);
+      }
+    }
+  };
+
+  const handleDeleteHostedEvent = (ev: RoomSummary) => {
+    const message = `Permanently delete "${ev.title}"? This removes the event, timeline, and check-ins.`;
+    if (Platform.OS === 'web') {
+      if (typeof window !== 'undefined' && window.confirm(message)) {
+        void performDeleteEvent(ev);
+      }
+      return;
+    }
+    Alert.alert('Delete Event?', message, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: () => {
+          void performDeleteEvent(ev);
+        },
+      },
+    ]);
+  };
+
+  const handleOpenInvitation = async (inv: PendingUserInvitation) => {
+    const profileRow = await refreshProfileFromSupabase();
+    const optedIn = Boolean(profileRow?.swingset_opted_in || profile.swingsetOptedIn);
+    if (inv.is_lifestyle && !optedIn) {
       router.push({
         pathname: '/swingset-gate',
         params: {
@@ -193,7 +297,8 @@ export default function PlayHubScreen() {
         return;
       }
 
-      if (!ev.is_public && !ev.has_valid_invite) {
+      const isSixDigitPin = /^\d{6}$/.test(code);
+      if (!ev.is_public && !ev.has_valid_invite && !(isSixDigitPin && !ev.is_lifestyle)) {
         setJoinError('This private event requires an Invite Code or host email invitation.');
         return;
       }
@@ -204,6 +309,7 @@ export default function PlayHubScreen() {
         params: {
           id: ev.event_id,
           ...(ev.invite_code ? { inviteCode: ev.invite_code } : {}),
+          ...(isSixDigitPin ? { doorPin: code } : {}),
         },
       } as any);
     } catch {
@@ -213,7 +319,7 @@ export default function PlayHubScreen() {
   };
 
   return (
-    <SafeAreaView style={s.container}>
+    <SafeAreaView style={s.container} edges={['left', 'right']}>
       <ScrollView
         contentContainerStyle={s.scroll}
         keyboardShouldPersistTaps="handled"
@@ -225,59 +331,77 @@ export default function PlayHubScreen() {
           />
         }
       >
-        {/* Welcome / Status Card */}
-        <View style={s.heroCard}>
-          <View style={s.heroRow}>
-            <Zap size={20} color={Colors.accent.copper} />
-            <Text style={s.heroTitle}>
-              {activeEvents.length > 0 ? 'Your Active Event Room' : 'Not Checked Into an Event Yet'}
-            </Text>
+        {loadError ? (
+          <View style={s.errorBanner}>
+            <AlertCircle size={16} color={Colors.accent.crimson} />
+            <Text style={s.errorBannerText}>{loadError}</Text>
+            <TouchableOpacity style={s.retryBtn} onPress={loadMyActiveEvents}>
+              <Text style={s.retryBtnText}>Retry</Text>
+            </TouchableOpacity>
           </View>
-          <Text style={s.heroSub}>
-            {activeEvents.length > 0
-              ? 'Tap below to jump back into your live event room, games, and Trivia.'
-              : 'Games and live rooms unlock after you check in at an event with a Door PIN, Invite Code, or NFC/QR tap.'}
-          </Text>
-        </View>
+        ) : null}
 
-        {/* Active Checked-In / Hosted Events */}
         {loading ? (
           <View style={s.loadingBox}>
             <ActivityIndicator color={Colors.accent.copper} />
           </View>
         ) : (
           <>
-            {activeEvents.length > 0 ? (
+            {activeRooms.length > 0 ? (
               <View style={s.section}>
-                <Text style={s.sectionLabel}>ACTIVE EVENTS</Text>
-                {activeEvents.map((ev) => (
-                  <TouchableOpacity
-                    key={ev.id}
-                    style={s.activeEventCard}
-                    onPress={() => router.push(`/event/${ev.id}` as any)}
-                  >
-                    <View style={{ flex: 1, gap: 4 }}>
-                      <View style={s.roleRow}>
-                        <Radio size={13} color={Colors.accent.emerald} />
-                        <Text style={s.roleText}>
-                          {ev.role.toUpperCase()} • {ev.category || 'EVENT'}
+                <Text style={s.sectionLabel}>ACTIVE ROOMS</Text>
+                {activeRooms.map((ev) => {
+                  const isOwner = Boolean(currentUid && ev.owner_id === currentUid);
+                  return (
+                    <TouchableOpacity
+                      key={ev.id}
+                      style={s.activeEventCard}
+                      onPress={() => router.push(`/event/${ev.id}` as any)}
+                    >
+                      <View style={{ flex: 1, gap: 4 }}>
+                        <View style={s.roleRow}>
+                          <Radio size={13} color={Colors.accent.emerald} />
+                          <Text style={s.roleText}>
+                            {ev.role.toUpperCase()} • {ev.category || 'EVENT'}
+                          </Text>
+                        </View>
+                        <Text style={s.eventTitle} numberOfLines={1}>
+                          {ev.title}
+                        </Text>
+                        <Text style={s.eventMeta} numberOfLines={1}>
+                          {ev.role === 'Host' && ev.checkin_pin_6
+                            ? `Invite: ${ev.invite_code} • PIN: ${ev.checkin_pin_6}`
+                            : `${ev.venue_name ? `${ev.venue_name} • ` : ''}Code: ${ev.invite_code}`}
                         </Text>
                       </View>
-                      <Text style={s.eventTitle}>{ev.title}</Text>
-                      <Text style={s.eventMeta}>
-                        {ev.venue_name ? `${ev.venue_name} • ` : ''}Code: {ev.invite_code}
-                      </Text>
-                    </View>
-                    <View style={s.enterBadge}>
-                      <Text style={s.enterBadgeText}>Enter</Text>
-                      <ArrowRight size={14} color="#FFF" />
-                    </View>
-                  </TouchableOpacity>
-                ))}
+                      <View style={s.cardActions}>
+                        <View style={s.enterBadge}>
+                          <Text style={s.enterBadgeText}>Enter</Text>
+                          <ArrowRight size={14} color="#FFF" />
+                        </View>
+                        {isOwner ? (
+                          <TouchableOpacity
+                            style={s.deleteIconBtn}
+                            hitSlop={8}
+                            onPress={(e) => {
+                              e.stopPropagation?.();
+                              handleDeleteHostedEvent(ev);
+                            }}
+                          >
+                            <Trash2 size={15} color={Colors.accent.crimson} />
+                          </TouchableOpacity>
+                        ) : null}
+                      </View>
+                    </TouchableOpacity>
+                  );
+                })}
               </View>
-            ) : null}
+            ) : (
+              <Text style={s.emptyIntroSub}>
+                Join a live event with a code or PIN, or browse Nearby public rooms.
+              </Text>
+            )}
 
-            {/* Pending Host Email Invitations (Only shown when invited) */}
             {invitations.length > 0 ? (
               <View style={s.section}>
                 <Text style={s.sectionLabel}>YOU'RE INVITED</Text>
@@ -300,13 +424,16 @@ export default function PlayHubScreen() {
                             inv.is_lifestyle && { color: '#FFB4C2' },
                           ]}
                         >
-                          {inv.is_lifestyle ? 'SWINGSET INVITE' : 'PRIVATE INVITE'} • Invited by{' '}
-                          {inv.invited_by_name}
+                          {inv.is_lifestyle ? 'SWINGSET INVITE' : 'PRIVATE INVITE'} • {inv.invited_by_name}
                         </Text>
                       </View>
-                      <Text style={s.eventTitle}>{inv.event_title}</Text>
+                      <Text style={s.eventTitle} numberOfLines={1}>
+                        {inv.event_title}
+                      </Text>
                       {inv.venue_name ? (
-                        <Text style={s.eventMeta}>{inv.venue_name}</Text>
+                        <Text style={s.eventMeta} numberOfLines={1}>
+                          {inv.venue_name}
+                        </Text>
                       ) : null}
                     </View>
                     <View
@@ -325,15 +452,12 @@ export default function PlayHubScreen() {
           </>
         )}
 
-        {/* Check-In with Code / PIN */}
+        {/* Join an Event */}
         <View style={s.card}>
           <View style={s.rowGap}>
             <QrCode size={17} color={Colors.accent.copper} />
-            <Text style={s.cardTitle}>CHECK IN WITH EVENT CODE OR DOOR PIN</Text>
+            <Text style={s.cardTitle}>Join an Event</Text>
           </View>
-          <Text style={s.cardDesc}>
-            At a venue or have a private invite? Enter the 6-character code or PIN to check in and unlock the live room.
-          </Text>
           <View style={s.joinRow}>
             <TextInput
               style={s.codeInput}
@@ -342,10 +466,12 @@ export default function PlayHubScreen() {
                 setJoinCode(v.toUpperCase());
                 setJoinError('');
               }}
-              placeholder="e.g. A7K9P2 or 482910"
+              placeholder="Invite code or 6-digit PIN"
               placeholderTextColor={Colors.text.muted}
               autoCapitalize="characters"
               maxLength={8}
+              returnKeyType="go"
+              onSubmitEditing={handleJoinByCode}
             />
             <TouchableOpacity
               style={s.joinBtn}
@@ -355,48 +481,80 @@ export default function PlayHubScreen() {
               {joining ? (
                 <ActivityIndicator color="#FFF" size="small" />
               ) : (
-                <Text style={s.joinBtnText}>Check In</Text>
+                <Text style={s.joinBtnText}>Join</Text>
               )}
             </TouchableOpacity>
           </View>
           {joinError ? <Text style={s.errText}>{joinError}</Text> : null}
         </View>
 
-        {/* Quick Actions: Nearby & Host */}
+        {/* Host an Event CTA */}
         <TouchableOpacity
-          style={s.actionCard}
-          onPress={() => router.push('/(tabs)/locations' as any)}
-        >
-          <Compass size={20} color={Colors.accent.copper} />
-          <View style={{ flex: 1 }}>
-            <Text style={s.actionTitle}>Find Public Events Nearby</Text>
-            <Text style={s.actionSub}>
-              See Trivia Nights, Social Mixers, and local events happening near you.
-            </Text>
-          </View>
-          <ArrowRight size={16} color={Colors.accent.copper} />
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={s.actionCard}
+          style={s.hostCtaBtn}
           onPress={() => router.push('/host/create' as any)}
         >
-          <CalendarPlus size={20} color={Colors.accent.emerald} />
-          <View style={{ flex: 1 }}>
-            <Text style={s.actionTitle}>Host an Event</Text>
-            <Text style={s.actionSub}>
-              Create a Public (Nearby) or Private event and launch your host studio.
-            </Text>
-          </View>
+          <CalendarPlus size={18} color={Colors.accent.emerald} />
+          <Text style={s.hostCtaText}>Host an Event</Text>
           <ArrowRight size={16} color={Colors.accent.emerald} />
         </TouchableOpacity>
 
-        <View style={s.footerNote}>
-          <Sparkles size={14} color={Colors.text.muted} />
-          <Text style={s.footerText}>
-            Ludivic — Your community, in play. Games and live timers run inside events after check-in.
-          </Text>
-        </View>
+        {/* Past / Scheduled Hosted Events */}
+        {!loading && otherHostedEvents.length > 0 ? (
+          <View style={s.section}>
+            <Text style={s.sectionLabel}>PAST & SCHEDULED HOSTED EVENTS</Text>
+            {otherHostedEvents.map((ev) => {
+              const isOwner = Boolean(currentUid && ev.owner_id === currentUid);
+              const statusLabel = ev.status === 'ended' ? 'ENDED' : 'SCHEDULED';
+              return (
+                <TouchableOpacity
+                  key={ev.id}
+                  style={s.otherHostedCard}
+                  onPress={() => router.push(`/event/${ev.id}` as any)}
+                >
+                  <View style={{ flex: 1, gap: 3 }}>
+                    <View style={s.roleRow}>
+                      <View
+                        style={[
+                          s.statusBadge,
+                          ev.status === 'ended' ? s.statusEnded : s.statusScheduled,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            s.statusBadgeText,
+                            ev.status === 'ended'
+                              ? { color: Colors.text.muted }
+                              : { color: Colors.text.copper },
+                          ]}
+                        >
+                          {statusLabel}
+                        </Text>
+                      </View>
+                      <Text style={s.eventMeta}>
+                        Invite: {ev.invite_code} • PIN: {ev.checkin_pin_6}
+                      </Text>
+                    </View>
+                    <Text style={s.otherEventTitle} numberOfLines={1}>
+                      {ev.title}
+                    </Text>
+                  </View>
+                  {isOwner ? (
+                    <TouchableOpacity
+                      style={s.deleteIconBtn}
+                      hitSlop={8}
+                      onPress={(e) => {
+                        e.stopPropagation?.();
+                        handleDeleteHostedEvent(ev);
+                      }}
+                    >
+                      <Trash2 size={15} color={Colors.accent.crimson} />
+                    </TouchableOpacity>
+                  ) : null}
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        ) : null}
       </ScrollView>
     </SafeAreaView>
   );
@@ -405,17 +563,29 @@ export default function PlayHubScreen() {
 const s = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background.black },
   scroll: { padding: Spacing.md, paddingBottom: Spacing.xl, gap: Spacing.md },
-  heroCard: {
-    backgroundColor: Colors.background.darkSteel,
-    borderWidth: 1,
-    borderColor: Colors.border.steelGray,
-    borderRadius: BorderRadius.md,
-    padding: Spacing.md,
-    gap: 6,
+  emptyIntroSub: {
+    fontSize: 13,
+    color: Colors.text.secondary,
+    lineHeight: 19,
   },
-  heroRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  heroTitle: { fontSize: 18, fontWeight: '800', color: Colors.text.primary, flex: 1 },
-  heroSub: { fontSize: 13, color: Colors.text.secondary, lineHeight: 18 },
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(255, 92, 122, 0.14)',
+    borderWidth: 1,
+    borderColor: Colors.accent.crimson,
+    borderRadius: BorderRadius.md,
+    padding: 12,
+  },
+  errorBannerText: { flex: 1, fontSize: 12, color: Colors.accent.crimson, fontWeight: '700' },
+  retryBtn: {
+    backgroundColor: Colors.accent.crimson,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: BorderRadius.sm,
+  },
+  retryBtnText: { color: '#FFFFFF', fontSize: 11, fontWeight: '800' },
   loadingBox: { paddingVertical: 20, alignItems: 'center' },
   section: { gap: 8 },
   sectionLabel: {
@@ -427,13 +597,39 @@ const s = StyleSheet.create({
   activeEventCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 10,
     backgroundColor: Colors.background.darkSteel,
     borderWidth: 1,
     borderColor: Colors.accent.emerald,
     borderRadius: BorderRadius.md,
     padding: Spacing.md,
   },
+  otherHostedCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: Colors.background.darkSteel,
+    borderWidth: 1,
+    borderColor: Colors.border.steelGray,
+    borderRadius: BorderRadius.md,
+    padding: 12,
+  },
+  statusBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: BorderRadius.sm,
+    borderWidth: 1,
+  },
+  statusScheduled: {
+    borderColor: Colors.accent.copper,
+    backgroundColor: 'rgba(90, 107, 255, 0.14)',
+  },
+  statusEnded: {
+    borderColor: Colors.border.steelGray,
+    backgroundColor: Colors.background.card,
+  },
+  statusBadgeText: { fontSize: 9, fontWeight: '800', letterSpacing: 0.5 },
+  otherEventTitle: { fontSize: 14, fontWeight: '800', color: Colors.text.primary },
   inviteCard: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -453,10 +649,11 @@ const s = StyleSheet.create({
     color: Colors.accent.copper,
     letterSpacing: 0.5,
   },
-  roleRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  roleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   roleText: { fontSize: 10, fontWeight: '800', color: Colors.accent.emerald, letterSpacing: 0.5 },
   eventTitle: { fontSize: 16, fontWeight: '800', color: Colors.text.primary },
   eventMeta: { fontSize: 12, color: Colors.text.secondary },
+  cardActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   enterBadge: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -467,18 +664,24 @@ const s = StyleSheet.create({
     borderRadius: BorderRadius.sm,
   },
   enterBadgeText: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
+  deleteIconBtn: {
+    padding: 7,
+    borderRadius: BorderRadius.sm,
+    backgroundColor: 'rgba(255, 92, 122, 0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 92, 122, 0.35)',
+  },
   card: {
     backgroundColor: Colors.background.darkSteel,
     borderWidth: 1,
     borderColor: Colors.border.steelGray,
     borderRadius: BorderRadius.md,
     padding: Spacing.md,
-    gap: 8,
+    gap: 10,
   },
   rowGap: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  cardTitle: { fontSize: 12, fontWeight: '800', color: Colors.text.primary, letterSpacing: 0.4 },
-  cardDesc: { fontSize: 12, color: Colors.text.secondary, lineHeight: 17 },
-  joinRow: { flexDirection: 'row', gap: 8, marginTop: 4 },
+  cardTitle: { fontSize: 15, fontWeight: '800', color: Colors.text.primary },
+  joinRow: { flexDirection: 'row', gap: 8 },
   codeInput: {
     flex: 1,
     backgroundColor: Colors.background.inputBg,
@@ -494,30 +697,28 @@ const s = StyleSheet.create({
   joinBtn: {
     backgroundColor: Colors.accent.copper,
     borderRadius: BorderRadius.sm,
-    paddingHorizontal: 16,
+    paddingHorizontal: 18,
     justifyContent: 'center',
     alignItems: 'center',
   },
   joinBtnText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
   errText: { color: Colors.accent.crimson, fontSize: 12, fontWeight: '700' },
-  actionCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    backgroundColor: Colors.background.darkSteel,
-    borderWidth: 1,
-    borderColor: Colors.border.steelGray,
-    borderRadius: BorderRadius.md,
-    padding: Spacing.md,
-  },
-  actionTitle: { fontSize: 15, fontWeight: '800', color: Colors.text.primary },
-  actionSub: { fontSize: 12, color: Colors.text.secondary, marginTop: 2 },
-  footerNote: {
+  hostCtaBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
-    paddingTop: 6,
+    gap: 10,
+    backgroundColor: Colors.background.darkSteel,
+    borderWidth: 1,
+    borderColor: Colors.accent.emerald,
+    borderRadius: BorderRadius.md,
+    paddingVertical: 14,
+    paddingHorizontal: Spacing.md,
   },
-  footerText: { fontSize: 11, color: Colors.text.muted },
+  hostCtaText: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: Colors.accent.emerald,
+    flex: 1,
+  },
 });
