@@ -34,6 +34,7 @@ interface CatchPhrasePlayerViewProps {
   currentUserId: string | null;
   bumpAvailable: boolean;
   isMuted: boolean;
+  clockOffsetMs?: number;
   codePassError?: string | null;
   onClearCodePassError?: () => void;
   onToggleMute: () => void;
@@ -51,6 +52,7 @@ export function CatchPhrasePlayerView({
   currentUserId,
   bumpAvailable,
   isMuted,
+  clockOffsetMs = 0,
   codePassError,
   onClearCodePassError,
   onToggleMute,
@@ -116,22 +118,31 @@ export function CatchPhrasePlayerView({
       currentUserId === state.previousHolderUserId
   );
 
+  const syncedNowMs = nowMs + clockOffsetMs;
   const isBumpArmed = Boolean(
-    state.bumpArmedUntil && state.bumpArmedUntil > nowMs
+    state.bumpArmedUntil && state.bumpArmedUntil > syncedNowMs
   );
   const bumpArmedLeftSec = isBumpArmed
-    ? Math.max(1, Math.ceil((state.bumpArmedUntil! - nowMs) / 1000))
+    ? Math.max(1, Math.ceil((state.bumpArmedUntil! - syncedNowMs) / 1000))
     : 0;
 
   const canUndoBuzz = Boolean(
-    state.activeBuzzNotice && nowMs - state.activeBuzzNotice.buzzedAt <= 6000
+    state.activeBuzzNotice && syncedNowMs - state.activeBuzzNotice.buzzedAt <= 6000
   );
   const undoLeftSec = canUndoBuzz
     ? Math.max(
         1,
-        Math.ceil((6000 - (nowMs - state.activeBuzzNotice!.buzzedAt)) / 1000)
+        Math.ceil((6000 - (syncedNowMs - state.activeBuzzNotice!.buzzedAt)) / 1000)
       )
     : 0;
+
+  const eligibleOpposingTargets = activeHolder
+    ? state.roster.filter(
+        (p) =>
+          p.team !== activeHolder.team &&
+          !(opposingTeamCount >= 2 && p.userId === state.previousHolderUserId)
+      )
+    : [];
 
   const skipsRemaining = Math.max(
     0,
@@ -554,6 +565,28 @@ export function CatchPhrasePlayerView({
                     <Text style={s.simBumpText}>Sim Bump</Text>
                   </TouchableOpacity>
                 ) : null}
+              </View>
+            ) : null}
+
+            {/* 1-Tap Opposing Player Pass Chips */}
+            {eligibleOpposingTargets.length > 0 ? (
+              <View style={s.quickPassSection}>
+                <Text style={s.quickPassLabel}>
+                  OR 1-TAP PASS TO TEAM {opposingTeamLabel}:
+                </Text>
+                <View style={s.quickPassChips}>
+                  {eligibleOpposingTargets.map((opp) => (
+                    <TouchableOpacity
+                      key={opp.userId}
+                      style={s.quickPassChip}
+                      onPress={() => onSubmitCodePass(opp.shortCode3)}
+                    >
+                      <Text style={s.quickPassChipText} numberOfLines={1}>
+                        → {opp.displayName} ({opp.shortCode3})
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
               </View>
             ) : null}
 
@@ -1308,6 +1341,33 @@ const s = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     textAlign: 'center',
+  },
+  quickPassSection: {
+    gap: 6,
+  },
+  quickPassLabel: {
+    color: 'rgba(255,255,255,0.72)',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.5,
+  },
+  quickPassChips: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  quickPassChip: {
+    backgroundColor: 'rgba(255,255,255,0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.28)',
+    borderRadius: BorderRadius.full,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+  },
+  quickPassChipText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '800',
   },
   skipBtn: {
     flexDirection: 'row',

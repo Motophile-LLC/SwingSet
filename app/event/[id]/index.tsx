@@ -10,6 +10,8 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Clock,
+  Coffee,
   Compass,
   Cpu,
   Disc,
@@ -23,6 +25,7 @@ import {
   Lock,
   Mic,
   Music,
+  Pause,
   Plus,
   Radio,
   Share2,
@@ -103,6 +106,8 @@ function renderGameTokenIcon(iconName: string, size: number, color: string) {
     case 'glass-water': return <Wine size={size} color={color} />;
     case 'sun': return <Sun size={size} color={color} />;
     case 'citrus': return <Sun size={size} color={color} />;
+    case 'coffee': return <Coffee size={size} color={color} />;
+    case 'users': return <Users size={size} color={color} />;
     default: return <Sparkles size={size} color={color} />;
   }
 }
@@ -141,6 +146,7 @@ export default function EventDetailRoomScreen() {
   const [lockBannerVisible, setLockBannerVisible] = useState(false);
   const [shareModalVisible, setShareModalVisible] = useState(false);
   const [showGuestHowToPlay, setShowGuestHowToPlay] = useState(false);
+  const [socialNowMs, setSocialNowMs] = useState(() => Date.now());
   const modeChannelRef = React.useRef<any>(null);
   const hostScrollRef = React.useRef<any>(null);
   const guestScrollRef = React.useRef<any>(null);
@@ -228,17 +234,32 @@ export default function EventDetailRoomScreen() {
   }, [isLockedInGame, showLockFeedback]);
 
   useEffect(() => {
+    if (isHost || roomMode !== 'social' || !liveRound || liveRound.is_paused) {
+      return;
+    }
+    setSocialNowMs(Date.now());
+    const timer = setInterval(() => {
+      setSocialNowMs(Date.now());
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [isHost, roomMode, liveRound]);
+
+  useEffect(() => {
+    let cancelled = false;
     let eng: CatalystGameEngine | null = null;
     let dbChannel: any = null;
 
     const loadEventRoom = async () => {
       setLoading(true);
-      let { data: sessionData } = await supabase.auth.getSession();
-      if (!sessionData.session) {
-        const { data: anonData } = await supabase.auth.signInAnonymously();
-        sessionData = { session: anonData.session };
-      }
+      const { data: sessionData } = await supabase.auth.getSession();
+      if (cancelled) return;
       const uid = sessionData.session?.user?.id || null;
+      if (!uid) {
+        setLoading(false);
+        allowExitRef.current = true;
+        router.replace('/(auth)/login' as any);
+        return;
+      }
       setCurrentUserId(uid);
 
       if (!eventId) {
@@ -252,6 +273,7 @@ export default function EventDetailRoomScreen() {
         .eq('id', eventId)
         .single();
 
+      if (cancelled) return;
       if (!ev) {
         setLoading(false);
         return;
@@ -268,7 +290,22 @@ export default function EventDetailRoomScreen() {
       } else if (ev.category === 'Trivia Night') {
         setRoomMode('trivia');
       }
-      const hostFlag = ev.owner_id === uid;
+
+      let hostFlag = ev.owner_id === uid;
+      if (!hostFlag) {
+        try {
+          const { data: coHost } = await supabase
+            .from('event_hosts')
+            .select('id')
+            .eq('event_id', eventId)
+            .eq('user_id', uid)
+            .maybeSingle();
+          if (coHost?.id) hostFlag = true;
+        } catch {
+          // Ignore if co-host check unavailable
+        }
+      }
+      if (cancelled) return;
       setIsHost(hostFlag);
 
       const { data: blks } = await supabase
@@ -276,29 +313,43 @@ export default function EventDetailRoomScreen() {
         .select('*')
         .eq('event_id', eventId)
         .order('sort_order', { ascending: true });
+      if (cancelled) return;
       setBlocks(blks || []);
 
       const { data: atts } = await supabase
         .from('event_attendees')
         .select('*')
-        .eq('event_id', eventId);
-      setAttendees(atts || []);
+        .eq('event_id', eventId)
+        .eq('is_removed', false);
+      if (cancelled) return;
+      const activeAtts = atts || [];
+      setAttendees(activeAtts);
 
-      // If guest has not checked into this event yet, route to check-in
-      if (!hostFlag && uid && !(atts || []).some((a) => a.user_id === uid)) {
+      // If guest is not actively checked in (or was removed), route to check-in
+      if (!hostFlag && !activeAtts.some((a) => a.user_id === uid)) {
         setLoading(false);
         allowExitRef.current = true;
         router.replace(`/event/${eventId}/checkin` as any);
         return;
       }
 
-      eng = new CatalystGameEngine(supabase, (updated) => {
-        setLiveRound(updated);
-      });
-      eng.connectToEventChannel(eventId);
+      eng = new CatalystGameEngine(
+        supabase,
+        (updated) => {
+          if (!cancelled) setLiveRound(updated);
+        },
+        (endedBlockId) => {
+          if (!cancelled) {
+            setBlocks((prev) =>
+              prev.map((b) => (b.id === endedBlockId ? { ...b, state: 'ended' } : b))
+            );
+          }
+        }
+      );
+      eng.connectToEventChannel(eventId, hostFlag);
       setEngine(eng);
 
-      // Subscribe to live attendee check-ins and block updates
+      // Subscribe to live attendee check-ins, removals, and block updates
       dbChannel = supabase
         .channel(`room_db_${eventId}`)
         .on(
@@ -308,8 +359,15 @@ export default function EventDetailRoomScreen() {
             const { data: freshAtts } = await supabase
               .from('event_attendees')
               .select('*')
-              .eq('event_id', eventId);
-            if (freshAtts) setAttendees(freshAtts);
+              .eq('event_id', eventId)
+              .eq('is_removed', false);
+            if (!cancelled && freshAtts) {
+              setAttendees(freshAtts);
+              if (!hostFlag && !freshAtts.some((a) => a.user_id === uid)) {
+                allowExitRef.current = true;
+                router.replace('/(tabs)' as any);
+              }
+            }
           }
         )
         .on(
@@ -321,13 +379,14 @@ export default function EventDetailRoomScreen() {
               .select('*')
               .eq('event_id', eventId)
               .order('sort_order', { ascending: true });
-            if (freshBlks) setBlocks(freshBlks);
+            if (!cancelled && freshBlks) setBlocks(freshBlks);
           }
         )
         .on(
           'postgres_changes',
           { event: 'UPDATE', schema: 'public', table: 'events', filter: `id=eq.${eventId}` },
           (payload: any) => {
+            if (cancelled) return;
             const nextMode = payload?.new?.active_mode;
             if (
               nextMode === 'social' ||
@@ -341,22 +400,23 @@ export default function EventDetailRoomScreen() {
           }
         )
         .on('broadcast', { event: 'room_mode' }, ({ payload }: { payload: { mode: RoomMode } }) => {
-          if (payload?.mode) setRoomMode(payload.mode);
+          if (!cancelled && payload?.mode) setRoomMode(payload.mode);
         })
         .subscribe();
 
       modeChannelRef.current = dbChannel;
-
       setLoading(false);
     };
 
     loadEventRoom();
 
     return () => {
+      cancelled = true;
       if (eng) eng.disconnect();
       if (dbChannel) supabase.removeChannel(dbChannel);
+      modeChannelRef.current = null;
     };
-  }, [eventId]);
+  }, [eventId, router]);
 
   const handleHostChangeMode = async (nextMode: RoomMode) => {
     if (isLockedInGame && nextMode !== roomMode) {
@@ -488,7 +548,7 @@ export default function EventDetailRoomScreen() {
         config: block.config,
       });
     } else if (nextState === 'ended_early' || nextState === 'ended') {
-      setLiveRound(null);
+      await engine.endRound(false);
     }
   };
 
@@ -515,11 +575,20 @@ export default function EventDetailRoomScreen() {
   const handleVerifyTapCode = async () => {
     const code = tapCodeInput.trim().toUpperCase();
     if (code.length !== 3 || !myAttendee) return;
-    const partner = attendees.find(
-      (a) => a.id !== myAttendee.id && a.short_code_3?.toUpperCase() === code
-    );
+    const partner = attendees.find((a) => {
+      if (a.is_removed || a.id === myAttendee.id) return false;
+      const roundCode = liveRound?.assignments?.[a.id]?.short_code_3?.toUpperCase();
+      return a.short_code_3?.toUpperCase() === code || roundCode === code;
+    });
     if (!partner) {
       setTapStatus('No checked-in guest matches that 3-character code.');
+      return;
+    }
+
+    if (liveRound && liveRound.phase === 'scramble' && engine) {
+      await engine.submitTap(myAttendee.id, partner.id, 'ble_code');
+      setTapCodeInput('');
+      setTapStatus(`Tap submitted for ${partner.display_name}! Checking match...`);
       return;
     }
 
@@ -528,19 +597,59 @@ export default function EventDetailRoomScreen() {
         ? [myAttendee.id, partner.id]
         : [partner.id, myAttendee.id];
 
-    await supabase.from('event_taps').upsert(
-      {
+    const currentBlockId = liveRound?.block_id || null;
+    if (!currentBlockId) {
+      const { data: existingTap } = await supabase
+        .from('event_taps')
+        .select('id')
+        .eq('event_id', eventId)
+        .eq('attendee_a_id', attA)
+        .eq('attendee_b_id', attB)
+        .is('block_id', null)
+        .limit(1)
+        .maybeSingle();
+
+      if (existingTap?.id) {
+        setTapCodeInput('');
+        setTapStatus(
+          canUseConnections
+            ? `Already connected with ${partner.display_name}!`
+            : `Already tapped with ${partner.display_name}!`
+        );
+        return;
+      }
+
+      const { error: insertErr } = await supabase.from('event_taps').insert({
         event_id: eventId,
         attendee_a_id: attA,
         attendee_b_id: attB,
-        block_id: liveRound?.block_id || null,
-        interaction_context: liveRound
-          ? `Tapped in ${GAME_SKINS[liveRound.skin_id]?.name || 'Live Game'}`
-          : 'Mingling Tap',
+        block_id: null,
+        interaction_context: 'Mingling Tap',
         verification_method: 'ble_code',
-      },
-      { onConflict: 'event_id,block_id,attendee_a_id,attendee_b_id' }
-    );
+      });
+      if (insertErr) {
+        setTapStatus(`Could not record tap: ${insertErr.message}`);
+        return;
+      }
+    } else {
+      const { error: upsertErr } = await supabase.from('event_taps').upsert(
+        {
+          event_id: eventId,
+          attendee_a_id: attA,
+          attendee_b_id: attB,
+          block_id: currentBlockId,
+          interaction_context: liveRound
+            ? `Tapped in ${GAME_SKINS[liveRound.skin_id]?.name || 'Live Game'}`
+            : 'Mingling Tap',
+          verification_method: 'ble_code',
+        },
+        { onConflict: 'event_id,block_id,attendee_a_id,attendee_b_id' }
+      );
+      if (upsertErr) {
+        setTapStatus(`Could not record tap: ${upsertErr.message}`);
+        return;
+      }
+    }
 
     setTapCodeInput('');
     setTapStatus(
@@ -903,86 +1012,145 @@ export default function EventDetailRoomScreen() {
             currentDisplayName={myAttendee?.display_name || 'Guest'}
             onReelStart={() => guestScrollRef.current?.scrollTo({ y: 0, animated: true })}
           />
-        ) : myAssignment && liveRound ? (
-          <View style={[s.liveCard, { borderColor: 'rgba(255,255,255,0.35)', backgroundColor: 'rgba(10,10,16,0.78)' }]}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <Zap size={16} color="#FFFFFF" />
-              <Text style={[s.liveBadge, { color: '#FFFFFF' }]}>
-                LIVE ROUND: {GAME_SKINS[liveRound.skin_id]?.name.toUpperCase()} • {liveRound.phase.toUpperCase()}
-              </Text>
-            </View>
+        ) : myAssignment && liveRound ? (() => {
+          const secLeft = liveRound.phase_ends_at
+            ? Math.max(0, Math.ceil((liveRound.phase_ends_at - socialNowMs) / 1000))
+            : 0;
+          const mins = Math.floor(secLeft / 60);
+          const remSec = secLeft % 60;
+          const clockText = `${mins}:${String(remSec).padStart(2, '0')}`;
+          const matchedNames = (myAssignment.paired_with_ids || [])
+            .map((pid) => attendees.find((a) => a.id === pid)?.display_name)
+            .filter((n): n is string => Boolean(n));
 
-            {/* Large Visual Role Badge */}
-            <View style={s.visualRoleWrap}>
-              <View style={[s.visualIconCircle, { backgroundColor: myAssignment.role_color_hex || Colors.accent.copper }]}>
-                {renderGameTokenIcon(myAssignment.role_icon, 52, '#FFFFFF')}
-              </View>
-              <Text style={s.visualRoleLabel}>YOU HAVE</Text>
-              <Text style={s.roleText}>{myAssignment.role_label}</Text>
-            </View>
-
-            {/* Simple Find: [Icon] [Target] */}
-            <View style={s.findTargetBox}>
-              <View style={s.findTargetIconCircle}>
-                {renderGameTokenIcon(myAssignment.target_icon, 32, '#FFFFFF')}
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={s.findLabel}>FIND & TAP</Text>
-                <Text style={s.targetText}>{myAssignment.target_label}</Text>
-              </View>
-            </View>
-
-            <View style={s.codeBox}>
-              <Text style={s.codeLabel}>YOUR 3-CHAR TAP CODE</Text>
-              <Text style={s.codeText}>{myAttendee?.short_code_3 || myAssignment.short_code_3}</Text>
-            </View>
-
-            <View style={s.tapRow}>
-              <TextInput
-                style={s.tapInput}
-                value={tapCodeInput}
-                onChangeText={(t) => setTapCodeInput(t.toUpperCase())}
-                placeholder="Enter partner's 3-char code"
-                placeholderTextColor={Colors.text.muted}
-                maxLength={3}
-                autoCapitalize="characters"
-              />
-              <TouchableOpacity style={s.tapBtn} onPress={handleVerifyTapCode}>
-                <Text style={s.tapBtnText}>Verify Tap</Text>
-              </TouchableOpacity>
-            </View>
-            {tapStatus ? <Text style={s.tapFeedback}>{tapStatus}</Text> : null}
-
-            {GAME_SKINS[liveRound.skin_id] ? (
-              <View style={s.guestHowToBox}>
-                <TouchableOpacity
-                  style={s.guestHowToHeader}
-                  onPress={() => setShowGuestHowToPlay((prev) => !prev)}
-                  activeOpacity={0.8}
-                >
-                  <HelpCircle size={15} color={Colors.accent.copper} />
-                  <Text style={s.guestHowToTitle}>
-                    How to Play: {GAME_SKINS[liveRound.skin_id].name}
+          return (
+            <View style={[s.liveCard, { borderColor: 'rgba(255,255,255,0.35)', backgroundColor: 'rgba(10,10,16,0.78)' }]}>
+              <View style={s.liveCardTopRow}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+                  <Zap size={16} color="#FFFFFF" />
+                  <Text style={[s.liveBadge, { color: '#FFFFFF' }]}>
+                    {GAME_SKINS[liveRound.skin_id]?.name.toUpperCase()} • {liveRound.phase.toUpperCase()}
                   </Text>
-                  {showGuestHowToPlay ? (
-                    <ChevronUp size={16} color={Colors.text.secondary} />
-                  ) : (
-                    <ChevronDown size={16} color={Colors.text.secondary} />
-                  )}
-                </TouchableOpacity>
-                {showGuestHowToPlay ? (
-                  <View style={{ gap: 4 }}>
-                    {GAME_SKINS[liveRound.skin_id].hostIntro.howToPlay.map((step, i) => (
-                      <Text key={i} style={s.guestHowToStep}>
-                        {i + 1}. {step}
-                      </Text>
-                    ))}
-                  </View>
-                ) : null}
+                </View>
+                <View style={s.socialTimerPill}>
+                  <Clock size={12} color="#FFFFFF" />
+                  <Text style={s.socialTimerText}>{clockText}</Text>
+                </View>
               </View>
-            ) : null}
-          </View>
-        ) : (
+
+              {liveRound.is_paused ? (
+                <View style={s.pausedBanner}>
+                  <Pause size={14} color="#FDE68A" />
+                  <Text style={s.pausedBannerText}>PAUSED BY HOST</Text>
+                </View>
+              ) : null}
+
+              {liveRound.phase === 'mingle' ? (
+                <>
+                  {myAssignment.won_promo_reward && liveRound.promo_reward_text ? (
+                    <View style={s.promoBanner}>
+                      <Sparkles size={16} color="#FDE68A" />
+                      <Text style={s.promoBannerText}>
+                        ROUND BONUS: {liveRound.promo_reward_text}
+                      </Text>
+                    </View>
+                  ) : null}
+
+                  <View style={s.mingleMatchCard}>
+                    <Text style={s.mingleLabel}>
+                      {matchedNames.length > 0 ? 'YOUR MINGLE MATCH' : 'MINGLE & CHAT'}
+                    </Text>
+                    <Text style={s.minglePartners}>
+                      {matchedNames.length > 0
+                        ? matchedNames.join(' & ')
+                        : myAssignment.target_label}
+                    </Text>
+                    {myAssignment.mingle_prompt ? (
+                      <View style={s.minglePromptBox}>
+                        <Text style={s.minglePromptLabel}>CONVERSATION STARTER</Text>
+                        <Text style={s.minglePromptText}>
+                          "{myAssignment.mingle_prompt}"
+                        </Text>
+                      </View>
+                    ) : null}
+                  </View>
+                </>
+              ) : (
+                <>
+                  {/* Large Visual Role Badge */}
+                  <View style={s.visualRoleWrap}>
+                    <View style={[s.visualIconCircle, { backgroundColor: myAssignment.role_color_hex || Colors.accent.copper }]}>
+                      {renderGameTokenIcon(myAssignment.role_icon, 52, '#FFFFFF')}
+                    </View>
+                    <Text style={s.visualRoleLabel}>YOU HAVE</Text>
+                    <Text style={s.roleText}>{myAssignment.role_label}</Text>
+                  </View>
+
+                  {/* Simple Find: [Icon] [Target] */}
+                  <View style={s.findTargetBox}>
+                    <View style={s.findTargetIconCircle}>
+                      {renderGameTokenIcon(myAssignment.target_icon, 32, '#FFFFFF')}
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={s.findLabel}>FIND & TAP</Text>
+                      <Text style={s.targetText}>{myAssignment.target_label}</Text>
+                    </View>
+                  </View>
+
+                  <View style={s.codeBox}>
+                    <Text style={s.codeLabel}>YOUR 3-CHAR TAP CODE</Text>
+                    <Text style={s.codeText}>{myAssignment.short_code_3 || myAttendee?.short_code_3}</Text>
+                  </View>
+
+                  <View style={s.tapRow}>
+                    <TextInput
+                      style={s.tapInput}
+                      value={tapCodeInput}
+                      onChangeText={(t) => setTapCodeInput(t.toUpperCase())}
+                      placeholder="Enter partner's 3-char code"
+                      placeholderTextColor={Colors.text.muted}
+                      maxLength={3}
+                      autoCapitalize="characters"
+                    />
+                    <TouchableOpacity style={s.tapBtn} onPress={handleVerifyTapCode}>
+                      <Text style={s.tapBtnText}>Verify Tap</Text>
+                    </TouchableOpacity>
+                  </View>
+                  {tapStatus ? <Text style={s.tapFeedback}>{tapStatus}</Text> : null}
+                </>
+              )}
+
+              {GAME_SKINS[liveRound.skin_id] ? (
+                <View style={s.guestHowToBox}>
+                  <TouchableOpacity
+                    style={s.guestHowToHeader}
+                    onPress={() => setShowGuestHowToPlay((prev) => !prev)}
+                    activeOpacity={0.8}
+                  >
+                    <HelpCircle size={15} color={Colors.accent.copper} />
+                    <Text style={s.guestHowToTitle}>
+                      How to Play: {GAME_SKINS[liveRound.skin_id].name}
+                    </Text>
+                    {showGuestHowToPlay ? (
+                      <ChevronUp size={16} color={Colors.text.secondary} />
+                    ) : (
+                      <ChevronDown size={16} color={Colors.text.secondary} />
+                    )}
+                  </TouchableOpacity>
+                  {showGuestHowToPlay ? (
+                    <View style={{ gap: 4 }}>
+                      {GAME_SKINS[liveRound.skin_id].hostIntro.howToPlay.map((step, i) => (
+                        <Text key={i} style={s.guestHowToStep}>
+                          {i + 1}. {step}
+                        </Text>
+                      ))}
+                    </View>
+                  ) : null}
+                </View>
+              ) : null}
+            </View>
+          );
+        })() : (
           <View style={s.emptyCard}>
             <Sparkles size={24} color={Colors.accent.copper} />
             <Text style={s.emptyTitle}>Checked In & Mingling</Text>
@@ -1247,6 +1415,59 @@ const s = StyleSheet.create({
     gap: 10,
   },
   liveBadge: { color: Colors.accent.copper, fontWeight: '800', fontSize: 12 },
+  liveCardTopRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  socialTimerPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    borderRadius: BorderRadius.full,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  socialTimerText: { color: '#FFFFFF', fontSize: 12, fontWeight: '900' },
+  pausedBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(251, 191, 36, 0.2)',
+    borderWidth: 1,
+    borderColor: '#F59E0B',
+    borderRadius: BorderRadius.sm,
+    paddingVertical: 7,
+  },
+  pausedBannerText: { color: '#FDE68A', fontSize: 12, fontWeight: '800', letterSpacing: 0.6 },
+  promoBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(251, 191, 36, 0.18)',
+    borderWidth: 1,
+    borderColor: '#FBBF24',
+    borderRadius: BorderRadius.sm,
+    padding: 10,
+  },
+  promoBannerText: { color: '#FDE68A', fontSize: 13, fontWeight: '800', flex: 1 },
+  mingleMatchCard: {
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.2)',
+    borderRadius: BorderRadius.md,
+    padding: Spacing.md,
+    gap: 8,
+  },
+  mingleLabel: { fontSize: 10, fontWeight: '800', color: Colors.text.copper, letterSpacing: 0.8 },
+  minglePartners: { fontSize: 20, fontWeight: '900', color: '#FFFFFF' },
+  minglePromptBox: {
+    backgroundColor: 'rgba(10,10,16,0.65)',
+    borderRadius: BorderRadius.sm,
+    padding: 12,
+    gap: 4,
+  },
+  minglePromptLabel: { fontSize: 10, fontWeight: '800', color: Colors.accent.emerald, letterSpacing: 0.6 },
+  minglePromptText: { fontSize: 15, fontWeight: '700', color: '#FFFFFF', lineHeight: 22 },
   roleText: { color: Colors.text.primary, fontSize: 19, fontWeight: '800' },
   targetText: { color: Colors.text.secondary, fontSize: 14, fontWeight: '700' },
   codeBox: {

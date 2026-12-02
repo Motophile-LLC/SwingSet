@@ -40,6 +40,7 @@ export function PartyModeModule({
   const selectedSubModeRef = useRef(selectedSubMode);
   selectedSubModeRef.current = selectedSubMode;
   const channelRef = useRef<any>(null);
+  const hasReceivedHostBroadcastRef = useRef(false);
 
   const handleSubRoundActiveChange = useCallback(
     (active: boolean) => {
@@ -65,7 +66,7 @@ export function PartyModeModule({
           .limit(1)
           .maybeSingle();
 
-        if (!cancelled && !error && data?.id) {
+        if (!cancelled && !error && data?.id && !hasReceivedHostBroadcastRef.current) {
           setSelectedSubMode('PARTY_TELESTRATIONS');
         }
       } catch {
@@ -92,6 +93,7 @@ export function PartyModeModule({
       { event: 'party_submode' },
       ({ payload }: { payload: { subMode: PartyGameSubModeId } }) => {
         if (!isHost && payload?.subMode) {
+          hasReceivedHostBroadcastRef.current = true;
           setSelectedSubMode(payload.subMode);
           onScrollLockChange?.(false);
         }
@@ -125,6 +127,7 @@ export function PartyModeModule({
 
   const handleSelectSubMode = (nextMode: PartyGameSubModeId) => {
     if (!isHost || isSubRoundActive || nextMode === selectedSubMode) return;
+    hasReceivedHostBroadcastRef.current = true;
     onScrollLockChange?.(false);
     handleSubRoundActiveChange(false);
     setSelectedSubMode(nextMode);

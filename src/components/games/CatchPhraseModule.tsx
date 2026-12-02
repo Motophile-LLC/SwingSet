@@ -85,9 +85,10 @@ const TIMER_PRESETS: {
 
 const TARGET_SCORES = [5, 7, 10] as const;
 const BUMP_WINDOW_MS = 6000;
-const BUMP_MATCH_MS = 550;
-const BUMP_PRUNE_MS = 1200;
+const BUMP_MATCH_MS = 1200;
+const BUMP_PRUNE_MS = 2000;
 const BUZZ_DEBOUNCE_MS = 3000;
+const BUZZ_NOTICE_MS = 5500;
 const WAKE_LOCK_TAG = 'ludivic-party-round';
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -136,10 +137,14 @@ export function CatchPhraseModule({
   const [benchedUserIds, setBenchedUserIds] = useState<string[]>([]);
   const [showSettings, setShowSettings] = useState(false);
   const [codePassError, setCodePassError] = useState<string | null>(null);
+  const [clockOffsetMs, setClockOffsetMs] = useState(0);
   const [bumpClockMs, setBumpClockMs] = useState<number>(() => Date.now());
 
   const stateRef = useRef(state);
   stateRef.current = state;
+
+  const clockOffsetMsRef = useRef(0);
+  clockOffsetMsRef.current = clockOffsetMs;
 
   const cardBankRef = useRef(cardBank);
   cardBankRef.current = cardBank;
@@ -147,6 +152,9 @@ export function CatchPhraseModule({
   const channelRef = useRef<any>(null);
   const roundEndsAtRef = useRef<number | null>(null);
   const tickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const bumpArmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const buzzNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hasReceivedBroadcastRef = useRef(false);
   const recentBumpsRef = useRef<PendingBumpSignal[]>([]);
   const usedWordIdsRef = useRef<string[]>([]);
   const lastBuzzAtRef = useRef<number>(0);
@@ -186,21 +194,28 @@ export function CatchPhraseModule({
     };
   }, [state.phase]);
 
-  // Keep bumpClockMs synced so bump detector shuts off immediately when 6s window expires
+  // Keep bumpClockMs synced (in Host server-clock domain) so bump detector shuts off immediately when 6s window expires
   useEffect(() => {
-    setBumpClockMs(Date.now());
+    const syncOffset = isHost ? 0 : clockOffsetMs;
+    const nowServer = Date.now() + syncOffset;
+    setBumpClockMs(nowServer);
     if (!state.bumpArmedUntil || state.phase !== 'playing') return;
-    const msLeft = state.bumpArmedUntil - Date.now();
+    const msLeft = state.bumpArmedUntil - nowServer;
     if (msLeft <= 0) return;
     const t = setTimeout(() => {
-      setBumpClockMs(Date.now());
+      setBumpClockMs(Date.now() + (isHost ? 0 : clockOffsetMsRef.current));
     }, msLeft + 50);
     return () => clearTimeout(t);
-  }, [state.bumpArmedUntil, state.phase]);
+  }, [state.bumpArmedUntil, state.phase, clockOffsetMs, isHost]);
 
-  // Load cloud word bank if migration 016 is applied; otherwise gracefully keep bundled cards
+  // Load cloud word bank if migration 016 is applied; otherwise gracefully keep re-filtered bundled cards
   useEffect(() => {
     let cancelled = false;
+    const bundledFiltered = CATCHPHRASE_CARDS.filter(
+      (c) => isLifestyleEvent || !c.isLifestyleOnly
+    );
+    setCardBank(bundledFiltered);
+
     const loadCloudCards = async () => {
       try {
         const { data, error } = await supabase
@@ -245,11 +260,101 @@ export function CatchPhraseModule({
     }
   }, [isLifestyleEvent, state.deckId]);
 
+  // Hydrate latest Catch Phrase session snapshot if joining/rejoining mid-game
+  useEffect(() => {
+    if (!eventId) return;
+    let cancelled = false;
+
+    const hydrateLatestSession = async () => {
+      try {
+        const { data, error } = await supabase
+          .from('catchphrase_sessions')
+          .select('*')
+          .eq('event_id', eventId)
+          .order('updated_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+
+        if (cancelled || error || !data) return;
+        if (hasReceivedBroadcastRef.current) return;
+        if (stateRef.current.phase !== 'lobby') return;
+
+        const status = data.status as CatchPhraseLiveState['phase'] | undefined;
+        if (status !== 'playing' && status !== 'round_over') return;
+
+        if (isHost) {
+          sessionDbIdRef.current = String(data.id);
+        }
+        if (Array.isArray(data.used_word_ids)) {
+          usedWordIdsRef.current = data.used_word_ids.map((id: any) => String(id));
+        }
+
+        const rawDeck = String(data.deck_name || 'mixed') as CatchPhraseDeckId;
+        const deckId: CatchPhraseDeckId =
+          !isLifestyleEvent && rawDeck === 'after_dark' ? 'mixed' : rawDeck;
+
+        const roster: CatchPhrasePlayer[] = Array.isArray(data.roster)
+          ? data.roster
+          : [];
+        const matchedCard =
+          data.current_word_id && cardBankRef.current.length > 0
+            ? cardBankRef.current.find((c) => c.id === String(data.current_word_id)) ||
+              null
+            : null;
+
+        // If Host reloads during an active timer round, resume cleanly in round_over so Host starts next round with a fresh fuse
+        const restoredPhase: CatchPhraseLiveState['phase'] =
+          isHost && status === 'playing' ? 'round_over' : status;
+
+        const hydrated: CatchPhraseLiveState = {
+          ...stateRef.current,
+          phase: restoredPhase,
+          deckId,
+          pointsToWin: Number(data.points_to_win) || stateRef.current.pointsToWin,
+          teamAScore: Number(data.team_a_score) || 0,
+          teamBScore: Number(data.team_b_score) || 0,
+          roundNumber: Number(data.round_number) || 0,
+          roster,
+          activeHolderUserId: data.active_holder_user_id
+            ? String(data.active_holder_user_id)
+            : null,
+          previousHolderUserId: data.previous_holder_user_id
+            ? String(data.previous_holder_user_id)
+            : null,
+          currentCard: restoredPhase === 'playing' ? matchedCard : null,
+          wordsClearedThisRound: Number(data.words_cleared_this_round) || 0,
+          bumpArmedUntil: null,
+          activeBuzzNotice: null,
+          roundResult: null,
+          sessionDbId: String(data.id),
+        };
+
+        stateRef.current = hydrated;
+        setState(hydrated);
+      } catch {
+        // Non-blocking fallback
+      }
+    };
+
+    void hydrateLatestSession();
+    return () => {
+      cancelled = true;
+    };
+  }, [eventId, isHost, isLifestyleEvent]);
+
   // Clear timers on unmount
   const clearHostTimers = useCallback(() => {
     if (tickTimerRef.current) {
       clearTimeout(tickTimerRef.current);
       tickTimerRef.current = null;
+    }
+    if (bumpArmTimerRef.current) {
+      clearTimeout(bumpArmTimerRef.current);
+      bumpArmTimerRef.current = null;
+    }
+    if (buzzNoticeTimerRef.current) {
+      clearTimeout(buzzNoticeTimerRef.current);
+      buzzNoticeTimerRef.current = null;
     }
     roundEndsAtRef.current = null;
   }, []);
@@ -266,7 +371,7 @@ export function CatchPhraseModule({
     channelRef.current?.send({
       type: 'broadcast',
       event: 'party_state',
-      payload: next,
+      payload: { state: next, sentAtMs: Date.now() },
     });
   }, []);
 
@@ -554,6 +659,14 @@ export function CatchPhraseModule({
       );
       usedWordIdsRef.current = nextUsedIds;
       recentBumpsRef.current = [];
+      if (bumpArmTimerRef.current) {
+        clearTimeout(bumpArmTimerRef.current);
+        bumpArmTimerRef.current = null;
+      }
+      if (buzzNoticeTimerRef.current) {
+        clearTimeout(buzzNoticeTimerRef.current);
+        buzzNoticeTimerRef.current = null;
+      }
       setCodePassError(null);
 
       const nextState: CatchPhraseLiveState = {
@@ -591,11 +704,28 @@ export function CatchPhraseModule({
       if (!isHost) return;
       const cur = stateRef.current;
       if (cur.phase !== 'playing' || cur.activeHolderUserId !== userId) return;
+      if (bumpArmTimerRef.current) {
+        clearTimeout(bumpArmTimerRef.current);
+        bumpArmTimerRef.current = null;
+      }
       recentBumpsRef.current = [];
+      const armedUntil = Date.now() + BUMP_WINDOW_MS;
       broadcastState({
         ...cur,
-        bumpArmedUntil: Date.now() + BUMP_WINDOW_MS,
+        bumpArmedUntil: armedUntil,
       });
+
+      bumpArmTimerRef.current = setTimeout(() => {
+        bumpArmTimerRef.current = null;
+        const latest = stateRef.current;
+        if (latest.phase === 'playing' && latest.bumpArmedUntil === armedUntil) {
+          recentBumpsRef.current = [];
+          broadcastState({
+            ...latest,
+            bumpArmedUntil: null,
+          });
+        }
+      }, BUMP_WINDOW_MS + 150);
     },
     [broadcastState, isHost]
   );
@@ -605,6 +735,10 @@ export function CatchPhraseModule({
       if (!isHost) return;
       const cur = stateRef.current;
       if (cur.phase !== 'playing' || cur.activeHolderUserId !== userId) return;
+      if (bumpArmTimerRef.current) {
+        clearTimeout(bumpArmTimerRef.current);
+        bumpArmTimerRef.current = null;
+      }
       recentBumpsRef.current = [];
       broadcastState({
         ...cur,
@@ -786,6 +920,16 @@ export function CatchPhraseModule({
       }
 
       lastBuzzAtRef.current = now;
+      recentBumpsRef.current = [];
+      if (bumpArmTimerRef.current) {
+        clearTimeout(bumpArmTimerRef.current);
+        bumpArmTimerRef.current = null;
+      }
+      if (buzzNoticeTimerRef.current) {
+        clearTimeout(buzzNoticeTimerRef.current);
+        buzzNoticeTimerRef.current = null;
+      }
+
       const previousCard = cur.currentCard;
       const pool = getCardsForDeck(
         cur.deckId,
@@ -799,11 +943,13 @@ export function CatchPhraseModule({
       );
       usedWordIdsRef.current = nextUsedIds;
 
+      const buzzId = `buzz-${now}-${Math.random().toString(36).slice(2, 6)}`;
       const nextState: CatchPhraseLiveState = {
         ...cur,
         currentCard: card,
+        bumpArmedUntil: null,
         activeBuzzNotice: {
-          id: `buzz-${now}-${Math.random().toString(36).slice(2, 6)}`,
+          id: buzzId,
           buzzedByUserId: userId,
           buzzedByName: displayName,
           previousCard,
@@ -814,6 +960,17 @@ export function CatchPhraseModule({
       emitFx({ type: 'buzz' });
       broadcastState(nextState);
       void persistSessionSnapshot(nextState, nextUsedIds);
+
+      buzzNoticeTimerRef.current = setTimeout(() => {
+        buzzNoticeTimerRef.current = null;
+        const latest = stateRef.current;
+        if (latest.phase === 'playing' && latest.activeBuzzNotice?.id === buzzId) {
+          broadcastState({
+            ...latest,
+            activeBuzzNotice: null,
+          });
+        }
+      }, BUZZ_NOTICE_MS);
     },
     [
       broadcastState,
@@ -832,6 +989,11 @@ export function CatchPhraseModule({
       if (cur.phase !== 'playing' || !cur.activeBuzzNotice) return;
       if (cur.activeBuzzNotice.id !== buzzId) return;
       if (Date.now() - cur.activeBuzzNotice.buzzedAt > 6500) return;
+
+      if (buzzNoticeTimerRef.current) {
+        clearTimeout(buzzNoticeTimerRef.current);
+        buzzNoticeTimerRef.current = null;
+      }
 
       const nextState: CatchPhraseLiveState = {
         ...cur,
@@ -881,10 +1043,25 @@ export function CatchPhraseModule({
     ch.on(
       'broadcast',
       { event: 'party_state' },
-      ({ payload }: { payload: CatchPhraseLiveState }) => {
+      ({
+        payload,
+      }: {
+        payload:
+          | { state?: CatchPhraseLiveState; sentAtMs?: number }
+          | CatchPhraseLiveState;
+      }) => {
         if (!isHost && payload) {
-          stateRef.current = payload;
-          setState(payload);
+          const nextState =
+            'state' in payload && payload.state
+              ? payload.state
+              : (payload as CatchPhraseLiveState);
+          if (!nextState) return;
+          hasReceivedBroadcastRef.current = true;
+          if ('sentAtMs' in payload && typeof payload.sentAtMs === 'number') {
+            setClockOffsetMs(payload.sentAtMs - Date.now());
+          }
+          stateRef.current = nextState;
+          setState(nextState);
           setCodePassError(null);
         }
       }
@@ -1386,6 +1563,7 @@ export function CatchPhraseModule({
       <CatchPhrasePlayerView
         state={state}
         currentUserId={currentUserId}
+        clockOffsetMs={clockOffsetMs}
         bumpAvailable={bumpAvailable}
         isMuted={isMuted}
         codePassError={codePassError}
@@ -1464,6 +1642,7 @@ export function CatchPhraseModule({
           <CatchPhrasePlayerView
             state={state}
             currentUserId={currentUserId}
+            clockOffsetMs={0}
             bumpAvailable={bumpAvailable}
             isMuted={isMuted}
             codePassError={codePassError}

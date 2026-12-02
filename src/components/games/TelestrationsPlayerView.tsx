@@ -2,13 +2,13 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Modal,
   Pressable,
-  SafeAreaView,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   BookOpen,
   CheckCircle2,
@@ -812,7 +812,7 @@ export function TelestrationsPlayerView({
         animationType="fade"
         onRequestClose={() => setZoomModalVisible(false)}
       >
-        <SafeAreaView style={s.zoomBackdrop}>
+        <SafeAreaView style={s.zoomBackdrop} edges={['top', 'left', 'right', 'bottom']}>
           <View style={s.zoomModalCard}>
             <View style={s.zoomModalHeader}>
               <Text style={s.zoomModalTitle}>CLOSE-UP SKETCH VIEW</Text>

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Alert,
   Image,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -39,11 +40,61 @@ export interface PhotoSubmission {
   createdAt: string;
 }
 
-interface PhotoLiveState {
+interface PhotoConfigPayload {
   storyId: string;
   autoApprove: boolean;
   screensaverActive: boolean;
+}
+
+interface PhotoLiveState extends PhotoConfigPayload {
   submissions: PhotoSubmission[];
+}
+
+const B64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+function base64ToUint8Array(base64Input: string): Uint8Array {
+  const clean = base64Input.replace(/^data:[^;]+;base64,/, '').replace(/\s+/g, '');
+  if (typeof globalThis.atob === 'function') {
+    const bin = globalThis.atob(clean);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    return bytes;
+  }
+
+  let bufferLength = (clean.length * 3) / 4;
+  if (clean.endsWith('==')) bufferLength -= 2;
+  else if (clean.endsWith('=')) bufferLength -= 1;
+
+  const bytes = new Uint8Array(Math.max(0, bufferLength));
+  let p = 0;
+  for (let i = 0; i < clean.length; i += 4) {
+    const enc1 = B64_CHARS.indexOf(clean[i]);
+    const enc2 = B64_CHARS.indexOf(clean[i + 1]);
+    const enc3 = clean[i + 2] === '=' ? -1 : B64_CHARS.indexOf(clean[i + 2]);
+    const enc4 = clean[i + 3] === '=' ? -1 : B64_CHARS.indexOf(clean[i + 3]);
+
+    const c1 = (enc1 << 2) | (enc2 >> 4);
+    bytes[p++] = c1 & 0xff;
+    if (enc3 >= 0) {
+      const c2 = ((enc2 & 15) << 4) | (enc3 >> 2);
+      bytes[p++] = c2 & 0xff;
+    }
+    if (enc4 >= 0) {
+      const c3 = ((enc3 & 3) << 6) | enc4;
+      bytes[p++] = c3 & 0xff;
+    }
+  }
+  return bytes;
+}
+
+function showNotice(title: string, message: string) {
+  if (Platform.OS === 'web' && typeof window !== 'undefined') {
+    window.alert(`${title}: ${message}`);
+    return;
+  }
+  Alert.alert(title, message);
 }
 
 interface PhotoMadLibModuleProps {
@@ -74,6 +125,16 @@ export function PhotoMadLibModule({
   const [showHostCapture, setShowHostCapture] = useState(false);
   const [attendeeTab, setAttendeeTab] = useState<'prompts' | 'reel'>('prompts');
   const channelRef = useRef<any>(null);
+  const configRef = useRef<PhotoConfigPayload>({
+    storyId: state.storyId,
+    autoApprove: state.autoApprove,
+    screensaverActive: state.screensaverActive,
+  });
+  configRef.current = {
+    storyId: state.storyId,
+    autoApprove: state.autoApprove,
+    screensaverActive: state.screensaverActive,
+  };
 
   const activeStory = useMemo(
     () =>
@@ -82,14 +143,24 @@ export function PhotoMadLibModule({
     [state.storyId]
   );
 
-  const broadcastState = (next: PhotoLiveState) => {
-    setState(next);
-    channelRef.current?.send({
-      type: 'broadcast',
-      event: 'photo_state',
-      payload: next,
-    });
-  };
+  const broadcastConfig = useCallback(
+    (nextConfig: PhotoConfigPayload) => {
+      if (!isHost) return;
+      configRef.current = nextConfig;
+      setState((prev) => ({
+        ...prev,
+        storyId: nextConfig.storyId,
+        autoApprove: nextConfig.autoApprove,
+        screensaverActive: nextConfig.screensaverActive,
+      }));
+      channelRef.current?.send({
+        type: 'broadcast',
+        event: 'photo_config',
+        payload: nextConfig,
+      });
+    },
+    [isHost]
+  );
 
   const loadSavedPhotos = useCallback(async () => {
     if (!eventId) return;
@@ -121,14 +192,32 @@ export function PhotoMadLibModule({
 
   useEffect(() => {
     if (!eventId) return;
-    loadSavedPhotos();
+    void loadSavedPhotos();
 
     const ch = supabase.channel(`photos:${eventId}`, {
       config: { broadcast: { self: false } },
     });
-    ch.on('broadcast', { event: 'photo_state' }, ({ payload }: { payload: PhotoLiveState }) => {
-      if (payload) setState(payload);
+    ch.on('broadcast', { event: 'photo_config' }, ({ payload }: { payload: PhotoConfigPayload }) => {
+      if (isHost || !payload) return;
+      configRef.current = payload;
+      setState((prev) => ({
+        ...prev,
+        storyId: payload.storyId || prev.storyId,
+        autoApprove: Boolean(payload.autoApprove),
+        screensaverActive: Boolean(payload.screensaverActive),
+      }));
     })
+      .on('broadcast', { event: 'photo_request_sync' }, () => {
+        if (!isHost) return;
+        ch.send({
+          type: 'broadcast',
+          event: 'photo_config',
+          payload: configRef.current,
+        });
+      })
+      .on('broadcast', { event: 'photo_refresh' }, () => {
+        void loadSavedPhotos();
+      })
       .on(
         'postgres_changes',
         {
@@ -138,17 +227,25 @@ export function PhotoMadLibModule({
           filter: `event_id=eq.${eventId}`,
         },
         () => {
-          loadSavedPhotos();
+          void loadSavedPhotos();
         }
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED' && !isHost) {
+          ch.send({
+            type: 'broadcast',
+            event: 'photo_request_sync',
+            payload: { requesterId: currentUserId },
+          });
+        }
+      });
 
     channelRef.current = ch;
     return () => {
       supabase.removeChannel(ch);
       channelRef.current = null;
     };
-  }, [eventId, loadSavedPhotos]);
+  }, [currentUserId, eventId, isHost, loadSavedPhotos]);
 
   const approvedForStory = useMemo(
     () =>
@@ -167,29 +264,12 @@ export function PhotoMadLibModule({
   );
 
   const pendingSubmissions = useMemo(
-    () => state.submissions.filter((sub) => sub.status === 'pending'),
-    [state.submissions]
-  );
-
-  const hasMyPending = useMemo(
     () =>
-      Boolean(
-        currentUserId &&
-          state.submissions.some(
-            (sub) => sub.userId === currentUserId && sub.status === 'pending'
-          )
+      state.submissions.filter(
+        (sub) => sub.storyId === activeStory.id && sub.status === 'pending'
       ),
-    [state.submissions, currentUserId]
+    [state.submissions, activeStory.id]
   );
-
-  // Poll Supabase every 5s while user has pending photos (or host is waiting on inbox)
-  useEffect(() => {
-    if (!hasMyPending && !isHost) return;
-    const poll = setInterval(() => {
-      loadSavedPhotos();
-    }, 5000);
-    return () => clearInterval(poll);
-  }, [hasMyPending, isHost, loadSavedPhotos]);
 
   const isReelActive = state.screensaverActive || localReelPlaying;
   const reelFrames = localReelPlaying ? visibleStoryFrames : approvedForStory;
@@ -211,114 +291,153 @@ export function PhotoMadLibModule({
       if (useCamera) {
         const perm = await ImagePicker.requestCameraPermissionsAsync();
         if (!perm.granted) {
-          Alert.alert('Camera Permission', 'Please allow camera access to snap challenge photos.');
-          setCapturingSlot(null);
+          showNotice('Camera Permission', 'Please allow camera access to snap challenge photos.');
           return;
         }
       } else {
         const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
         if (!perm.granted) {
-          Alert.alert('Photo Library Permission', 'Please allow photo library access.');
-          setCapturingSlot(null);
+          showNotice('Photo Library Permission', 'Please allow photo library access.');
           return;
         }
       }
 
       const result = useCamera
         ? await ImagePicker.launchCameraAsync({
-            quality: 0.35,
+            quality: 0.45,
             base64: true,
             allowsEditing: true,
             aspect: [4, 3],
           })
         : await ImagePicker.launchImageLibraryAsync({
-            quality: 0.35,
+            quality: 0.45,
             base64: true,
             allowsEditing: true,
             aspect: [4, 3],
           });
 
       if (result.canceled || !result.assets?.[0]) {
-        setCapturingSlot(null);
         return;
       }
 
       const asset = result.assets[0];
-      const dataUrl = asset.base64
-        ? `data:image/jpeg;base64,${asset.base64}`
-        : asset.uri;
+      const base64Data =
+        asset.base64 ||
+        (asset.uri?.startsWith('data:') && asset.uri.includes(';base64,')
+          ? asset.uri.split(';base64,')[1]
+          : '');
+
+      let imageUrl: string | null = null;
+
+      if (base64Data) {
+        const storagePath = `${eventId}/${currentUserId}/${activeStory.id}_${slot.slotIndex}_${Date.now()}.jpg`;
+        try {
+          const bytes = base64ToUint8Array(base64Data);
+          const { error: uploadErr } = await supabase.storage
+            .from('event-photos')
+            .upload(storagePath, bytes, {
+              contentType: 'image/jpeg',
+              upsert: true,
+            });
+          if (!uploadErr) {
+            const { data: pub } = supabase.storage
+              .from('event-photos')
+              .getPublicUrl(storagePath);
+            if (pub?.publicUrl) {
+              imageUrl = pub.publicUrl;
+            }
+          }
+        } catch {
+          // Storage upload failed; evaluate bounded base64 fallback below
+        }
+      }
+
+      if (!imageUrl) {
+        if (base64Data && base64Data.length <= 350_000) {
+          imageUrl = `data:image/jpeg;base64,${base64Data}`;
+        } else if (asset.uri && /^https?:\/\//i.test(asset.uri)) {
+          imageUrl = asset.uri;
+        } else {
+          showNotice(
+            'Upload Failed',
+            'Could not upload photo to storage and image is too large for fallback. Please try again.'
+          );
+          return;
+        }
+      }
 
       const caption = slot.storyTemplate.replace('{name}', currentDisplayName || 'A guest');
       const initialStatus: 'approved' | 'pending' = state.autoApprove ? 'approved' : 'pending';
 
-      let insertedId = `photo_${Date.now()}`;
-      try {
-        const { data: inserted } = await supabase
-          .from('event_photo_submissions')
-          .insert({
-            event_id: eventId,
-            user_id: currentUserId,
-            display_name: currentDisplayName || 'Guest',
-            story_id: activeStory.id,
-            slot_index: slot.slotIndex,
-            slot_prompt: slot.prompt,
-            story_caption: caption,
-            image_data_url: dataUrl,
-            status: initialStatus,
-          })
-          .select('id')
-          .single();
-        if (inserted?.id) insertedId = inserted.id;
-      } catch {
-        // Realtime broadcast still delivers it
+      const { error: insertErr } = await supabase
+        .from('event_photo_submissions')
+        .insert({
+          event_id: eventId,
+          user_id: currentUserId,
+          display_name: currentDisplayName || 'Guest',
+          story_id: activeStory.id,
+          slot_index: slot.slotIndex,
+          slot_prompt: slot.prompt,
+          story_caption: caption,
+          image_data_url: imageUrl,
+          status: initialStatus,
+        })
+        .select('id')
+        .single();
+
+      if (insertErr) {
+        showNotice('Upload Failed', insertErr.message || 'Could not save photo submission.');
+        return;
       }
 
-      const newSub: PhotoSubmission = {
-        id: insertedId,
-        userId: currentUserId,
-        displayName: currentDisplayName || 'Guest',
-        storyId: activeStory.id,
-        slotIndex: slot.slotIndex,
-        slotPrompt: slot.prompt,
-        storyCaption: caption,
-        imageDataUrl: dataUrl,
-        status: initialStatus,
-        createdAt: new Date().toISOString(),
-      };
+      channelRef.current?.send({
+        type: 'broadcast',
+        event: 'photo_refresh',
+        payload: { storyId: activeStory.id },
+      });
+      await loadSavedPhotos();
 
-      const nextState: PhotoLiveState = {
-        ...state,
-        submissions: [...state.submissions, newSub],
-      };
-      broadcastState(nextState);
-
-      Alert.alert(
+      showNotice(
         initialStatus === 'approved' ? 'Added to Story Timeline!' : 'Sent to Host Inbox!',
         initialStatus === 'approved'
           ? 'Your photo is live on the Mad-Lib Story Timeline.'
           : 'Your photo was sent to the host for approval onto the live story reel.'
       );
     } catch {
-      Alert.alert('Photo Error', 'Could not capture photo. Try choosing from library.');
+      showNotice('Photo Error', 'Could not capture photo. Try choosing from library.');
     } finally {
       setCapturingSlot(null);
     }
   };
 
   const handleModerate = async (subId: string, nextStatus: 'approved' | 'rejected') => {
-    const nextSubs = state.submissions.map((sub) =>
-      sub.id === subId ? { ...sub, status: nextStatus } : sub
-    );
-    broadcastState({ ...state, submissions: nextSubs });
+    const previousSubmissions = state.submissions;
+    setState((prev) => ({
+      ...prev,
+      submissions: prev.submissions.map((sub) =>
+        sub.id === subId ? { ...sub, status: nextStatus } : sub
+      ),
+    }));
 
     try {
-      await supabase
+      const { error } = await supabase
         .from('event_photo_submissions')
         .update({ status: nextStatus })
         .eq('id', subId);
+      if (error) {
+        setState((prev) => ({ ...prev, submissions: previousSubmissions }));
+        showNotice('Moderation Failed', error.message || 'Could not update photo status.');
+        return;
+      }
+      channelRef.current?.send({
+        type: 'broadcast',
+        event: 'photo_refresh',
+        payload: { storyId: activeStory.id },
+      });
       await loadSavedPhotos();
-    } catch {
-      // Ignore if local-only ID
+    } catch (err: any) {
+      setState((prev) => ({ ...prev, submissions: previousSubmissions }));
+      showNotice('Moderation Failed', err?.message || 'Could not update photo status.');
     }
   };
 
@@ -398,7 +517,13 @@ export function PhotoMadLibModule({
                 <TouchableOpacity
                   key={st.id}
                   style={[s.storyChip, active && s.storyChipActive]}
-                  onPress={() => broadcastState({ ...state, storyId: st.id })}
+                  onPress={() =>
+                    broadcastConfig({
+                      storyId: st.id,
+                      autoApprove: state.autoApprove,
+                      screensaverActive: state.screensaverActive,
+                    })
+                  }
                 >
                   <Text style={[s.storyChipText, active && s.storyChipTextActive]}>
                     {st.title}
@@ -412,7 +537,11 @@ export function PhotoMadLibModule({
             <TouchableOpacity
               style={[s.toggleBtn, state.autoApprove && s.toggleBtnActive]}
               onPress={() =>
-                broadcastState({ ...state, autoApprove: !state.autoApprove })
+                broadcastConfig({
+                  storyId: state.storyId,
+                  autoApprove: !state.autoApprove,
+                  screensaverActive: state.screensaverActive,
+                })
               }
             >
               <Text style={[s.toggleBtnText, state.autoApprove && { color: '#FFF' }]}>
@@ -424,7 +553,11 @@ export function PhotoMadLibModule({
               style={[s.toggleBtn, state.screensaverActive && s.reelBtnActive]}
               onPress={() => {
                 const nextActive = !state.screensaverActive;
-                broadcastState({ ...state, screensaverActive: nextActive });
+                broadcastConfig({
+                  storyId: state.storyId,
+                  autoApprove: state.autoApprove,
+                  screensaverActive: nextActive,
+                });
                 if (nextActive) onReelStart?.();
               }}
             >

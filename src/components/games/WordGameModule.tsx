@@ -62,10 +62,12 @@ export function WordGameModule({
   const [usedAnagramIds, setUsedAnagramIds] = useState<string[]>([]);
   const [usedVowelIds, setUsedVowelIds] = useState<string[]>([]);
   const [secondsLeft, setSecondsLeft] = useState<number>(60);
+  const [clockOffsetMs, setClockOffsetMs] = useState<number>(0);
 
   const channelRef = useRef<any>(null);
   const stateRef = useRef(state);
   stateRef.current = state;
+  const clockOffsetMsRef = useRef(0);
 
   const isRoundActive = state.phase === 'playing';
 
@@ -80,13 +82,17 @@ export function WordGameModule({
   }, [onRoundActiveChange]);
 
   const broadcastState = useCallback((next: WordGameLiveState) => {
+    stateRef.current = next;
     setState(next);
     channelRef.current?.send({
       type: 'broadcast',
       event: 'word_game_state',
-      payload: next,
+      payload: { state: next, sentAtMs: Date.now() },
     });
   }, []);
+
+  const broadcastStateRef = useRef(broadcastState);
+  broadcastStateRef.current = broadcastState;
 
   // Subscribe to Realtime broadcast channel for this event's Word Games
   useEffect(() => {
@@ -98,8 +104,23 @@ export function WordGameModule({
     ch.on(
       'broadcast',
       { event: 'word_game_state' },
-      ({ payload }: { payload: WordGameLiveState }) => {
-        if (payload) setState(payload);
+      ({
+        payload,
+      }: {
+        payload:
+          | WordGameLiveState
+          | { state: WordGameLiveState; sentAtMs?: number };
+      }) => {
+        if (!payload) return;
+        const incomingState =
+          'state' in payload && payload.state ? payload.state : (payload as WordGameLiveState);
+        if (!isHost && 'sentAtMs' in payload && typeof payload.sentAtMs === 'number') {
+          const offset = payload.sentAtMs - Date.now();
+          clockOffsetMsRef.current = offset;
+          setClockOffsetMs(offset);
+        }
+        stateRef.current = incomingState;
+        setState(incomingState);
       }
     )
       .on(
@@ -107,23 +128,37 @@ export function WordGameModule({
         { event: 'word_game_score' },
         ({ payload }: { payload: WordGamePlayerScore }) => {
           if (!payload?.userId) return;
-          setState((prev) => ({
-            ...prev,
-            scores: {
+          setState((prev) => {
+            const nextScores = {
               ...prev.scores,
               [payload.userId]: payload,
-            },
-          }));
+            };
+            const next = { ...prev, scores: nextScores };
+            stateRef.current = next;
+            return next;
+          });
         }
       )
-      .subscribe();
+      .on('broadcast', { event: 'word_game_request_sync' }, () => {
+        if (!isHost) return;
+        broadcastStateRef.current(stateRef.current);
+      })
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED' && !isHost) {
+          ch.send({
+            type: 'broadcast',
+            event: 'word_game_request_sync',
+            payload: { requesterId: currentUserId },
+          });
+        }
+      });
 
     channelRef.current = ch;
     return () => {
       supabase.removeChannel(ch);
       channelRef.current = null;
     };
-  }, [eventId]);
+  }, [currentUserId, eventId, isHost]);
 
   // Synced countdown ticker (200ms interval keeps progressive vowel reveal smooth)
   useEffect(() => {
@@ -132,13 +167,14 @@ export function WordGameModule({
       return;
     }
     const tick = () => {
-      const rem = Math.max(0, Math.ceil((state.roundEndsAt! - Date.now()) / 1000));
+      const syncedNow = isHost ? Date.now() : Date.now() + clockOffsetMsRef.current;
+      const rem = Math.max(0, Math.ceil((state.roundEndsAt! - syncedNow) / 1000));
       setSecondsLeft(rem);
     };
     tick();
     const timer = setInterval(tick, 200);
     return () => clearInterval(timer);
-  }, [state.phase, state.roundEndsAt, state.durationSec]);
+  }, [isHost, state.phase, state.roundEndsAt, state.durationSec]);
 
   // Host auto-completes round when timer reaches 0
   useEffect(() => {
@@ -232,16 +268,16 @@ export function WordGameModule({
   const handleHostEndRound = () => {
     if (!isHost) return;
     broadcastState({
-      ...state,
+      ...stateRef.current,
       phase: 'round_complete',
     });
   };
 
   const handleHostResetLobby = () => {
     if (!isHost) return;
-    const def = WORD_GAME_SUB_MODES[state.subMode];
+    const def = WORD_GAME_SUB_MODES[stateRef.current.subMode];
     broadcastState({
-      ...state,
+      ...stateRef.current,
       phase: 'lobby',
       durationSec: def.durationSec,
       roundStartedAt: null,
@@ -252,7 +288,8 @@ export function WordGameModule({
 
   const handleAnagramWordFound = (word: string, points: number) => {
     if (!currentUserId) return;
-    const prevEntry = state.scores[currentUserId] || {
+    const curScores = stateRef.current.scores;
+    const prevEntry = curScores[currentUserId] || {
       userId: currentUserId,
       displayName: currentDisplayName,
       score: 0,
@@ -268,13 +305,15 @@ export function WordGameModule({
       wordsFound: [...existingWords, word],
     };
 
-    setState((prev) => ({
-      ...prev,
+    const nextState: WordGameLiveState = {
+      ...stateRef.current,
       scores: {
-        ...prev.scores,
+        ...curScores,
         [currentUserId]: updatedEntry,
       },
-    }));
+    };
+    stateRef.current = nextState;
+    setState(nextState);
 
     channelRef.current?.send({
       type: 'broadcast',
@@ -292,13 +331,15 @@ export function WordGameModule({
       solvedAtMs: elapsedMs,
     };
 
-    setState((prev) => ({
-      ...prev,
+    const nextState: WordGameLiveState = {
+      ...stateRef.current,
       scores: {
-        ...prev.scores,
+        ...stateRef.current.scores,
         [currentUserId]: updatedEntry,
       },
-    }));
+    };
+    stateRef.current = nextState;
+    setState(nextState);
 
     channelRef.current?.send({
       type: 'broadcast',
@@ -318,6 +359,7 @@ export function WordGameModule({
         state={state}
         currentUserId={currentUserId}
         secondsLeft={secondsLeft}
+        clockOffsetMs={clockOffsetMs}
         onAnagramWordFound={handleAnagramWordFound}
         onVowelPhraseSolved={handleVowelPhraseSolved}
       />

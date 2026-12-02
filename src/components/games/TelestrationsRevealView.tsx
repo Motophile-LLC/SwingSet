@@ -122,7 +122,7 @@ export function TelestrationsRevealView({
     awardType: TelestrationsAwardType
   ) => {
     try {
-      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     } catch {
       // Safe no-op without haptics
     }
@@ -204,7 +204,7 @@ export function TelestrationsRevealView({
     });
 
     return Array.from(scores.values()).sort((a, b) => b.points - a.points);
-  }, [awardSummary, session.scoring_mode, session.player_roster, session.chain_matches, sortedChains]);
+  }, [awardSummary, entries, session.scoring_mode, session.player_roster, session.chain_matches, sortedChains]);
 
   // ==========================================
   // COMPLETED STATE: AWARDS PODIUM + GALLERY
@@ -230,7 +230,7 @@ export function TelestrationsRevealView({
           <Text style={s.title}>Telestrations Wrap-Up</Text>
 
           <View style={s.awardsStack}>
-            {awardSummary.map(({ meta, topCount, primaryEntry }) => (
+            {awardSummary.map(({ meta, topCount, winningEntries, primaryEntry }) => (
               <View
                 key={meta.id}
                 style={[s.awardCard, { borderColor: meta.accent }]}
@@ -250,7 +250,12 @@ export function TelestrationsRevealView({
                 {primaryEntry && topCount > 0 ? (
                   <View style={s.awardBody}>
                     <Text style={s.awardWinnerName}>
-                      By {getPlayerName(primaryEntry.author_user_id)}
+                      By{' '}
+                      {Array.from(
+                        new Set(
+                          winningEntries.map((e) => getPlayerName(e.author_user_id))
+                        )
+                      ).join(' & ')}
                     </Text>
                     {primaryEntry.entry_type === 'draw' ? (
                       <NormalizedDrawingCanvas

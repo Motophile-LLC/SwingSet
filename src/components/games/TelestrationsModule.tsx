@@ -218,6 +218,13 @@ export function TelestrationsModule({
     }
   }, [isLifestyleEvent, deckId]);
 
+  // Re-filter bundled prompts immediately if lifestyle classification changes
+  useEffect(() => {
+    setPromptBank(
+      TELESTRATIONS_PROMPTS.filter((p) => isLifestyleEvent || !p.isLifestyleOnly)
+    );
+  }, [isLifestyleEvent]);
+
   // Load cloud prompt bank if migration 017 is applied
   useEffect(() => {
     let cancelled = false;
@@ -248,7 +255,7 @@ export function TelestrationsModule({
     };
   }, [isLifestyleEvent]);
 
-  // Hydrate latest session for this event on mount (handles reloads & late joiners)
+  // Hydrate latest active/reveal session for this event on mount (handles reloads & late joiners)
   useEffect(() => {
     if (!eventId) return;
     let cancelled = false;
@@ -264,7 +271,7 @@ export function TelestrationsModule({
           .maybeSingle();
 
         if (cancelled || error || !latestSession) return;
-        if (latestSession.status === 'lobby') return;
+        if (latestSession.status === 'lobby' || latestSession.status === 'completed') return;
         // Do not overwrite an already active local session from Broadcast
         if (sessionRef.current && sessionRef.current.id !== latestSession.id) {
           return;
@@ -286,11 +293,15 @@ export function TelestrationsModule({
             .eq('session_id', latestSession.id),
         ]);
 
-        if (cancelled) return;
-        setSession(latestSession as TelestrationsSession);
-        setChains((chainsRes.data || []) as TelestrationsChain[]);
-        setEntries((entriesRes.data || []) as TelestrationsEntry[]);
-        setReactions((reactionsRes.data || []) as TelestrationsReaction[]);
+        if (cancelled || sessionRef.current) return;
+        sessionRef.current = latestSession as TelestrationsSession;
+        chainsRef.current = (chainsRes.data || []) as TelestrationsChain[];
+        entriesRef.current = (entriesRes.data || []) as TelestrationsEntry[];
+        reactionsRef.current = (reactionsRes.data || []) as TelestrationsReaction[];
+        setSession(sessionRef.current);
+        setChains(chainsRef.current);
+        setEntries(entriesRef.current);
+        setReactions(reactionsRef.current);
       } catch {
         // Safe non-blocking hydration
       }
@@ -405,36 +416,36 @@ export function TelestrationsModule({
     timerPreset,
   ]);
 
-  // Merge helper for entries (dedupes by chain_id + step_number)
+  // Merge helper for entries (dedupes by chain_id + step_number and keeps entriesRef synced immediately)
   const upsertLocalEntry = useCallback((entry: TelestrationsEntry) => {
-    setEntries((prev) => {
-      const idx = prev.findIndex(
-        (e) =>
-          e.chain_id === entry.chain_id &&
-          e.step_number === entry.step_number
-      );
-      if (idx >= 0) {
-        const next = [...prev];
-        next[idx] = entry;
-        return next;
-      }
-      return [...prev, entry];
-    });
+    const prev = entriesRef.current;
+    const idx = prev.findIndex(
+      (e) =>
+        e.chain_id === entry.chain_id &&
+        e.step_number === entry.step_number
+    );
+    const next =
+      idx >= 0
+        ? prev.map((e, i) => (i === idx ? entry : e))
+        : [...prev, entry];
+    entriesRef.current = next;
+    setEntries(next);
   }, []);
 
   const applyLocalReactionToggle = useCallback(
     (action: 'add' | 'remove', reaction: TelestrationsReaction) => {
-      setReactions((prev) => {
-        if (action === 'add') {
-          const exists = prev.some(
-            (r) =>
-              r.entry_id === reaction.entry_id &&
-              r.voter_user_id === reaction.voter_user_id &&
-              r.award_type === reaction.award_type
-          );
-          return exists ? prev : [...prev, reaction];
-        }
-        return prev.filter(
+      const prev = reactionsRef.current;
+      let next: TelestrationsReaction[];
+      if (action === 'add') {
+        const exists = prev.some(
+          (r) =>
+            r.entry_id === reaction.entry_id &&
+            r.voter_user_id === reaction.voter_user_id &&
+            r.award_type === reaction.award_type
+        );
+        next = exists ? prev : [...prev, reaction];
+      } else {
+        next = prev.filter(
           (r) =>
             !(
               r.entry_id === reaction.entry_id &&
@@ -442,7 +453,9 @@ export function TelestrationsModule({
               r.award_type === reaction.award_type
             )
         );
-      });
+      }
+      reactionsRef.current = next;
+      setReactions(next);
     },
     []
   );
@@ -527,7 +540,7 @@ export function TelestrationsModule({
     setEntries(filledEntries);
     playPass(true);
     try {
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     } catch {
       // Safe no-op
     }
@@ -578,16 +591,23 @@ export function TelestrationsModule({
     return () => clearTimeout(timer);
   }, [advanceCurrentStep, entries, isHost, session]);
 
-  // Countdown tick for Host Moderator dashboard & optional final-5s chime
+  // Countdown tick for Pure Host Moderator dashboard & optional final-5s chime
   useEffect(() => {
     if (!session || session.status !== 'active_step' || !session.step_deadline) {
       lastWarningTickSecRef.current = null;
       return;
     }
-    setModNowMs(Date.now());
+    const isPureHostModerator = Boolean(
+      isHost && !(currentUserId && session.player_order.includes(currentUserId))
+    );
+    if (isPureHostModerator) {
+      setModNowMs(Date.now());
+    }
     const timer = setInterval(() => {
       const now = Date.now();
-      setModNowMs(now);
+      if (isPureHostModerator) {
+        setModNowMs(now);
+      }
       const deadlineMs = new Date(session.step_deadline!).getTime();
       const remSec = Math.ceil((deadlineMs - now) / 1000);
       if (remSec >= 1 && remSec <= 5 && lastWarningTickSecRef.current !== remSec) {
@@ -596,7 +616,7 @@ export function TelestrationsModule({
       }
     }, 300);
     return () => clearInterval(timer);
-  }, [playTick, session?.id, session?.status, session?.step_deadline]);
+  }, [currentUserId, isHost, playTick, session?.id, session?.player_order, session?.status, session?.step_deadline]);
 
   // Keep refs for latest handlers used inside Realtime subscription
   const realtimeHandlersRef = useRef({

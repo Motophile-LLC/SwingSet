@@ -135,9 +135,9 @@ export async function syncMonthlyTriviaFeedIfNeeded(
     }
 
     const feedUrl = process.env.EXPO_PUBLIC_TRIVIA_FEED_URL;
-    await AsyncStorage.setItem(STORAGE_LAST_REFRESH_KEY, String(Date.now()));
 
     if (!feedUrl) {
+      await AsyncStorage.setItem(STORAGE_LAST_REFRESH_KEY, String(Date.now()));
       return { refreshed: true, count: cached.length, questions: cached };
     }
 
@@ -176,6 +176,7 @@ export async function syncMonthlyTriviaFeedIfNeeded(
       }));
 
     await AsyncStorage.setItem(STORAGE_FEED_CACHE_KEY, JSON.stringify(normalized));
+    await AsyncStorage.setItem(STORAGE_LAST_REFRESH_KEY, String(Date.now()));
     return { refreshed: true, count: normalized.length, questions: normalized };
   } catch {
     const fallback = await getCachedMonthlyFeedQuestions();

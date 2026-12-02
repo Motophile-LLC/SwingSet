@@ -84,6 +84,11 @@ export function useBumpDetector({
     return () => {
       subscription.remove();
       prevSampleRef.current = null;
+      try {
+        Accelerometer.setUpdateInterval(100);
+      } catch {
+        // Ignore cleanup reset failure
+      }
     };
   }, [enabled, isAvailable, thresholdG, cooldownMs]);
 

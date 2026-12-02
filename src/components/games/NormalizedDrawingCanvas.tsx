@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   PanResponder,
+  Platform,
   StyleProp,
   StyleSheet,
   Text,
@@ -30,6 +31,7 @@ export const BRUSH_PRESETS = [
 
 const MIN_POINT_DISTANCE = 0.004;
 const MAX_STROKES = 300;
+const MAX_POINTS_PER_STROKE = 250;
 const REPLAY_DURATION_MS = 1400;
 const REPLAY_TICK_MS = 30;
 
@@ -115,12 +117,36 @@ export function NormalizedDrawingCanvas({
   onDrawingActiveChangeRef.current = onDrawingActiveChange;
   const currentStrokeRef = useRef<DrawingPoint[] | null>(null);
 
-  // Always unlock parent ScrollView if canvas unmounts or becomes non-editable mid-stroke
+  const commitActiveStroke = useRef(() => {
+    const active = currentStrokeRef.current;
+    currentStrokeRef.current = null;
+    setCurrentStroke(null);
+    onDrawingActiveChangeRef.current?.(false);
+
+    if (!active || active.length === 0) return;
+    const prev = strokesRef.current;
+    if (prev.length >= MAX_STROKES) return;
+
+    const nextStroke: DrawingStroke = {
+      color: colorRef.current,
+      strokeWidth: strokeWidthRef.current,
+      points: active,
+    };
+    const nextList = [...prev, nextStroke];
+    strokesRef.current = nextList;
+    onStrokesChangeRef.current?.(nextList);
+  });
+
+  // Flush any active in-progress stroke when canvas becomes non-editable (e.g. timer expired)
   useEffect(() => {
     if (!editable) {
-      currentStrokeRef.current = null;
-      setCurrentStroke(null);
-      onDrawingActiveChangeRef.current?.(false);
+      if (currentStrokeRef.current && currentStrokeRef.current.length > 0) {
+        commitActiveStroke.current();
+      } else {
+        currentStrokeRef.current = null;
+        setCurrentStroke(null);
+        onDrawingActiveChangeRef.current?.(false);
+      }
     }
   }, [editable]);
 
@@ -132,7 +158,7 @@ export function NormalizedDrawingCanvas({
 
   // Animated stroke-by-stroke playback for Reveal mode
   const totalPoints = useMemo(() => {
-    return strokes.reduce((acc, s) => acc + (s.points?.length || 0), 0);
+    return strokes.reduce((acc, st) => acc + (st.points?.length || 0), 0);
   }, [strokes]);
 
   useEffect(() => {
@@ -159,24 +185,6 @@ export function NormalizedDrawingCanvas({
     return () => clearInterval(timer);
   }, [animatedReplay, editable, totalPoints, replayKey]);
 
-  const commitActiveStroke = useRef(() => {
-    const active = currentStrokeRef.current;
-    currentStrokeRef.current = null;
-    setCurrentStroke(null);
-    onDrawingActiveChangeRef.current?.(false);
-
-    if (!active || active.length === 0) return;
-    const prev = strokesRef.current;
-    if (prev.length >= MAX_STROKES) return;
-
-    const nextStroke: DrawingStroke = {
-      color: colorRef.current,
-      strokeWidth: strokeWidthRef.current,
-      points: active,
-    };
-    onStrokesChangeRef.current?.([...prev, nextStroke]);
-  });
-
   const panResponder = useMemo(
     () =>
       PanResponder.create({
@@ -201,8 +209,12 @@ export function NormalizedDrawingCanvas({
         },
         onPanResponderMove: (evt) => {
           if (!editableRef.current || !currentStrokeRef.current) return;
+          if (evt.nativeEvent.touches && evt.nativeEvent.touches.length > 1) return;
           const { width, height } = layoutRef.current;
           if (width <= 0 || height <= 0) return;
+
+          const arr = currentStrokeRef.current;
+          if (arr.length >= MAX_POINTS_PER_STROKE) return;
 
           const { locationX, locationY } = evt.nativeEvent;
           const nextPt: DrawingPoint = {
@@ -210,7 +222,6 @@ export function NormalizedDrawingCanvas({
             y: round4(clamp01(locationY / height)),
           };
 
-          const arr = currentStrokeRef.current;
           const prevPt = arr[arr.length - 1];
           const dx = nextPt.x - prevPt.x;
           const dy = nextPt.y - prevPt.y;
@@ -258,13 +269,29 @@ export function NormalizedDrawingCanvas({
     return result;
   }, [animatedReplay, editable, replayVisiblePoints, strokes]);
 
+  // Cache committed SVG path strings so live finger movement doesn't recompute older strokes
+  const committedSvgPaths = useMemo(() => {
+    if (layout.width <= 0 || layout.height <= 0) return [];
+    return displayedStrokes
+      .map((stroke) => ({
+        d: pointsToSvgPath(stroke.points, layout.width, layout.height),
+        color: stroke.color,
+        strokeWidth: stroke.strokeWidth,
+      }))
+      .filter((item) => Boolean(item.d));
+  }, [displayedStrokes, layout.width, layout.height]);
+
   const widthScale = layout.width > 0 ? layout.width / 360 : 1;
   const isEmptyReadonly =
     !editable && strokes.length === 0 && (!currentStroke || currentStroke.length === 0);
 
   return (
     <View
-      style={[s.canvasBox, style]}
+      style={[
+        s.canvasBox,
+        Platform.OS === 'web' ? ({ touchAction: 'none' } as any) : null,
+        style,
+      ]}
       onLayout={(e) => {
         const { width, height } = e.nativeEvent.layout;
         if (width !== layout.width || height !== layout.height) {
@@ -282,25 +309,17 @@ export function NormalizedDrawingCanvas({
       {layout.width > 0 && layout.height > 0 ? (
         <View pointerEvents="none" style={StyleSheet.absoluteFill}>
           <Svg width={layout.width} height={layout.height}>
-            {displayedStrokes.map((stroke, idx) => {
-              const d = pointsToSvgPath(
-                stroke.points,
-                layout.width,
-                layout.height
-              );
-              if (!d) return null;
-              return (
-                <Path
-                  key={`stroke-${idx}`}
-                  d={d}
-                  stroke={stroke.color}
-                  strokeWidth={Math.max(1.5, stroke.strokeWidth * widthScale)}
-                  fill="none"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              );
-            })}
+            {committedSvgPaths.map((item, idx) => (
+              <Path
+                key={`stroke-${idx}`}
+                d={item.d}
+                stroke={item.color}
+                strokeWidth={Math.max(1.5, item.strokeWidth * widthScale)}
+                fill="none"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            ))}
             {currentStroke && currentStroke.length > 0 ? (
               <Path
                 d={pointsToSvgPath(currentStroke, layout.width, layout.height)}

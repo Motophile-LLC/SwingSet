@@ -5,8 +5,6 @@ import {
   CatalystGameConfig,
   EventAttendee,
   GenderType,
-  GameSkinId,
-  InterestedInType,
   LiveRoundBroadcast,
   PlayerRoundAssignment,
   VerificationMethod,
@@ -69,49 +67,82 @@ export class CatalystGameEngine {
   private supabase: SupabaseClient;
   private channel: RealtimeChannel | null = null;
   private state: LiveRoundBroadcast | null = null;
+  private isHost = false;
+  private pausedAt: number | null = null;
+  private remainingPhaseMs: number | null = null;
+  private currentMingleDurationSec = 180;
   private antiStallInterval: ReturnType<typeof setInterval> | null = null;
   private phaseTimer: ReturnType<typeof setTimeout> | null = null;
-  private onStateUpdate?: (state: LiveRoundBroadcast) => void;
+  private onStateUpdate?: (state: LiveRoundBroadcast | null) => void;
+  private onRoundEnded?: (blockId: string) => void;
 
-  constructor(supabase: SupabaseClient, onStateUpdate?: (state: LiveRoundBroadcast) => void) {
+  constructor(
+    supabase: SupabaseClient,
+    onStateUpdate?: (state: LiveRoundBroadcast | null) => void,
+    onRoundEnded?: (blockId: string) => void
+  ) {
     this.supabase = supabase;
     this.onStateUpdate = onStateUpdate;
+    this.onRoundEnded = onRoundEnded;
   }
 
   /**
    * Subscribe to the event's live Realtime Broadcast channel (used by both Hosts & Attendees)
    */
-  public connectToEventChannel(eventId: string): RealtimeChannel {
+  public connectToEventChannel(eventId: string, isHost = false): RealtimeChannel {
+    this.isHost = isHost;
     if (this.channel) {
       this.supabase.removeChannel(this.channel);
     }
 
     this.channel = this.supabase.channel(`ludivic:event:${eventId}`, {
       config: {
-        broadcast: { self: true, ack: true },
+        broadcast: { self: false, ack: true },
       },
     });
 
     this.channel
       .on('broadcast', { event: 'round_state' }, ({ payload }) => {
+        if (this.isHost) return;
         this.state = payload as LiveRoundBroadcast;
         this.onStateUpdate?.(this.state);
       })
+      .on('broadcast', { event: 'round_ended' }, () => {
+        if (this.isHost) return;
+        this.state = null;
+        this.onStateUpdate?.(null);
+      })
       .on('broadcast', { event: 'tap_attempt' }, async ({ payload }) => {
-        // Host device acts as authoritative arbiter to avoid race conditions
+        // Host device acts as sole authoritative arbiter
+        if (!this.isHost) return;
         await this.processTapAttempt(
           payload.initiatorId,
           payload.targetId,
           payload.method as VerificationMethod
         );
       })
-      .subscribe();
+      .on('broadcast', { event: 'request_round_sync' }, async () => {
+        if (this.isHost && this.state) {
+          await this.broadcastState();
+        }
+      })
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED' && !this.isHost) {
+          this.channel?.send({
+            type: 'broadcast',
+            event: 'request_round_sync',
+            payload: {},
+          });
+        }
+      });
 
     return this.channel;
   }
 
   public disconnect(): void {
     this.clearTimers();
+    this.pausedAt = null;
+    this.remainingPhaseMs = null;
     if (this.channel) {
       this.supabase.removeChannel(this.channel);
       this.channel = null;
@@ -133,6 +164,9 @@ export class CatalystGameEngine {
     config: CatalystGameConfig;
   }): Promise<LiveRoundBroadcast> {
     this.clearTimers();
+    this.pausedAt = null;
+    this.remainingPhaseMs = null;
+    this.currentMingleDurationSec = params.config.mingle_duration_sec ?? 180;
 
     const skin = pickSkin(params.config.skin_id);
     const activePlayers = params.attendees.filter((a) =>
@@ -142,13 +176,8 @@ export class CatalystGameEngine {
       (a) => !a.is_removed && a.is_checked_in && !isAttendeeTargeted(a, params.targetBucket)
     );
 
-    // Shuffle active players
     const shuffled = [...activePlayers].sort(() => Math.random() - 0.5);
 
-    // Crowd scaling:
-    // - 2 players: 0 Catalysts, 1 guaranteed complementary Hunter pair so they match each other
-    // - 3 players: 1 Catalyst + 1 complementary Hunter pair
-    // - 4+ players: 1 Catalyst per ~8 players + complete complementary Hunter pairs
     const catalystCount =
       shuffled.length <= 2 ? 0 : shuffled.length === 3 ? 1 : Math.max(1, Math.floor(shuffled.length / 8));
 
@@ -170,19 +199,32 @@ export class CatalystGameEngine {
     const hunters = shuffled.slice(catalystCount);
     const assignedHunterTokens: typeof skin.hunterTokens = [];
 
-    // Assign hunters in guaranteed complementary pairs (0<->1, 2<->3, ...)
+    // Assign hunters in complementary pairs; if odd count >= 3, give final hunter an already-present pair's token
     hunters.forEach((player, hIdx) => {
-      const pairGroup = Math.floor(hIdx / 2) % Math.max(1, Math.floor(skin.hunterTokens.length / 2));
-      const isSecondInPair = hIdx % 2 === 1;
-      const baseToken = skin.hunterTokens[pairGroup * 2] || skin.hunterTokens[0];
-      const partnerToken =
-        skin.hunterTokens.find((t) => t.id === baseToken.matchesWithId) ||
-        skin.hunterTokens[pairGroup * 2 + 1] ||
-        skin.hunterTokens[1] ||
-        baseToken;
+      const isOddTrailing = hunters.length >= 3 && hunters.length % 2 === 1 && hIdx === hunters.length - 1;
+      let assignedToken: (typeof skin.hunterTokens)[number];
+      let matchToken: (typeof skin.hunterTokens)[number];
 
-      const assignedToken = isSecondInPair ? partnerToken : baseToken;
-      const matchToken = isSecondInPair ? baseToken : partnerToken;
+      if (isOddTrailing) {
+        assignedToken = skin.hunterTokens[0];
+        matchToken =
+          skin.hunterTokens.find((t) => t.id === assignedToken.matchesWithId) ||
+          skin.hunterTokens[1] ||
+          assignedToken;
+      } else {
+        const pairGroup = Math.floor(hIdx / 2) % Math.max(1, Math.floor(skin.hunterTokens.length / 2));
+        const isSecondInPair = hIdx % 2 === 1;
+        const baseToken = skin.hunterTokens[pairGroup * 2] || skin.hunterTokens[0];
+        const partnerToken =
+          skin.hunterTokens.find((t) => t.id === baseToken.matchesWithId) ||
+          skin.hunterTokens[pairGroup * 2 + 1] ||
+          skin.hunterTokens[1] ||
+          baseToken;
+
+        assignedToken = isSecondInPair ? partnerToken : baseToken;
+        matchToken = isSecondInPair ? baseToken : partnerToken;
+      }
+
       assignedHunterTokens.push(assignedToken);
 
       assignments[player.id] = {
@@ -248,9 +290,41 @@ export class CatalystGameEngine {
 
     this.state = roundState;
     await this.broadcastState();
-    this.startHostTimers(params.config.mingle_duration_sec ?? 180);
+    this.startHostTimers(this.currentMingleDurationSec);
 
     return roundState;
+  }
+
+  /**
+   * HOST ACTION: Cleanly end the current round, stop timers, and notify all phones
+   */
+  public async endRound(markDbEnded = false): Promise<void> {
+    const finishedBlockId = this.state?.block_id;
+    this.clearTimers();
+    this.pausedAt = null;
+    this.remainingPhaseMs = null;
+    this.state = null;
+    this.onStateUpdate?.(null);
+
+    if (this.channel) {
+      await this.channel.send({
+        type: 'broadcast',
+        event: 'round_ended',
+        payload: { blockId: finishedBlockId },
+      });
+    }
+
+    if (markDbEnded && this.isHost && finishedBlockId) {
+      try {
+        await this.supabase
+          .from('timeline_blocks')
+          .update({ state: 'ended' })
+          .eq('id', finishedBlockId);
+        this.onRoundEnded?.(finishedBlockId);
+      } catch {
+        // Non-blocking DB status sync
+      }
+    }
   }
 
   /**
@@ -261,6 +335,10 @@ export class CatalystGameEngine {
     targetId: string,
     method: VerificationMethod
   ): Promise<void> {
+    if (this.isHost) {
+      await this.processTapAttempt(initiatorId, targetId, method);
+      return;
+    }
     if (!this.channel) return;
     await this.channel.send({
       type: 'broadcast',
@@ -275,8 +353,7 @@ export class CatalystGameEngine {
   public async processTapAttempt(
     initiatorId: string,
     targetId: string,
-    method: VerificationMethod,
-    nearbyBleMap?: Record<string, string[]>
+    method: VerificationMethod
   ): Promise<boolean> {
     if (!this.state || this.state.phase !== 'scramble' || this.state.is_paused) {
       return false;
@@ -305,9 +382,15 @@ export class CatalystGameEngine {
         }
       });
 
-      // Swap roles
-      const nextTargetToken =
-        skin.hunterTokens[Math.floor(Math.random() * skin.hunterTokens.length)];
+      // Pick next target token from remaining active non-catalyst hunters
+      const remainingHunters = Object.values(this.state.assignments).filter(
+        (p) => !p.is_catalyst && p.attendee_id !== targetId && p.role_label !== 'LOUNGE BREAK'
+      );
+      const liveTokenPool = remainingHunters
+        .map((h) => skin.hunterTokens.find((t) => t.label === h.role_label))
+        .filter((t): t is (typeof skin.hunterTokens)[number] => Boolean(t));
+      const targetPool = liveTokenPool.length > 0 ? liveTokenPool : skin.hunterTokens;
+      const nextTargetToken = targetPool[Math.floor(Math.random() * targetPool.length)];
 
       target.is_catalyst = true;
       target.role_label = skin.catalystRole.label;
@@ -379,7 +462,6 @@ export class CatalystGameEngine {
       (p) => !p.is_catalyst && p.paired_with_ids.length === 0
     );
 
-    // Sort unpaired players using BLE proximity hints if available
     const remaining = [...unpaired];
     if (bleProximityPairs && bleProximityPairs.length > 0) {
       for (const [idA, idB] of bleProximityPairs) {
@@ -402,7 +484,6 @@ export class CatalystGameEngine {
       }
     }
 
-    // Pair remaining sequentially; if an odd 1 player remains, merge into an existing pair as a Trio
     while (remaining.length >= 2) {
       const pA = remaining.shift()!;
       const pB = remaining.shift()!;
@@ -424,7 +505,9 @@ export class CatalystGameEngine {
       if (existingPairMember) {
         const partnerId = existingPairMember.paired_with_ids[0];
         const partner = this.state.assignments[partnerId];
-        oddSolo.paired_with_ids = [existingPairMember.attendee_id, partnerId];
+        oddSolo.paired_with_ids = partnerId
+          ? [existingPairMember.attendee_id, partnerId]
+          : [existingPairMember.attendee_id];
         existingPairMember.paired_with_ids.push(oddSolo.attendee_id);
         if (partner) partner.paired_with_ids.push(oddSolo.attendee_id);
 
@@ -434,6 +517,14 @@ export class CatalystGameEngine {
           `Trio Mingle Match in ${skin.name}`,
           'ble_auto_pair'
         );
+        if (partnerId) {
+          await this.recordTapToDatabase(
+            oddSolo.attendee_id,
+            partnerId,
+            `Trio Mingle Match in ${skin.name}`,
+            'ble_auto_pair'
+          );
+        }
       }
     }
 
@@ -460,22 +551,75 @@ export class CatalystGameEngine {
     this.state.phase_started_at = now;
     this.state.phase_ends_at = now + Math.max(0, mingleDurationSec) * 1000;
 
+    if (mingleDurationSec > 0) {
+      this.phaseTimer = setTimeout(() => {
+        void this.endRound(true);
+      }, Math.max(1000, mingleDurationSec * 1000));
+    }
+
     await this.broadcastState();
   }
 
   /**
-   * HOST LIVE CONTROLS: Extend Mingle (+1 min) or End Early
+   * HOST LIVE CONTROLS: Extend Mingle (+1 min) or Toggle Pause
    */
   public async extendMingle(extraSeconds = 60): Promise<void> {
     if (!this.state || this.state.phase !== 'mingle') return;
-    this.state.phase_ends_at += extraSeconds * 1000;
+    this.state.phase_ends_at = Math.max(Date.now(), this.state.phase_ends_at) + extraSeconds * 1000;
+
+    if (this.state.is_paused) {
+      this.remainingPhaseMs = (this.remainingPhaseMs ?? 0) + extraSeconds * 1000;
+    } else {
+      if (this.phaseTimer) {
+        clearTimeout(this.phaseTimer);
+        this.phaseTimer = null;
+      }
+      this.phaseTimer = setTimeout(() => {
+        void this.endRound(true);
+      }, Math.max(1000, this.state.phase_ends_at - Date.now()));
+    }
+
     await this.broadcastState();
   }
 
   public async togglePause(paused: boolean): Promise<void> {
     if (!this.state) return;
-    this.state.is_paused = paused;
-    await this.broadcastState();
+
+    if (paused && !this.state.is_paused) {
+      this.clearTimers();
+      this.pausedAt = Date.now();
+      this.remainingPhaseMs = Math.max(1000, this.state.phase_ends_at - Date.now());
+      this.state.is_paused = true;
+      await this.broadcastState();
+      return;
+    }
+
+    if (!paused && this.state.is_paused) {
+      const now = Date.now();
+      const pauseDelta = this.pausedAt ? Math.max(0, now - this.pausedAt) : 0;
+      const remMs = this.remainingPhaseMs ?? 15000;
+
+      this.state.phase_ends_at = now + remMs;
+      Object.values(this.state.assignments).forEach((a) => {
+        if (a.is_catalyst && a.last_catalyst_received_at) {
+          a.last_catalyst_received_at += pauseDelta;
+        }
+      });
+
+      this.pausedAt = null;
+      this.remainingPhaseMs = null;
+      this.state.is_paused = false;
+
+      if (this.state.phase === 'scramble') {
+        this.startHostTimers(this.currentMingleDurationSec);
+      } else if (this.state.phase === 'mingle') {
+        this.phaseTimer = setTimeout(() => {
+          void this.endRound(true);
+        }, Math.max(1000, this.state.phase_ends_at - Date.now()));
+      }
+
+      await this.broadcastState();
+    }
   }
 
   private startHostTimers(mingleDurationSec: number): void {
@@ -500,7 +644,6 @@ export class CatalystGameEngine {
         const stalled = stalledCatalysts[0];
         const randomHunter =
           availableHunters[Math.floor(Math.random() * availableHunters.length)];
-        // Force matching target label so transfer succeeds cleanly
         stalled.target_label = randomHunter.role_label;
         await this.processTapAttempt(stalled.attendee_id, randomHunter.attendee_id, 'ble_auto_pair');
       }
@@ -525,7 +668,11 @@ export class CatalystGameEngine {
   }
 
   private async broadcastState(): Promise<void> {
-    if (!this.channel || !this.state) return;
+    if (!this.state) return;
+    if (this.isHost) {
+      this.onStateUpdate?.({ ...this.state });
+    }
+    if (!this.channel) return;
     await this.channel.send({
       type: 'broadcast',
       event: 'round_state',
@@ -540,10 +687,9 @@ export class CatalystGameEngine {
     method: VerificationMethod
   ): Promise<void> {
     if (!this.state) return;
-    // Always order UUIDs deterministically to satisfy unique(event_id, block_id, attendee_a_id, attendee_b_id)
     const [attendee_a_id, attendee_b_id] = id1 < id2 ? [id1, id2] : [id2, id1];
 
-    await this.supabase.from('event_taps').upsert(
+    const { error } = await this.supabase.from('event_taps').upsert(
       {
         event_id: this.state.event_id,
         block_id: this.state.block_id,
@@ -554,5 +700,8 @@ export class CatalystGameEngine {
       },
       { onConflict: 'event_id,block_id,attendee_a_id,attendee_b_id' }
     );
+    if (error) {
+      console.warn('recordTapToDatabase error:', error.message);
+    }
   }
 }

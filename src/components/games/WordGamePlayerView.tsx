@@ -32,6 +32,7 @@ interface WordGamePlayerViewProps {
   state: WordGameLiveState;
   currentUserId: string | null;
   secondsLeft: number;
+  clockOffsetMs?: number;
   onAnagramWordFound: (word: string, points: number) => void;
   onVowelPhraseSolved: (points: number, elapsedMs: number) => void;
 }
@@ -40,6 +41,7 @@ export function WordGamePlayerView({
   state,
   currentUserId,
   secondsLeft,
+  clockOffsetMs = 0,
   onAnagramWordFound,
   onVowelPhraseSolved,
 }: WordGamePlayerViewProps) {
@@ -177,7 +179,7 @@ export function WordGamePlayerView({
     const target = state.vowelPrompt.phrase.trim().replace(/\s+/g, ' ').toUpperCase();
     if (normalizedGuess === target) {
       const elapsedMs = state.roundStartedAt
-        ? Math.max(0, Date.now() - state.roundStartedAt)
+        ? Math.max(0, Date.now() + clockOffsetMs - state.roundStartedAt)
         : 0;
       const speedBonus = Math.round((secondsLeft / Math.max(1, state.durationSec)) * 150);
       const pts = 100 + speedBonus;
@@ -351,10 +353,18 @@ export function WordGamePlayerView({
             <Text style={s.secondaryBtnText}>Shuffle</Text>
           </TouchableOpacity>
           <TouchableOpacity
+            style={[s.secondaryBtn, selectedIndices.length === 0 && { opacity: 0.45 }]}
+            disabled={selectedIndices.length === 0}
+            onPress={() => setSelectedIndices((prev) => prev.slice(0, -1))}
+          >
+            <Delete size={15} color={Colors.text.primary} />
+            <Text style={s.secondaryBtnText}>Back</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
             style={s.secondaryBtn}
             onPress={() => setSelectedIndices([])}
           >
-            <Delete size={15} color={Colors.text.primary} />
+            <RotateCcw size={15} color={Colors.text.primary} />
             <Text style={s.secondaryBtnText}>Clear</Text>
           </TouchableOpacity>
           <TouchableOpacity
@@ -392,7 +402,7 @@ export function WordGamePlayerView({
   if (state.subMode === 'WORD_VOWEL_REVEAL' && state.vowelPrompt) {
     const durationMs = (state.durationSec || 30) * 1000;
     const elapsedMs = state.roundStartedAt
-      ? Math.max(0, Date.now() - state.roundStartedAt)
+      ? Math.max(0, Date.now() + clockOffsetMs - state.roundStartedAt)
       : 0;
     const displayChars = buildProgressiveVowelDisplay(
       state.vowelPrompt.phrase,
@@ -475,18 +485,18 @@ export function WordGamePlayerView({
         ) : (
           <View style={s.guessBox}>
             <TextInput
-              style={[s.guessInput, isCooldownActive && s.guessInputDisabled]}
+              style={s.guessInput}
               value={guessInput}
               onChangeText={setGuessInput}
               placeholder={
                 isCooldownActive
-                  ? `Cooldown (${cooldownLeftSec}s)...`
+                  ? `Wait ${cooldownLeftSec}s to submit...`
                   : 'Type the full phrase...'
               }
               placeholderTextColor={Colors.text.muted}
               autoCapitalize="characters"
               autoCorrect={false}
-              editable={!isCooldownActive && secondsLeft > 0}
+              editable={secondsLeft > 0}
               onSubmitEditing={handleSubmitVowelGuess}
               returnKeyType="send"
             />

@@ -1,5 +1,7 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Alert,
+  Platform,
   View,
   Text,
   TouchableOpacity,
@@ -75,6 +77,20 @@ interface TriviaLiveState {
   teamSuggestions: Record<string, Record<string, TeamMemberPick>>;
   // Final locked answer keyed by teamId (in teams mode) or userId (in solo mode)
   lockedAnswers: Record<string, { optionIndex: number; label: string }>;
+  sentAtMs?: number;
+}
+
+type TriviaTeamActionPayload =
+  | { action: 'create'; userId: string; displayName: string; teamName: string }
+  | { action: 'join'; userId: string; displayName: string; teamId: string };
+
+interface TriviaAnswerPayload {
+  mode: 'solo' | 'suggest' | 'captain_lock';
+  userId: string;
+  displayName: string;
+  teamId?: string;
+  optionIndex: number;
+  questionId?: string;
 }
 
 interface TriviaModuleProps {
@@ -132,6 +148,9 @@ export function TriviaModule({
   const [secondsLeft, setSecondsLeft] = useState<number>(30);
 
   const channelRef = useRef<any>(null);
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const clockOffsetMsRef = useRef(0);
 
   const isRoundActive = state.phase === 'question' || state.phase === 'revealed';
 
@@ -145,48 +164,141 @@ export function TriviaModule({
     };
   }, [onRoundActiveChange]);
 
-  // Synced countdown computed from broadcast questionEndsAt timestamp
+  // Synced countdown computed from broadcast questionEndsAt timestamp + clock offset
   useEffect(() => {
     if (state.phase !== 'question' || !state.questionEndsAt) {
       setSecondsLeft(state.questionDurationSec || 30);
       return;
     }
     const tick = () => {
-      const remaining = Math.max(0, Math.ceil((state.questionEndsAt! - Date.now()) / 1000));
+      const serverNow = isHost ? Date.now() : Date.now() + clockOffsetMsRef.current;
+      const remaining = Math.max(0, Math.ceil((state.questionEndsAt! - serverNow) / 1000));
       setSecondsLeft(remaining);
     };
     tick();
     const timer = setInterval(tick, 250);
     return () => clearInterval(timer);
-  }, [state.phase, state.questionEndsAt, state.questionDurationSec]);
+  }, [isHost, state.phase, state.questionEndsAt, state.questionDurationSec]);
 
   const isTimeUp = state.phase === 'question' && Boolean(state.questionEndsAt) && secondsLeft <= 0;
 
-  // Auto-reveal & award points when timer hits 0s (host triggers broadcast once)
-  useEffect(() => {
-    if (isHost && isTimeUp && state.phase === 'question' && state.activeQuestion) {
-      handleRevealAndScore();
-    }
-  }, [isHost, isTimeUp, state.phase, state.activeQuestion]);
+  const broadcastState = useCallback(
+    (next: TriviaLiveState) => {
+      if (!isHost) return;
+      const withTs: TriviaLiveState = { ...next, sentAtMs: Date.now() };
+      stateRef.current = withTs;
+      setState(withTs);
+      channelRef.current?.send({
+        type: 'broadcast',
+        event: 'trivia_state',
+        payload: withTs,
+      });
+    },
+    [isHost]
+  );
 
-  // Auto-advance round after 4s reveal banner (until round finishes)
-  useEffect(() => {
-    if (!isHost || state.phase !== 'revealed') return;
-    const timer = setTimeout(() => {
-      const nextRoundQ = (state.roundQuestionIndex || 0) + 1;
-      const perRound = state.questionsPerRound || 5;
-      if (nextRoundQ >= perRound) {
-        broadcastState({
-          ...state,
-          phase: 'round_complete',
-          questionEndsAt: null,
-        });
-      } else {
-        handleStartQuestion(state.questionIndex + 1, nextRoundQ);
+  // Helper to apply team join / create cleanly with Captain promotion
+  const applyTeamAction = useCallback(
+    (cur: TriviaLiveState, action: TriviaTeamActionPayload): TriviaLiveState => {
+      const stripMember = (teams: TriviaTeam[]) =>
+        teams
+          .map((t) => {
+            const withoutMe = t.members.filter((m) => m.userId !== action.userId);
+            if (withoutMe.length === 0) return null;
+            if (t.captainUserId === action.userId) {
+              return {
+                ...t,
+                captainUserId: withoutMe[0].userId,
+                captainName: withoutMe[0].displayName,
+                members: withoutMe,
+              };
+            }
+            return { ...t, members: withoutMe };
+          })
+          .filter((t): t is TriviaTeam => t !== null);
+
+      if (action.action === 'create') {
+        const cleaned = action.teamName.trim();
+        if (!cleaned) return cur;
+        const baseTeams = stripMember(cur.teams);
+        const newTeam: TriviaTeam = {
+          id: `team_${Date.now()}_${action.userId.slice(0, 4)}`,
+          name: cleaned,
+          captainUserId: action.userId,
+          captainName: action.displayName,
+          members: [{ userId: action.userId, displayName: action.displayName }],
+          score: 0,
+        };
+        return { ...cur, teams: [...baseTeams, newTeam] };
       }
-    }, 4000);
-    return () => clearTimeout(timer);
-  }, [isHost, state.phase, state.roundQuestionIndex, state.questionsPerRound, state.questionIndex]);
+
+      // Join existing team
+      const targetExists = cur.teams.some((t) => t.id === action.teamId);
+      if (!targetExists) return cur;
+      const baseTeams = stripMember(cur.teams);
+      const nextTeams = baseTeams.map((t) => {
+        if (t.id !== action.teamId) return t;
+        return {
+          ...t,
+          members: [...t.members, { userId: action.userId, displayName: action.displayName }],
+        };
+      });
+      return { ...cur, teams: nextTeams };
+    },
+    []
+  );
+
+  const applyAnswerAction = useCallback(
+    (cur: TriviaLiveState, ans: TriviaAnswerPayload): TriviaLiveState | null => {
+      if (cur.phase !== 'question') return null;
+      if (ans.questionId && cur.activeQuestion?.id && ans.questionId !== cur.activeQuestion.id) {
+        return null;
+      }
+
+      if (ans.mode === 'solo') {
+        return {
+          ...cur,
+          lockedAnswers: {
+            ...cur.lockedAnswers,
+            [ans.userId]: { optionIndex: ans.optionIndex, label: ans.displayName },
+          },
+        };
+      }
+
+      const team =
+        cur.teams.find((t) => t.id === ans.teamId) ||
+        cur.teams.find((t) => t.members.some((m) => m.userId === ans.userId));
+      if (!team) return null;
+
+      if (ans.mode === 'captain_lock') {
+        if (team.captainUserId !== ans.userId) return null;
+        return {
+          ...cur,
+          lockedAnswers: {
+            ...cur.lockedAnswers,
+            [team.id]: { optionIndex: ans.optionIndex, label: team.name },
+          },
+        };
+      }
+
+      const prevTeamPicks = cur.teamSuggestions[team.id] || {};
+      return {
+        ...cur,
+        teamSuggestions: {
+          ...cur.teamSuggestions,
+          [team.id]: {
+            ...prevTeamPicks,
+            [ans.userId]: {
+              userId: ans.userId,
+              displayName: ans.displayName,
+              optionIndex: ans.optionIndex,
+            },
+          },
+        },
+      };
+    },
+    []
+  );
 
   // Load questions used in the last 30 days for this venue or host (auto-rotates monthly)
   useEffect(() => {
@@ -202,13 +314,15 @@ export function TriviaModule({
     loadUsedHistory();
   }, [isHost, hostUserId, venueName]);
 
-  const broadcastState = (next: TriviaLiveState) => {
-    setState(next);
-    channelRef.current?.send({
-      type: 'broadcast',
-      event: 'trivia_state',
-      payload: next,
-    });
+  const realtimeHandlersRef = useRef({
+    broadcastState,
+    applyTeamAction,
+    applyAnswerAction,
+  });
+  realtimeHandlersRef.current = {
+    broadcastState,
+    applyTeamAction,
+    applyAnswerAction,
   };
 
   useEffect(() => {
@@ -218,17 +332,56 @@ export function TriviaModule({
     });
 
     ch.on('broadcast', { event: 'trivia_state' }, ({ payload }: { payload: TriviaLiveState }) => {
-      if (payload) setState(payload);
-    }).subscribe();
+      if (isHost || !payload) return;
+      if (typeof payload.sentAtMs === 'number') {
+        clockOffsetMsRef.current = payload.sentAtMs - Date.now();
+      }
+      stateRef.current = payload;
+      setState(payload);
+    })
+      .on('broadcast', { event: 'trivia_request_sync' }, () => {
+        if (!isHost) return;
+        realtimeHandlersRef.current.broadcastState(stateRef.current);
+      })
+      .on(
+        'broadcast',
+        { event: 'trivia_team_action' },
+        ({ payload }: { payload: TriviaTeamActionPayload }) => {
+          if (!isHost || !payload?.userId) return;
+          const next = realtimeHandlersRef.current.applyTeamAction(stateRef.current, payload);
+          realtimeHandlersRef.current.broadcastState(next);
+        }
+      )
+      .on(
+        'broadcast',
+        { event: 'trivia_answer' },
+        ({ payload }: { payload: TriviaAnswerPayload }) => {
+          if (!isHost || !payload?.userId) return;
+          const next = realtimeHandlersRef.current.applyAnswerAction(stateRef.current, payload);
+          if (next) {
+            realtimeHandlersRef.current.broadcastState(next);
+          }
+        }
+      )
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED' && !isHost) {
+          ch.send({
+            type: 'broadcast',
+            event: 'trivia_request_sync',
+            payload: { requesterId: currentUserId },
+          });
+        }
+      });
 
     channelRef.current = ch;
     return () => {
       supabase.removeChannel(ch);
       channelRef.current = null;
     };
-  }, [eventId]);
+  }, [currentUserId, eventId, isHost]);
 
   useEffect(() => {
+    if (!isHost) return;
     let cancelled = false;
     const loadActiveQuestions = async () => {
       try {
@@ -247,7 +400,7 @@ export function TriviaModule({
     return () => {
       cancelled = true;
     };
-  }, [state.genre]);
+  }, [isHost, state.genre]);
 
   const genreQuestions = useMemo(() => {
     const base = remoteBank.length > 0 ? remoteBank : CURATED_TRIVIA_BANK;
@@ -271,107 +424,112 @@ export function TriviaModule({
 
   const isCaptain = Boolean(myTeam && currentUserId && myTeam.captainUserId === currentUserId);
 
-  // Team actions (attendees only — host does not compete)
+  // Team actions (attendees send granular events to Host arbiter)
   const handleCreateTeam = () => {
     if (isHost || !currentUserId || !teamNameInput.trim()) return;
-    const cleaned = teamNameInput.trim();
-    const newTeam: TriviaTeam = {
-      id: `team_${Date.now()}`,
-      name: cleaned,
-      captainUserId: currentUserId,
-      captainName: currentDisplayName,
-      members: [{ userId: currentUserId, displayName: currentDisplayName }],
-      score: 0,
+    const payload: TriviaTeamActionPayload = {
+      action: 'create',
+      userId: currentUserId,
+      displayName: currentDisplayName,
+      teamName: teamNameInput.trim(),
     };
-    const filteredTeams = state.teams.map((t) => ({
-      ...t,
-      members: t.members.filter((m) => m.userId !== currentUserId),
-    }));
     setTeamNameInput('');
-    broadcastState({
-      ...state,
-      teams: [...filteredTeams.filter((t) => t.members.length > 0), newTeam],
+    setState((prev) => applyTeamAction(prev, payload));
+    channelRef.current?.send({
+      type: 'broadcast',
+      event: 'trivia_team_action',
+      payload,
     });
   };
 
   const handleJoinTeam = (teamId: string) => {
     if (isHost || !currentUserId) return;
-    const updatedTeams = state.teams
-      .map((t) => {
-        const withoutMe = t.members.filter((m) => m.userId !== currentUserId);
-        if (t.id === teamId) {
-          return {
-            ...t,
-            members: [...withoutMe, { userId: currentUserId, displayName: currentDisplayName }],
-          };
-        }
-        return { ...t, members: withoutMe };
-      })
-      .filter((t) => t.members.length > 0);
-    broadcastState({ ...state, teams: updatedTeams });
-  };
-
-  const recordQuestionUsed = async (questionId: string) => {
-    setUsedQuestionIds((prev) => (prev.includes(questionId) ? prev : [...prev, questionId]));
-    if (!hostUserId) return;
-    try {
-      await supabase.from('trivia_question_history').insert({
-        host_user_id: hostUserId,
-        venue_key: (venueName || '').trim().toLowerCase(),
-        question_id: questionId,
-        event_id: eventId,
-      });
-    } catch {
-      // Ignore if migration 009 not applied yet
-    }
-  };
-
-  // Host actions
-  const handleStartQuestion = (indexOverride?: number, roundQIdxOverride?: number, nextRoundNum?: number) => {
-    const idx = indexOverride !== undefined ? indexOverride : state.questionIndex;
-    const q = pickRandomTriviaQuestion(
-      genreQuestions,
-      usedQuestionIds,
-      state.activeQuestion?.id
-    );
-    const dur = state.questionDurationSec || 30;
-    recordQuestionUsed(q.id);
-    broadcastState({
-      ...state,
-      phase: 'question',
-      activeQuestion: q,
-      questionIndex: idx,
-      roundNumber: nextRoundNum ?? state.roundNumber ?? 1,
-      roundQuestionIndex: roundQIdxOverride ?? state.roundQuestionIndex ?? 0,
-      questionEndsAt: Date.now() + dur * 1000,
-      teamSuggestions: {},
-      lockedAnswers: {},
+    const payload: TriviaTeamActionPayload = {
+      action: 'join',
+      userId: currentUserId,
+      displayName: currentDisplayName,
+      teamId,
+    };
+    setState((prev) => applyTeamAction(prev, payload));
+    channelRef.current?.send({
+      type: 'broadcast',
+      event: 'trivia_team_action',
+      payload,
     });
   };
 
+  const recordQuestionUsed = useCallback(
+    async (questionId: string) => {
+      setUsedQuestionIds((prev) => (prev.includes(questionId) ? prev : [...prev, questionId]));
+      if (!hostUserId) return;
+      try {
+        await supabase.from('trivia_question_history').insert({
+          host_user_id: hostUserId,
+          venue_key: (venueName || '').trim().toLowerCase(),
+          question_id: questionId,
+          event_id: eventId,
+        });
+      } catch {
+        // Ignore if migration 009 not applied yet
+      }
+    },
+    [eventId, hostUserId, venueName]
+  );
+
+  // Host actions
+  const handleStartQuestion = useCallback(
+    (indexOverride?: number, roundQIdxOverride?: number, nextRoundNum?: number) => {
+      if (!isHost) return;
+      const cur = stateRef.current;
+      const idx = indexOverride !== undefined ? indexOverride : cur.questionIndex;
+      const q = pickRandomTriviaQuestion(
+        genreQuestions,
+        usedQuestionIds,
+        cur.activeQuestion?.id
+      );
+      const dur = cur.questionDurationSec || 30;
+      void recordQuestionUsed(q.id);
+      broadcastState({
+        ...cur,
+        phase: 'question',
+        activeQuestion: q,
+        questionIndex: idx,
+        roundNumber: nextRoundNum ?? cur.roundNumber ?? 1,
+        roundQuestionIndex: roundQIdxOverride ?? cur.roundQuestionIndex ?? 0,
+        questionEndsAt: Date.now() + dur * 1000,
+        teamSuggestions: {},
+        lockedAnswers: {},
+      });
+    },
+    [broadcastState, genreQuestions, isHost, recordQuestionUsed, usedQuestionIds]
+  );
+
   const handleStartNewRound = () => {
-    const nextRound = state.phase === 'round_complete' ? (state.roundNumber || 1) + 1 : state.roundNumber || 1;
+    const cur = stateRef.current;
+    const nextRound = cur.phase === 'round_complete' ? (cur.roundNumber || 1) + 1 : cur.roundNumber || 1;
     handleStartQuestion(0, 0, nextRound);
   };
 
-  const handleRevealAndScore = () => {
-    if (!state.activeQuestion) return;
-    const correctIdx = state.activeQuestion.correctIndex;
-    const pts = state.activeQuestion.points;
+  const handleRevealAndScore = useCallback(() => {
+    if (!isHost) return;
+    const cur = stateRef.current;
+    if (!cur.activeQuestion || cur.phase !== 'question') return;
+    const correctIdx = cur.activeQuestion.correctIndex;
+    const pts = cur.activeQuestion.points;
 
-    let nextTeams = state.teams;
-    let nextSolo = { ...state.soloScores };
+    let nextTeams = cur.teams;
+    const nextSolo = { ...cur.soloScores };
 
-    if (state.playMode === 'teams') {
-      nextTeams = state.teams.map((t) => {
-        const locked = state.lockedAnswers[t.id];
+    if (cur.playMode === 'teams') {
+      nextTeams = cur.teams.map((t) => {
+        const locked = cur.lockedAnswers[t.id];
         if (locked && locked.optionIndex === correctIdx) {
           return { ...t, score: t.score + pts };
         }
         return t;
       });
     } else {
-      Object.entries(state.lockedAnswers).forEach(([uid, ans]) => {
+      Object.entries(cur.lockedAnswers).forEach(([uid, ans]) => {
         const prev = nextSolo[uid] || { name: ans.label, score: 0 };
         nextSolo[uid] = {
           name: ans.label,
@@ -381,42 +539,86 @@ export function TriviaModule({
     }
 
     broadcastState({
-      ...state,
+      ...cur,
       phase: 'revealed',
       questionEndsAt: null,
       teams: nextTeams,
       soloScores: nextSolo,
     });
-  };
+  }, [broadcastState, isHost]);
+
+  // Auto-reveal & award points when timer hits 0s (host triggers broadcast once)
+  useEffect(() => {
+    if (isHost && isTimeUp && state.phase === 'question' && state.activeQuestion) {
+      handleRevealAndScore();
+    }
+  }, [handleRevealAndScore, isHost, isTimeUp, state.activeQuestion, state.phase]);
+
+  // Auto-advance round after 4s reveal banner (until round finishes)
+  useEffect(() => {
+    if (!isHost || state.phase !== 'revealed') return;
+    const timer = setTimeout(() => {
+      const cur = stateRef.current;
+      if (cur.phase !== 'revealed') return;
+      const nextRoundQ = (cur.roundQuestionIndex || 0) + 1;
+      const perRound = cur.questionsPerRound || 5;
+      if (nextRoundQ >= perRound) {
+        broadcastState({
+          ...cur,
+          phase: 'round_complete',
+          questionEndsAt: null,
+        });
+      } else {
+        handleStartQuestion(cur.questionIndex + 1, nextRoundQ);
+      }
+    }, 4000);
+    return () => clearTimeout(timer);
+  }, [broadcastState, handleStartQuestion, isHost, state.phase]);
 
   const handleNextQuestion = () => {
-    const nextRoundQ = (state.roundQuestionIndex || 0) + 1;
-    const perRound = state.questionsPerRound || 5;
+    const cur = stateRef.current;
+    const nextRoundQ = (cur.roundQuestionIndex || 0) + 1;
+    const perRound = cur.questionsPerRound || 5;
     if (nextRoundQ >= perRound) {
       broadcastState({
-        ...state,
+        ...cur,
         phase: 'round_complete',
         questionEndsAt: null,
       });
       return;
     }
-    handleStartQuestion(state.questionIndex + 1, nextRoundQ);
+    handleStartQuestion(cur.questionIndex + 1, nextRoundQ);
   };
 
-  const handleResetScores = () => {
+  const performResetScores = () => {
+    const cur = stateRef.current;
     broadcastState({
-      ...state,
+      ...cur,
       phase: 'lobby',
       activeQuestion: null,
       questionIndex: 0,
       roundNumber: 1,
       roundQuestionIndex: 0,
       questionEndsAt: null,
-      teams: state.teams.map((t) => ({ ...t, score: 0 })),
+      teams: cur.teams.map((t) => ({ ...t, score: 0 })),
       soloScores: {},
       teamSuggestions: {},
       lockedAnswers: {},
     });
+  };
+
+  const handleResetScores = () => {
+    const msg = 'Reset all team & solo Trivia scores back to 0 and return to the lobby?';
+    if (Platform.OS === 'web') {
+      if (typeof window !== 'undefined' && window.confirm(msg)) {
+        performResetScores();
+      }
+      return;
+    }
+    Alert.alert('Reset Trivia Scores?', msg, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Reset', style: 'destructive', onPress: performResetScores },
+    ]);
   };
 
   const handleAddCustomQuestion = () => {
@@ -436,47 +638,59 @@ export function TriviaModule({
     setShowCustomForm(false);
   };
 
-  // Player / Captain Answer actions (Host does not compete)
+  // Player / Captain Answer actions (send granular events to Host arbiter)
   const handleSuggestAnswer = (optionIndex: number) => {
     if (isHost || !currentUserId || state.phase !== 'question' || isTimeUp) return;
 
     if (state.playMode === 'solo') {
-      broadcastState({
-        ...state,
-        lockedAnswers: {
-          ...state.lockedAnswers,
-          [currentUserId]: { optionIndex, label: currentDisplayName },
-        },
+      const payload: TriviaAnswerPayload = {
+        mode: 'solo',
+        userId: currentUserId,
+        displayName: currentDisplayName,
+        optionIndex,
+        questionId: state.activeQuestion?.id,
+      };
+      setState((prev) => applyAnswerAction(prev, payload) || prev);
+      channelRef.current?.send({
+        type: 'broadcast',
+        event: 'trivia_answer',
+        payload,
       });
       return;
     }
 
     if (!myTeam) return;
-    const prevTeamPicks = state.teamSuggestions[myTeam.id] || {};
-    broadcastState({
-      ...state,
-      teamSuggestions: {
-        ...state.teamSuggestions,
-        [myTeam.id]: {
-          ...prevTeamPicks,
-          [currentUserId]: {
-            userId: currentUserId,
-            displayName: currentDisplayName,
-            optionIndex,
-          },
-        },
-      },
+    const payload: TriviaAnswerPayload = {
+      mode: 'suggest',
+      userId: currentUserId,
+      displayName: currentDisplayName,
+      teamId: myTeam.id,
+      optionIndex,
+      questionId: state.activeQuestion?.id,
+    };
+    setState((prev) => applyAnswerAction(prev, payload) || prev);
+    channelRef.current?.send({
+      type: 'broadcast',
+      event: 'trivia_answer',
+      payload,
     });
   };
 
   const handleCaptainLockAnswer = (optionIndex: number) => {
-    if (!myTeam || !isCaptain || state.phase !== 'question' || isTimeUp) return;
-    broadcastState({
-      ...state,
-      lockedAnswers: {
-        ...state.lockedAnswers,
-        [myTeam.id]: { optionIndex, label: myTeam.name },
-      },
+    if (!myTeam || !isCaptain || state.phase !== 'question' || isTimeUp || !currentUserId) return;
+    const payload: TriviaAnswerPayload = {
+      mode: 'captain_lock',
+      userId: currentUserId,
+      displayName: currentDisplayName,
+      teamId: myTeam.id,
+      optionIndex,
+      questionId: state.activeQuestion?.id,
+    };
+    setState((prev) => applyAnswerAction(prev, payload) || prev);
+    channelRef.current?.send({
+      type: 'broadcast',
+      event: 'trivia_answer',
+      payload,
     });
   };
 
@@ -574,8 +788,13 @@ export function TriviaModule({
 
           <View style={s.rowGap}>
             <TouchableOpacity
-              style={[s.modeBtn, state.playMode === 'teams' && s.modeBtnActive]}
-              onPress={() => broadcastState({ ...state, playMode: 'teams' })}
+              disabled={state.phase === 'question'}
+              style={[
+                s.modeBtn,
+                state.playMode === 'teams' && s.modeBtnActive,
+                state.phase === 'question' && { opacity: 0.5 },
+              ]}
+              onPress={() => broadcastState({ ...stateRef.current, playMode: 'teams' })}
             >
               <Users size={14} color={state.playMode === 'teams' ? '#FFF' : Colors.text.secondary} />
               <Text style={[s.modeBtnText, state.playMode === 'teams' && s.modeBtnTextActive]}>
@@ -584,8 +803,13 @@ export function TriviaModule({
             </TouchableOpacity>
 
             <TouchableOpacity
-              style={[s.modeBtn, state.playMode === 'solo' && s.modeBtnActive]}
-              onPress={() => broadcastState({ ...state, playMode: 'solo' })}
+              disabled={state.phase === 'question'}
+              style={[
+                s.modeBtn,
+                state.playMode === 'solo' && s.modeBtnActive,
+                state.phase === 'question' && { opacity: 0.5 },
+              ]}
+              onPress={() => broadcastState({ ...stateRef.current, playMode: 'solo' })}
             >
               <User size={14} color={state.playMode === 'solo' ? '#FFF' : Colors.text.secondary} />
               <Text style={[s.modeBtnText, state.playMode === 'solo' && s.modeBtnTextActive]}>
@@ -617,8 +841,13 @@ export function TriviaModule({
                   return (
                     <TouchableOpacity
                       key={g}
-                      style={[s.genreChip, active && s.genreChipActive]}
-                      onPress={() => broadcastState({ ...state, genre: g, questionIndex: 0 })}
+                      disabled={state.phase === 'question'}
+                      style={[
+                        s.genreChip,
+                        active && s.genreChipActive,
+                        state.phase === 'question' && { opacity: 0.5 },
+                      ]}
+                      onPress={() => broadcastState({ ...stateRef.current, genre: g, questionIndex: 0 })}
                     >
                       <Text style={[s.genreChipText, active && s.genreChipTextActive]}>{g}</Text>
                     </TouchableOpacity>
@@ -633,8 +862,13 @@ export function TriviaModule({
                   return (
                     <TouchableOpacity
                       key={sec}
-                      style={[s.timerChoiceBtn, active && s.timerChoiceBtnActive]}
-                      onPress={() => broadcastState({ ...state, questionDurationSec: sec })}
+                      disabled={state.phase === 'question'}
+                      style={[
+                        s.timerChoiceBtn,
+                        active && s.timerChoiceBtnActive,
+                        state.phase === 'question' && { opacity: 0.5 },
+                      ]}
+                      onPress={() => broadcastState({ ...stateRef.current, questionDurationSec: sec })}
                     >
                       <Clock size={12} color={active ? '#FFF' : Colors.text.secondary} />
                       <Text style={[s.timerChoiceText, active && s.timerChoiceTextActive]}>
@@ -652,8 +886,13 @@ export function TriviaModule({
                   return (
                     <TouchableOpacity
                       key={cnt}
-                      style={[s.timerChoiceBtn, active && s.timerChoiceBtnActive]}
-                      onPress={() => broadcastState({ ...state, questionsPerRound: cnt })}
+                      disabled={state.phase === 'question'}
+                      style={[
+                        s.timerChoiceBtn,
+                        active && s.timerChoiceBtnActive,
+                        state.phase === 'question' && { opacity: 0.5 },
+                      ]}
+                      onPress={() => broadcastState({ ...stateRef.current, questionsPerRound: cnt })}
                     >
                       <Text style={[s.timerChoiceText, active && s.timerChoiceTextActive]}>
                         {cnt} Qs
@@ -859,7 +1098,7 @@ export function TriviaModule({
           <Text style={s.qText}>{state.activeQuestion.question}</Text>
 
           {state.activeQuestion.options.map((opt, idx) => {
-            const showResult = state.phase === 'revealed' || isTimeUp;
+            const showResult = state.phase === 'revealed';
             const isCorrect =
               showResult && state.activeQuestion?.correctIndex === idx;
             const myPick =
@@ -873,7 +1112,7 @@ export function TriviaModule({
             return (
               <TouchableOpacity
                 key={idx}
-                disabled={state.phase !== 'question' || isTimeUp}
+                disabled={isHost || state.phase !== 'question' || isTimeUp}
                 style={[
                   s.optionBtn,
                   myPick && s.optionBtnSelected,
@@ -891,12 +1130,31 @@ export function TriviaModule({
             );
           })}
 
-          {/* Result Feedback Banner (Right / Wrong / Points Earned) */}
-          {(state.phase === 'revealed' || isTimeUp) && state.activeQuestion ? (() => {
+          {state.phase === 'question' && isTimeUp && !isHost ? (
+            <View style={s.resultBanner}>
+              <Text style={[s.resultBannerTitle, { color: Colors.text.copper }]}>
+                Time's up — waiting for host to reveal...
+              </Text>
+            </View>
+          ) : null}
+
+          {/* Result Feedback Banner (Right / Wrong / Host Reveal) */}
+          {state.phase === 'revealed' && state.activeQuestion ? (() => {
             const correctIdx = state.activeQuestion.correctIndex;
             const pts = state.activeQuestion.points;
             const correctLetter = OPTION_LETTERS[correctIdx];
             const correctOptText = state.activeQuestion.options[correctIdx];
+
+            if (isHost) {
+              return (
+                <View style={[s.resultBanner, s.resultBannerWin]}>
+                  <Text style={[s.resultBannerTitle, { color: Colors.accent.emerald }]}>
+                    ANSWER REVEALED: {correctLetter}. {correctOptText}
+                  </Text>
+                </View>
+              );
+            }
+
             const submitted =
               state.playMode === 'teams' ? myTeamLocked : mySoloLocked;
             const gotItRight = Boolean(submitted && submitted.optionIndex === correctIdx);
