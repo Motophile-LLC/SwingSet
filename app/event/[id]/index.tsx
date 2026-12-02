@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, SafeAreaView, ScrollView, Share, StyleSheet, Text, TextInput, TouchableOpacity, View, KeyboardAvoidingView, Platform } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { ActivityIndicator, Alert, BackHandler, Pressable, SafeAreaView, ScrollView, Share, StyleSheet, Text, TextInput, TouchableOpacity, View, KeyboardAvoidingView, Platform } from 'react-native';
+import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import {
   AlertTriangle,
   Atom,
@@ -29,18 +29,24 @@ import {
   Sun,
   Trash2,
   Trophy,
+  Type,
   Users,
   Wine,
   Zap,
 } from 'lucide-react-native';
 import { BorderRadius, Colors, Spacing } from '@/constants/theme';
+import { useUser } from '@/context/UserContext';
+import { EventInvitationsCard } from '@/src/components/EventInvitationsCard';
 import { HostIntroBox } from '@/src/components/HostIntroBox';
 import { HostLiveDashboard } from '@/src/components/HostLiveDashboard';
 import { PhotoMadLibModule } from '@/src/components/PhotoMadLibModule';
 import { TapsTonightDrawer } from '@/src/components/TapsTonightDrawer';
 import { TriviaModule } from '@/src/components/TriviaModule';
+import { PartyModeModule } from '@/src/components/games/PartyModeModule';
+import { WordGameModule } from '@/src/components/games/WordGameModule';
 import { GAME_SKINS } from '@/src/config/gameSkins';
 import { CatalystGameEngine } from '@/src/engine/catalystGameEngine';
+import { getEventInviteUrl } from '@/src/lib/inviteLinks';
 import { supabase } from '@/src/lib/supabase';
 import { ContactExchangeService } from '@/src/services/contactExchangeService';
 import {
@@ -48,6 +54,7 @@ import {
   EventAttendee,
   GameSkinId,
   LiveRoundBroadcast,
+  RoomMode,
   TimelineBlock,
 } from '@/src/types/swingset';
 
@@ -97,8 +104,11 @@ function renderGameTokenIcon(iconName: string, size: number, color: string) {
 
 export default function EventDetailRoomScreen() {
   const router = useRouter();
+  const navigation = useNavigation();
   const params = useLocalSearchParams<{ id: string }>();
   const eventId = params.id;
+  const { profile } = useUser();
+  const exchangeService = React.useMemo(() => new ContactExchangeService(supabase), []);
 
   const [loading, setLoading] = useState(true);
   const [eventData, setEventData] = useState<any>(null);
@@ -118,10 +128,97 @@ export default function EventDetailRoomScreen() {
   const [tapStatus, setTapStatus] = useState('');
   const [completedMissions, setCompletedMissions] = useState<number[]>([]);
   const [tapsDrawerOpen, setTapsDrawerOpen] = useState(false);
-  const [roomMode, setRoomMode] = useState<'social' | 'trivia' | 'photos'>('social');
+  const [roomMode, setRoomMode] = useState<RoomMode>('social');
+  const [isTriviaRoundActive, setIsTriviaRoundActive] = useState(false);
+  const [isWordGameRoundActive, setIsWordGameRoundActive] = useState(false);
+  const [isPartyRoundActive, setIsPartyRoundActive] = useState(false);
+  const [isCanvasScrollLocked, setIsCanvasScrollLocked] = useState(false);
+  const [lockBannerVisible, setLockBannerVisible] = useState(false);
   const modeChannelRef = React.useRef<any>(null);
   const hostScrollRef = React.useRef<any>(null);
   const guestScrollRef = React.useRef<any>(null);
+  const lockBannerTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const allowExitRef = React.useRef(false);
+
+  const isLifestyleEvent = Boolean(
+    eventData?.is_lifestyle || eventData?.category === 'Lifestyle'
+  );
+  const canUseConnections = Boolean(isLifestyleEvent && profile.swingsetOptedIn);
+
+  const isSocialRoundActive =
+    roomMode === 'social' &&
+    (Boolean(liveRound) || blocks.some((b) => b.state === 'active'));
+  const isLockedInGame =
+    (roomMode === 'trivia' && isTriviaRoundActive) ||
+    (roomMode === 'word_games' && isWordGameRoundActive) ||
+    (roomMode === 'party' && isPartyRoundActive) ||
+    isSocialRoundActive;
+
+  const showLockFeedback = React.useCallback(() => {
+    setLockBannerVisible(true);
+    if (lockBannerTimerRef.current) {
+      clearTimeout(lockBannerTimerRef.current);
+    }
+    lockBannerTimerRef.current = setTimeout(() => {
+      setLockBannerVisible(false);
+    }, 2500);
+  }, []);
+
+  useEffect(() => {
+    if (!liveRound) return;
+    const matchingBlock = blocks.find((b) => b.id === liveRound.block_id);
+    if (matchingBlock && matchingBlock.state !== 'active') {
+      setLiveRound(null);
+    }
+  }, [blocks, liveRound]);
+
+  useEffect(() => {
+    if (!isLockedInGame) {
+      setLockBannerVisible(false);
+    }
+  }, [isLockedInGame]);
+
+  useEffect(() => {
+    if (roomMode !== 'party') {
+      setIsCanvasScrollLocked(false);
+    }
+  }, [roomMode]);
+
+  useEffect(() => {
+    return () => {
+      if (lockBannerTimerRef.current) {
+        clearTimeout(lockBannerTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    navigation.setOptions({
+      gestureEnabled: !isLockedInGame,
+      headerBackVisible: !isLockedInGame,
+      headerLeft: isLockedInGame ? () => null : undefined,
+    });
+  }, [navigation, isLockedInGame]);
+
+  useEffect(() => {
+    const unsubscribe = navigation.addListener('beforeRemove' as any, (e: any) => {
+      if (!isLockedInGame || allowExitRef.current) {
+        return;
+      }
+      e.preventDefault();
+      showLockFeedback();
+    });
+    return unsubscribe;
+  }, [navigation, isLockedInGame, showLockFeedback]);
+
+  useEffect(() => {
+    if (Platform.OS === 'web' || !isLockedInGame) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      showLockFeedback();
+      return true;
+    });
+    return () => sub.remove();
+  }, [isLockedInGame, showLockFeedback]);
 
   useEffect(() => {
     let eng: CatalystGameEngine | null = null;
@@ -153,7 +250,13 @@ export default function EventDetailRoomScreen() {
         return;
       }
       setEventData(ev);
-      if (ev.active_mode === 'social' || ev.active_mode === 'trivia' || ev.active_mode === 'photos') {
+      if (
+        ev.active_mode === 'social' ||
+        ev.active_mode === 'trivia' ||
+        ev.active_mode === 'photos' ||
+        ev.active_mode === 'word_games' ||
+        ev.active_mode === 'party'
+      ) {
         setRoomMode(ev.active_mode);
       } else if (ev.category === 'Trivia Night') {
         setRoomMode('trivia');
@@ -177,6 +280,7 @@ export default function EventDetailRoomScreen() {
       // If guest has not checked into this event yet, route to check-in
       if (!hostFlag && uid && !(atts || []).some((a) => a.user_id === uid)) {
         setLoading(false);
+        allowExitRef.current = true;
         router.replace(`/event/${eventId}/checkin` as any);
         return;
       }
@@ -218,12 +322,18 @@ export default function EventDetailRoomScreen() {
           { event: 'UPDATE', schema: 'public', table: 'events', filter: `id=eq.${eventId}` },
           (payload: any) => {
             const nextMode = payload?.new?.active_mode;
-            if (nextMode === 'social' || nextMode === 'trivia' || nextMode === 'photos') {
+            if (
+              nextMode === 'social' ||
+              nextMode === 'trivia' ||
+              nextMode === 'photos' ||
+              nextMode === 'word_games' ||
+              nextMode === 'party'
+            ) {
               setRoomMode(nextMode);
             }
           }
         )
-        .on('broadcast', { event: 'room_mode' }, ({ payload }: { payload: { mode: 'social' | 'trivia' | 'photos' } }) => {
+        .on('broadcast', { event: 'room_mode' }, ({ payload }: { payload: { mode: RoomMode } }) => {
           if (payload?.mode) setRoomMode(payload.mode);
         })
         .subscribe();
@@ -241,7 +351,14 @@ export default function EventDetailRoomScreen() {
     };
   }, [eventId]);
 
-  const handleHostChangeMode = async (nextMode: 'social' | 'trivia' | 'photos') => {
+  const handleHostChangeMode = async (nextMode: RoomMode) => {
+    if (isLockedInGame && nextMode !== roomMode) {
+      Alert.alert(
+        'Round in Progress',
+        'End the current round before switching room modes.'
+      );
+      return;
+    }
     setRoomMode(nextMode);
     modeChannelRef.current?.send({
       type: 'broadcast',
@@ -274,6 +391,7 @@ export default function EventDetailRoomScreen() {
               Alert.alert('Delete Failed', error.message);
               return;
             }
+            allowExitRef.current = true;
             router.replace('/(tabs)/host' as any);
           },
         },
@@ -283,8 +401,14 @@ export default function EventDetailRoomScreen() {
 
   const handleShareInvite = async () => {
     if (!eventData) return;
+    const isLifestyleEvent = Boolean(
+      eventData.is_lifestyle || eventData.category === 'Lifestyle'
+    );
+    const inviteUrl = getEventInviteUrl(eventData.invite_code);
     await Share.share({
-      message: `Join "${eventData.title}" on SwingSet!\nInvite Code: ${eventData.invite_code}\nDoor PIN: ${eventData.checkin_pin_6}`,
+      message: isLifestyleEvent
+        ? `You're invited to "${eventData.title}" on SwingSet (via Ludivic)!\nOpen Invite Link: ${inviteUrl}\nInvite Code: ${eventData.invite_code}\nDoor PIN: ${eventData.checkin_pin_6}`
+        : `Join "${eventData.title}" on Ludivic!\nInvite Link: ${inviteUrl}\nInvite Code: ${eventData.invite_code}\nDoor PIN: ${eventData.checkin_pin_6}`,
     });
   };
 
@@ -400,7 +524,11 @@ export default function EventDetailRoomScreen() {
     );
 
     setTapCodeInput('');
-    setTapStatus(`Connected with ${partner.display_name}! Added to Taps Tonight.`);
+    setTapStatus(
+      canUseConnections
+        ? `Connected with ${partner.display_name}! Added to Taps Tonight.`
+        : `Tap verified with ${partner.display_name}!`
+    );
   };
 
   const toggleMission = (idx: number) => {
@@ -432,7 +560,15 @@ export default function EventDetailRoomScreen() {
   if (isHost) {
     return (
       <SafeAreaView style={s.container}>
-        <ScrollView ref={hostScrollRef} automaticallyAdjustKeyboardInsets={true} contentContainerStyle={{paddingBottom: 160}} keyboardShouldPersistTaps="handled">
+        {lockBannerVisible ? (
+          <View style={s.lockBanner}>
+            <Lock size={14} color="#FFFFFF" />
+            <Text style={s.lockBannerText}>
+              Round in progress — end the round before leaving the room.
+            </Text>
+          </View>
+        ) : null}
+        <ScrollView ref={hostScrollRef} scrollEnabled={!isCanvasScrollLocked} automaticallyAdjustKeyboardInsets={true} contentContainerStyle={{paddingBottom: 160}} keyboardShouldPersistTaps="handled">
           {/* Share Invite Code & Door PIN Card */}
           <View style={s.hostShareCard}>
             <View style={s.shareRow}>
@@ -453,6 +589,22 @@ export default function EventDetailRoomScreen() {
               </TouchableOpacity>
             </View>
           </View>
+
+          {!eventData.is_public ||
+          eventData.is_lifestyle ||
+          eventData.category === 'Lifestyle' ? (
+            <EventInvitationsCard
+              eventId={eventId}
+              eventTitle={eventData.title}
+              isLifestyle={Boolean(
+                eventData.is_lifestyle || eventData.category === 'Lifestyle'
+              )}
+              inviteCode={eventData.invite_code}
+              checkinPin={eventData.checkin_pin_6}
+              hostUserId={currentUserId}
+              onShareInvite={handleShareInvite}
+            />
+          ) : null}
 
           {/* Mode Switcher: Host controls active mode for the room */}
           <View style={s.roomModeBar}>
@@ -475,12 +627,30 @@ export default function EventDetailRoomScreen() {
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
+              style={[s.roomModeBtn, roomMode === 'word_games' && s.roomModeBtnActive]}
+              onPress={() => handleHostChangeMode('word_games')}
+            >
+              <Type size={14} color={roomMode === 'word_games' ? '#FFF' : Colors.text.secondary} />
+              <Text style={[s.roomModeText, roomMode === 'word_games' && s.roomModeTextActive]}>
+                Word Games
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[s.roomModeBtn, roomMode === 'party' && s.roomModeBtnActive]}
+              onPress={() => handleHostChangeMode('party')}
+            >
+              <Flame size={14} color={roomMode === 'party' ? '#FFF' : Colors.text.secondary} />
+              <Text style={[s.roomModeText, roomMode === 'party' && s.roomModeTextActive]}>
+                Party Mode
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
               style={[s.roomModeBtn, roomMode === 'photos' && s.roomModeBtnActive]}
               onPress={() => handleHostChangeMode('photos')}
             >
               <Camera size={14} color={roomMode === 'photos' ? '#FFF' : Colors.text.secondary} />
               <Text style={[s.roomModeText, roomMode === 'photos' && s.roomModeTextActive]}>
-                Photo Story
+                Photo / MadLib
               </Text>
             </TouchableOpacity>
           </View>
@@ -496,6 +666,30 @@ export default function EventDetailRoomScreen() {
                 attendees={attendees}
                 hostUserId={eventData.owner_id}
                 venueName={eventData.venue_name || ''}
+                onRoundActiveChange={setIsTriviaRoundActive}
+              />
+            </View>
+          ) : roomMode === 'word_games' ? (
+            <View style={{ paddingHorizontal: Spacing.md }}>
+              <WordGameModule
+                eventId={eventId}
+                isHost={true}
+                currentUserId={currentUserId}
+                currentDisplayName="Host"
+                onRoundActiveChange={setIsWordGameRoundActive}
+              />
+            </View>
+          ) : roomMode === 'party' ? (
+            <View style={{ paddingHorizontal: Spacing.md }}>
+              <PartyModeModule
+                eventId={eventId}
+                isHost={true}
+                isLifestyleEvent={isLifestyleEvent}
+                currentUserId={currentUserId}
+                currentDisplayName={profile.identity.displayName || 'Host'}
+                attendees={attendees}
+                onRoundActiveChange={setIsPartyRoundActive}
+                onScrollLockChange={setIsCanvasScrollLocked}
               />
             </View>
           ) : roomMode === 'photos' ? (
@@ -510,7 +704,7 @@ export default function EventDetailRoomScreen() {
             </View>
           ) : (
             <>
-          {/* Add Any of the 5 SwingSet Games */}
+          {/* Add Any of the 5 Social Games */}
           <View style={s.builderCard}>
             <Text style={s.builderTitle}>ADD HOST-INITIATED GAME ROUND</Text>
             <ScrollView automaticallyAdjustKeyboardInsets={true} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
@@ -580,9 +774,21 @@ export default function EventDetailRoomScreen() {
           : null,
       ]}
     >
-      <ScrollView ref={guestScrollRef} automaticallyAdjustKeyboardInsets={true} contentContainerStyle={s.scroll} keyboardShouldPersistTaps="handled">
+      {lockBannerVisible ? (
+        <View style={s.lockBanner}>
+          <Lock size={14} color="#FFFFFF" />
+          <Text style={s.lockBannerText}>
+            Round in progress — stay on this screen until the round ends.
+          </Text>
+        </View>
+      ) : null}
+      <ScrollView ref={guestScrollRef} scrollEnabled={!isCanvasScrollLocked} automaticallyAdjustKeyboardInsets={true} contentContainerStyle={s.scroll} keyboardShouldPersistTaps="handled">
         <View style={s.headerBox}>
-          <Text style={s.headerEyebrow}>SWINGSET LIVE ROOM</Text>
+          <Text style={s.headerEyebrow}>
+            {eventData.is_lifestyle || eventData.category === 'Lifestyle'
+              ? 'SWINGSET LIVE ROOM'
+              : 'LUDIVIC LIVE ROOM'}
+          </Text>
           <Text style={s.headerTitle}>{eventData.title}</Text>
           <Text style={s.headerSub}>
             Invite: {eventData.invite_code} • Your Tap Code: {myAttendee?.short_code_3 || '---'}
@@ -599,6 +805,26 @@ export default function EventDetailRoomScreen() {
             attendees={attendees}
             hostUserId={eventData.owner_id}
             venueName={eventData.venue_name || ''}
+            onRoundActiveChange={setIsTriviaRoundActive}
+          />
+        ) : roomMode === 'word_games' ? (
+          <WordGameModule
+            eventId={eventId}
+            isHost={false}
+            currentUserId={currentUserId}
+            currentDisplayName={myAttendee?.display_name || 'Guest'}
+            onRoundActiveChange={setIsWordGameRoundActive}
+          />
+        ) : roomMode === 'party' ? (
+          <PartyModeModule
+            eventId={eventId}
+            isHost={false}
+            isLifestyleEvent={isLifestyleEvent}
+            currentUserId={currentUserId}
+            currentDisplayName={myAttendee?.display_name || 'Guest'}
+            attendees={attendees}
+            onRoundActiveChange={setIsPartyRoundActive}
+            onScrollLockChange={setIsCanvasScrollLocked}
           />
         ) : roomMode === 'photos' ? (
           <PhotoMadLibModule
@@ -729,22 +955,33 @@ export default function EventDetailRoomScreen() {
           </View>
         )}
 
-        <TouchableOpacity style={s.tapsBtn} onPress={() => setTapsDrawerOpen(true)}>
-          <Users size={18} color="#FFF" />
-          <Text style={s.tapsBtnText}>Open Taps Tonight & Connections</Text>
-        </TouchableOpacity>
+        {canUseConnections ? (
+          <TouchableOpacity style={s.tapsBtn} onPress={() => setTapsDrawerOpen(true)}>
+            <Users size={18} color="#FFF" />
+            <Text style={s.tapsBtnText}>Open Taps Tonight & Connections</Text>
+          </TouchableOpacity>
+        ) : null}
 
-        <TouchableOpacity style={s.backBtn} onPress={() => router.replace('/(tabs)')}>
-          <Text style={s.backBtnText}>Return to Event Hub</Text>
-        </TouchableOpacity>
+        {isLockedInGame ? (
+          <View style={s.lockedHubNotice}>
+            <Lock size={15} color={Colors.text.copper} />
+            <Text style={s.lockedHubText}>
+              Locked in active round until it ends
+            </Text>
+          </View>
+        ) : (
+          <TouchableOpacity style={s.backBtn} onPress={() => router.replace('/(tabs)')}>
+            <Text style={s.backBtnText}>Return to Event Hub</Text>
+          </TouchableOpacity>
+        )}
       </ScrollView>
 
-      {myAttendee && currentUserId ? (
+      {canUseConnections && myAttendee && currentUserId ? (
         <TapsTonightDrawer
           visible={tapsDrawerOpen}
           eventId={eventId}
           userId={currentUserId}
-          exchangeService={new ContactExchangeService(supabase)}
+          exchangeService={exchangeService}
           onClose={() => setTapsDrawerOpen(false)}
         />
       ) : null}
@@ -907,12 +1144,14 @@ const s = StyleSheet.create({
   backBtnText: { color: Colors.text.secondary, fontWeight: '800', fontSize: 14 },
   roomModeBar: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 8,
     marginHorizontal: Spacing.md,
     marginBottom: Spacing.sm,
   },
   roomModeBtn: {
-    flex: 1,
+    flexGrow: 1,
+    minWidth: '30%',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -922,6 +1161,7 @@ const s = StyleSheet.create({
     borderColor: Colors.border.steelGray,
     borderRadius: BorderRadius.md,
     paddingVertical: 10,
+    paddingHorizontal: 8,
   },
   roomModeBtnActive: {
     backgroundColor: Colors.accent.copper,
@@ -1006,5 +1246,40 @@ const s = StyleSheet.create({
     fontWeight: '800',
     color: Colors.text.copper,
     letterSpacing: 0.8,
+  },
+  lockBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: Colors.accent.copper,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    marginHorizontal: Spacing.md,
+    marginTop: Spacing.xs,
+    borderRadius: BorderRadius.md,
+  },
+  lockBannerText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
+    flexShrink: 1,
+  },
+  lockedHubNotice: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    borderRadius: BorderRadius.md,
+    backgroundColor: Colors.background.darkSteel,
+    borderWidth: 1,
+    borderColor: Colors.border.steelGray,
+  },
+  lockedHubText: {
+    color: Colors.text.secondary,
+    fontSize: 13,
+    fontWeight: '700',
   },
 });
