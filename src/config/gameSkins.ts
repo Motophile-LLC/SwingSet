@@ -198,3 +198,17 @@ export function pickSkin(skinId: GameSkinId | 'random'): GameSkinDefinition {
   }
   return GAME_SKINS[skinId];
 }
+
+export {
+  GAME_CATEGORIES,
+  TOP_LEVEL_GAME_CATEGORIES,
+  WORD_GAME_SUB_MODES,
+  WORD_GAME_SUB_MODE_LIST,
+  PARTY_GAME_SUB_MODES,
+  PARTY_GAME_SUB_MODE_LIST,
+} from './gameCategories';
+export type {
+  GameCategoryDefinition,
+  WordGameSubModeDefinition,
+  PartyGameSubModeDefinition,
+} from './gameCategories';
