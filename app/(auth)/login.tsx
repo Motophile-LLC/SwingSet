@@ -141,6 +141,9 @@ export default function LoginScreen() {
     isHandlingCallbackRef.current = false;
     try {
       const redirectTo = getOAuthRedirectUrl();
+      if (__DEV__) {
+        console.log('[Ludivic Auth] OAuth redirectTo:', redirectTo);
+      }
       const { data, error } = await supabase.auth.signInWithOAuth({
         provider,
         options: {

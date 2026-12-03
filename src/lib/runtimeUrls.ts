@@ -1,11 +1,18 @@
 import Constants, { ExecutionEnvironment } from 'expo-constants';
 import * as Linking from 'expo-linking';
-import { Platform } from 'react-native';
+import { NativeModules, Platform } from 'react-native';
+
+function toExpoDevUrl(candidateUrl: string | null | undefined, cleanPath: string): string | null {
+  const match = candidateUrl?.match(/^(https?):\/\/([^/]+)/i);
+  if (!match) return null;
+  const scheme = match[1].toLowerCase() === 'https' ? 'exps' : 'exp';
+  return `${scheme}://${match[2]}/--/${cleanPath}`;
+}
 
 /**
  * Builds a runtime-appropriate URL for OAuth redirects and invite links:
  * - Web: `<origin>/<path>`
- * - Expo Go (StoreClient): `exp://<host>/--/<path>`
+ * - Expo Go (StoreClient or SDK 58 bare-reported dev bundle without EXDevLauncher): `exp://<host>/--/<path>`
  * - Standalone / dev-client builds: `ludivic://<path>`
  */
 export function buildRuntimeAppUrl(path: string): string {
@@ -18,7 +25,29 @@ export function buildRuntimeAppUrl(path: string): string {
     return Linking.createURL(cleanPath);
   }
 
-  if (Constants.executionEnvironment === ExecutionEnvironment.StoreClient) {
+  const isExpoGoRuntime =
+    Constants.executionEnvironment === ExecutionEnvironment.StoreClient ||
+    (Constants as { appOwnership?: string | null }).appOwnership === 'expo' ||
+    (__DEV__ && !NativeModules.EXDevLauncher);
+
+  if (isExpoGoRuntime && !NativeModules.EXDevLauncher) {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { getBundleOrigin } = require('expo/internal/bundle-origin') as {
+        getBundleOrigin: () => string | null;
+      };
+      const devUrl = toExpoDevUrl(getBundleOrigin(), cleanPath);
+      if (devUrl) return devUrl;
+    } catch {
+      // fall through
+    }
+
+    const scriptUrl: string | undefined =
+      NativeModules.SourceCode?.getConstants?.()?.scriptURL ??
+      NativeModules.SourceCode?.scriptURL;
+    const scriptDevUrl = toExpoDevUrl(scriptUrl, cleanPath);
+    if (scriptDevUrl) return scriptDevUrl;
+
     const hostUri =
       Constants.expoConfig?.hostUri ||
       (Constants.expoGoConfig as { debuggerHost?: string } | null)?.debuggerHost;

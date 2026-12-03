@@ -434,8 +434,11 @@ export const UserProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return promise;
   }, [hydrateFromSupabaseProfile]);
 
-  // Hydrate profile via Supabase Auth state lifecycle (avoids duplicate cold-start calls)
+  // Hydrate profile via Supabase Auth state lifecycle (avoids duplicate cold-start calls and GoTrue auth-lock deadlocks)
   useEffect(() => {
+    let active = true;
+    let deferredTimer: ReturnType<typeof setTimeout> | null = null;
+
     const { data: authListener } = supabase.auth.onAuthStateChange((event, session) => {
       if (session?.user) {
         if (
@@ -443,15 +446,31 @@ export const UserProvider: React.FC<{ children: React.ReactNode }> = ({ children
           event === 'SIGNED_IN' ||
           event === 'USER_UPDATED'
         ) {
-          void refreshProfileFromSupabase();
+          if (deferredTimer) {
+            clearTimeout(deferredTimer);
+          }
+          deferredTimer = setTimeout(() => {
+            deferredTimer = null;
+            if (active) {
+              void refreshProfileFromSupabase();
+            }
+          }, 0);
         }
       } else {
+        if (deferredTimer) {
+          clearTimeout(deferredTimer);
+          deferredTimer = null;
+        }
         setProfile(createInitialProfile());
         setIsLoadingProfile(false);
       }
     });
 
     return () => {
+      active = false;
+      if (deferredTimer) {
+        clearTimeout(deferredTimer);
+      }
       authListener.subscription.unsubscribe();
     };
   }, [refreshProfileFromSupabase]);
