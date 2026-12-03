@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <meta
+      name="description"
+      content="Ludivic Beta — Phone-first party games and icebreakers. One host runs the room, everyone plays from their own phone."
+    />
+    <title>Ludivic Beta — Phone-First Party Games &amp; Icebreakers</title>
+    <link rel="icon" type="image/png" href="./ludivic-logo.png" />
+    <link rel="stylesheet" href="./styles.css" />
+    <script src="./script.js" defer></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <header class="site-header">
+      <div class="container header-inner">
+        <a class="brand" href="#top" aria-label="Ludivic Beta Home">
+          <img
+            src="./ludivic-logo.png"
+            alt=""
+            width="32"
+            height="32"
+            class="brand-logo"
+          />
+          <span class="brand-name">Ludivic</span>
+          <span class="beta-pill">BETA</span>
+        </a>
+        <nav class="header-nav" aria-label="Primary">
+          <a href="#games">Games</a>
+          <a href="#hosts">Host Playbook</a>
+          <a href="#download" class="nav-cta">Install</a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main">
+      <!-- HERO & DOWNLOADS -->
+      <section id="download" class="hero">
+        <div class="container hero-inner">
+          <div class="eyebrow">BETA ACCESS • PHONE-FIRST PARTY GAMES</div>
+          <h1>Your community, in play.</h1>
+          <p class="hero-sub">
+            One host creates the room, and everyone plays live from their own
+            phone—zero extra hardware, no TV setup required.
+          </p>
+
+          <div class="cta-row">
+            <a
+              id="ios-download-btn"
+              class="btn btn-primary"
+              href="#download"
+            >
+              <span class="btn-title">Download for iPhone</span>
+              <span class="btn-meta">TestFlight Beta</span>
+            </a>
+
+            <a
+              id="android-download-btn"
+              class="btn btn-secondary"
+              href="#download"
+            >
+              <span class="btn-title">Download for Android</span>
+              <span class="btn-meta">Direct APK Install</span>
+            </a>
+          </div>
+
+          <p id="download-notice" class="download-notice" role="status" aria-live="polite"></p>
+
+          <div class="install-hints">
+            <p>
+              <strong>iPhone:</strong> Tap above, install Apple’s free TestFlight app if prompted, then tap <strong>Install</strong>.
+            </p>
+            <p>
+              <strong>Android:</strong> Open the downloaded <code>.apk</code> file and tap <strong>Allow</strong> when asked about unknown apps.
+            </p>
+          </div>
+
+          <ol class="steps-strip" aria-label="How to join in 3 steps">
+            <li class="step-card">
+              <span class="step-num">1</span>
+              <div>
+                <strong>Install &amp; Sign In</strong>
+                <span>Sign in with Google, Apple, or Email and pick a display name.</span>
+              </div>
+            </li>
+            <li class="step-card">
+              <span class="step-num">2</span>
+              <div>
+                <strong>Enter Invite Code + PIN</strong>
+                <span>Open the <strong>Play</strong> tab and enter your host’s code &amp; 6-digit Door PIN.</span>
+              </div>
+            </li>
+            <li class="step-card">
+              <span class="step-num">3</span>
+              <div>
+                <strong>Play Live Together</strong>
+                <span>Your screen updates automatically as the host switches games.</span>
+              </div>
+            </li>
+          </ol>
+        </div>
+      </section>
+
+      <!-- WHAT'S INSIDE -->
+      <section id="games" class="section">
+        <div class="container">
+          <div class="section-head">
+            <span class="section-kicker">WHAT’S INSIDE</span>
+            <h2>Six modes ready for your party</h2>
+            <p class="section-desc">
+              Switch modes anytime from the Event Room—kick things off with light
+              warm-ups and build up to full-room chaos.
+            </p>
+          </div>
+
+          <div class="games-grid">
+            <article class="game-card">
+              <div class="game-meta">
+                <span class="tag tag-copper">Warm-Up</span>
+                <span class="players">4–40+ players</span>
+              </div>
+              <h3>Icebreakers (Catalyst • Scramble • Mingle)</h3>
+              <p>
+                Get guests mixing across the room using quick 3-letter tap codes
+                and timed mingle prompts that pair people up naturally.
+              </p>
+            </article>
+
+            <article class="game-card">
+              <div class="game-meta">
+                <span class="tag tag-emerald">Solo or Teams</span>
+                <span class="players">2–50+ players</span>
+              </div>
+              <h3>Live Trivia</h3>
+              <p>
+                Fast, crowd-friendly trivia synced to every phone with countdown
+                timers, automatic scoring, and dramatic answer reveals.
+              </p>
+            </article>
+
+            <article class="game-card">
+              <div class="game-meta">
+                <span class="tag tag-copper">Camera &amp; Laughs</span>
+                <span class="players">3–40+ players</span>
+              </div>
+              <h3>Photo Hunt (Mad-Lib Stories)</h3>
+              <p>
+                Guests snap candid photos matching fill-in-the-blank party story
+                prompts; the host approves each pic before the group reveal.
+              </p>
+            </article>
+
+            <article class="game-card">
+              <div class="game-meta">
+                <span class="tag tag-emerald">Fast Rounds</span>
+                <span class="players">2–40+ players</span>
+              </div>
+              <h3>Word Games</h3>
+              <p>
+                Quick group brain-teasers on everyone’s phone—race the room in
+                <em>Vowel Reveal</em> and build words fast in <em>Anagram Blitz</em>.
+              </p>
+            </article>
+
+            <article class="game-card">
+              <div class="game-meta">
+                <span class="tag tag-crimson">2 Teams • Phone-Bump</span>
+                <span class="players">4–20+ players</span>
+              </div>
+              <h3>Catch Phrase / Taboo (Party Mode)</h3>
+              <p>
+                Pass the ticking hot potato between teams with a gentle phone
+                bump or 1-tap pass while the other team watches for Taboo slips.
+              </p>
+            </article>
+
+            <article class="game-card">
+              <div class="game-meta">
+                <span class="tag tag-copper">Draw &amp; Guess</span>
+                <span class="players">3–12+ players</span>
+              </div>
+              <h3>Telestrations (Party Mode)</h3>
+              <p>
+                Sketch a prompt, pass the chain to the next phone to guess it,
+                and finish with a hilarious group reveal and room award votes.
+              </p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- HOST PLAYBOOK -->
+      <section id="hosts" class="section section-alt">
+        <div class="container">
+          <div class="section-head">
+            <span class="section-kicker">FOR PARTY HOSTS</span>
+            <h2 id="hosts-heading">Host Playbook</h2>
+            <p class="section-desc">
+              Everything you need to run Ludivic cleanly—no dry run required, though
+              testing with 2 phones beforehand takes 3 minutes.
+            </p>
+          </div>
+
+          <section class="accordion" aria-labelledby="hosts-heading">
+            <details open>
+              <summary>Before guests arrive (5-minute setup)</summary>
+              <div class="details-body">
+                <ul>
+                  <li>
+                    Open Ludivic, sign in, and go to the <strong>Play</strong> tab → tap <strong>Host an Event</strong>.
+                  </li>
+                  <li>
+                    Pick your party name and vibe, then open the room and tap <strong>Share</strong> to grab your <strong>Invite Code</strong> and <strong>6-digit Door PIN</strong>.
+                  </li>
+                  <li>
+                    <strong>Pro tip:</strong> Text the guest invite below to your party group chat <em>before</em> guests arrive so everyone installs the app ahead of time.
+                  </li>
+                </ul>
+              </div>
+            </details>
+
+            <details>
+              <summary>Running the room &amp; switching games live</summary>
+              <div class="details-body">
+                <ul>
+                  <li>
+                    Use the mode bar inside your Event Room to switch between Icebreakers, Trivia, Photo Hunt, Word Games, Catch Phrase, and Telestrations.
+                  </li>
+                  <li>
+                    Everyone checked into the room automatically follows the mode you select—plus you can pause or rescue an AFK player anytime.
+                  </li>
+                  <li>
+                    In <strong>Photo Hunt</strong>, your Host screen shows pending photo submissions first so you can approve or reject them before the room sees them.
+                  </li>
+                </ul>
+              </div>
+            </details>
+
+            <details>
+              <summary>Tips for a smooth beta party</summary>
+              <div class="details-body">
+                <ul>
+                  <li>
+                    Start with <strong>Icebreakers</strong> or <strong>Trivia</strong> while people are arriving, then fire up <strong>Catch Phrase</strong> or <strong>Telestrations</strong> once the room has energy.
+                  </li>
+                  <li>
+                    Ask guests to keep sound on for <strong>Catch Phrase</strong> ticks and buzzers (or turn up your phone’s volume as Host).
+                  </li>
+                  <li>
+                    If someone joins late mid-round, they’ll automatically sync up on the next question, chain, or round.
+                  </li>
+                </ul>
+              </div>
+            </details>
+
+            <details>
+              <summary>Troubleshooting quick fixes (install, Wi-Fi, bump)</summary>
+              <div class="details-body">
+                <ul>
+                  <li>
+                    <strong>Google/Apple login didn’t bounce back:</strong> Close and reopen Ludivic once—most sessions finish immediately on relaunch.
+                  </li>
+                  <li>
+                    <strong>Spotty venue Wi-Fi:</strong> Cellular data works fine; if a screen looks behind, pull down or tap sync/re-enter the room.
+                  </li>
+                  <li>
+                    <strong>Phone-bump pass didn’t trigger:</strong> Every player also has 1-tap teammate/opposing player chips and a 3-letter code pass fallback right on screen.
+                  </li>
+                </ul>
+              </div>
+            </details>
+          </section>
+
+          <!-- COPYABLE GUEST GROUP-CHAT INVITE -->
+          <div class="invite-builder">
+            <div class="invite-builder-head">
+              <div>
+                <h3>Ready-to-send Guest Group Chat Message</h3>
+                <p>
+                  Optional: drop in your room’s Invite Code &amp; Door PIN, then
+                  copy and paste straight into your party chat.
+                </p>
+              </div>
+              <span class="copy">
+                <button
+                  type="button"
+                  class="copy-button"
+                  command="--copy"
+                  commandfor="guest-invite-snippet"
+                >
+                  <svg
+                    class="icon icon-copy"
+                    width="16"
+                    height="16"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                  </svg>
+                  <svg
+                    class="icon icon-check"
+                    width="16"
+                    height="16"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2.5"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <polyline points="20 6 9 17 4 12"></polyline>
+                  </svg>
+                  <span>Copy Guest Invite</span>
+                </button>
+                <span class="tip" role="status"></span>
+              </span>
+            </div>
+
+            <div class="builder-inputs">
+              <label class="field">
+                <span>Invite Code</span>
+                <input
+                  id="invite-code-input"
+                  type="text"
+                  placeholder="e.g. PARTY26"
+                  maxlength="24"
+                  autocomplete="off"
+                />
+              </label>
+              <label class="field">
+                <span>6-Digit Door PIN</span>
+                <input
+                  id="door-pin-input"
+                  type="text"
+                  inputmode="numeric"
+                  placeholder="e.g. 482910"
+                  maxlength="12"
+                  autocomplete="off"
+                />
+              </label>
+            </div>
+
+            <pre class="snippet-box"><code id="guest-invite-snippet"></code></pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- FEEDBACK FOOTER -->
+      <section id="feedback" class="section">
+        <div class="container">
+          <div class="feedback-card">
+            <div>
+              <span class="section-kicker">BETA FEEDBACK</span>
+              <h2>Tell us what landed (and what felt weird)</h2>
+              <p class="feedback-sub">
+                A quick 3-bullet text or screenshot right after the party helps us
+                polish Ludivic for everyone:
+              </p>
+              <ul class="feedback-list">
+                <li>Did anyone get stuck installing or joining the room?</li>
+                <li>Which game got the best reaction from the crowd?</li>
+                <li>Was anything confusing to run as the Host?</li>
+              </ul>
+            </div>
+            <div class="feedback-actions">
+              <a id="feedback-btn" class="btn btn-primary" href="#feedback">
+                <span class="btn-title">Send Beta Feedback</span>
+                <span class="btn-meta">Screenshots welcome</span>
+              </a>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <span><strong>Ludivic</strong> — Your community, in play.</span>
+        <span class="muted">Phone-first social party gaming beta</span>
+      </div>
+    </footer>
+  </body>
+</html>
