@@ -124,8 +124,8 @@ a {
 }
 
 .brand-name {
-  font-size: 1.15rem;
-  font-weight: 800;
+  font-size: 1.35rem;
+  font-weight: 900;
   letter-spacing: 0.02em;
 }
 
@@ -189,10 +189,35 @@ a {
   border-radius: 999px;
 }
 
+.hero-brand {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.hero-logo {
+  border-radius: 16px;
+  display: block;
+  box-shadow: 0 12px 32px rgba(90, 107, 255, 0.25);
+}
+
 .hero h1 {
-  font-size: clamp(2.1rem, 5vw, 3.25rem);
-  font-weight: 800;
-  letter-spacing: -0.02em;
+  font-size: clamp(3rem, 9.5vw, 4.75rem);
+  font-weight: 900;
+  letter-spacing: -0.03em;
+  line-height: 1.02;
+  background: linear-gradient(135deg, #ffffff 35%, #a7b2ff 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.hero-tagline {
+  margin: 0;
+  font-size: clamp(1.25rem, 3vw, 1.65rem);
+  font-weight: 700;
+  color: var(--text-primary);
 }
 
 .hero-sub {
@@ -200,6 +225,38 @@ a {
   max-inline-size: 58ch;
   font-size: clamp(1rem, 2.2vw, 1.15rem);
   color: var(--text-secondary);
+}
+
+.name-origin {
+  max-inline-size: 60ch;
+  background: var(--bg-dark-steel);
+  border: 1px solid var(--border-steel);
+  border-inline-start: 3px solid var(--accent-primary);
+  border-radius: var(--radius-md);
+  padding: 0.9rem 1.1rem;
+}
+
+.origin-label {
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: var(--text-accent);
+  margin-block-end: 0.25rem;
+}
+
+.origin-copy {
+  margin: 0;
+  font-size: 0.96rem;
+  color: var(--text-secondary);
+}
+
+.origin-copy em {
+  color: var(--text-primary);
+  font-style: italic;
+}
+
+.origin-copy strong {
+  color: var(--text-primary);
 }
 
 .cta-row {
@@ -731,6 +788,12 @@ a {
 @media (max-width: 600px) {
   .header-nav a:not(.nav-cta) {
     display: none;
+  }
+
+  .hero-logo {
+    inline-size: 52px;
+    block-size: 52px;
+    border-radius: 12px;
   }
 
   .btn {
