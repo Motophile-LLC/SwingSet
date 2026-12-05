@@ -300,6 +300,7 @@ export interface CatchPhraseLiveState {
     caughtHolderName: string;
     finalWord: string;
     wordsCleared: number;
+    stoppedEarly?: boolean;
   } | null;
   winnerTeam: PartyTeamId | null;
   sessionDbId: string | null;

@@ -120,9 +120,9 @@ const s = StyleSheet.create({
   },
   errorText: {
     color: Colors.text.secondary,
-    fontSize: 13,
+    fontSize: 15,
     textAlign: 'center',
-    lineHeight: 19,
+    lineHeight: 21,
   },
   retryBtn: {
     width: '100%',
@@ -133,7 +133,7 @@ const s = StyleSheet.create({
   },
   retryText: {
     color: '#FFFFFF',
-    fontSize: 14,
+    fontSize: 16,
     fontWeight: '800',
   },
   loginBtn: {
@@ -141,7 +141,7 @@ const s = StyleSheet.create({
   },
   loginText: {
     color: Colors.text.copper,
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '700',
   },
 });

@@ -183,7 +183,7 @@ const s = StyleSheet.create({
   },
   loadingText: {
     color: Colors.text.secondary,
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '700',
   },
   card: {
@@ -213,9 +213,9 @@ const s = StyleSheet.create({
   },
   desc: {
     color: Colors.text.secondary,
-    fontSize: 13,
+    fontSize: 15,
     textAlign: 'center',
-    lineHeight: 19,
+    lineHeight: 21,
   },
   btn: {
     width: '100%',
@@ -227,7 +227,7 @@ const s = StyleSheet.create({
   },
   btnText: {
     color: '#FFFFFF',
-    fontSize: 14,
+    fontSize: 16,
     fontWeight: '800',
   },
   secondaryBtn: {
@@ -241,7 +241,7 @@ const s = StyleSheet.create({
   },
   secondaryBtnText: {
     color: Colors.text.secondary,
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '700',
   },
 });

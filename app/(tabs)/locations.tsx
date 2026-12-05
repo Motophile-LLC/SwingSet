@@ -486,7 +486,7 @@ const s = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 8,
   },
-  searchInput: { flex: 1, color: Colors.text.primary, fontSize: 13, padding: 0 },
+  searchInput: { flex: 1, color: Colors.text.primary, fontSize: 15, padding: 0 },
   quickFilterRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -507,7 +507,7 @@ const s = StyleSheet.create({
     backgroundColor: Colors.accent.copper,
     borderColor: Colors.accent.copper,
   },
-  timePillText: { fontSize: 11, fontWeight: '700', color: Colors.text.secondary },
+  timePillText: { fontSize: 13, fontWeight: '700', color: Colors.text.secondary },
   timePillTextActive: { color: '#FFFFFF' },
   followingToggle: {
     flexDirection: 'row',
@@ -523,7 +523,7 @@ const s = StyleSheet.create({
   followingToggleActive: {
     backgroundColor: Colors.accent.copper,
   },
-  followingToggleText: { fontSize: 11, fontWeight: '700', color: Colors.text.copper },
+  followingToggleText: { fontSize: 13, fontWeight: '700', color: Colors.text.copper },
   categoryStrip: {
     paddingVertical: 8,
     gap: 8,
@@ -541,7 +541,7 @@ const s = StyleSheet.create({
     backgroundColor: Colors.accent.copper,
     borderColor: Colors.accent.copper,
   },
-  categoryChipText: { fontSize: 12, fontWeight: '700', color: Colors.text.secondary },
+  categoryChipText: { fontSize: 14, fontWeight: '700', color: Colors.text.secondary },
   categoryChipTextActive: { color: '#FFFFFF' },
   errCard: {
     flexDirection: 'row',
@@ -554,7 +554,7 @@ const s = StyleSheet.create({
     padding: 12,
     marginBottom: Spacing.md,
   },
-  errText: { color: Colors.accent.crimson, fontWeight: '700', fontSize: 12, flex: 1 },
+  errText: { color: Colors.accent.crimson, fontWeight: '700', fontSize: 14, flex: 1 },
   noticeCard: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -566,7 +566,7 @@ const s = StyleSheet.create({
     padding: 10,
     marginBottom: Spacing.md,
   },
-  noticeText: { color: Colors.accent.emerald, fontWeight: '700', fontSize: 12, flex: 1 },
+  noticeText: { color: Colors.accent.emerald, fontWeight: '700', fontSize: 14, flex: 1 },
   loadingBox: { paddingVertical: 36, alignItems: 'center' },
   emptyCard: {
     alignItems: 'center',
@@ -579,7 +579,7 @@ const s = StyleSheet.create({
     gap: 6,
   },
   emptyTitle: { fontSize: 15, fontWeight: '700', color: Colors.text.primary },
-  emptyDesc: { fontSize: 12, color: Colors.text.secondary, textAlign: 'center' },
+  emptyDesc: { fontSize: 14, color: Colors.text.secondary, textAlign: 'center' },
   eventCard: {
     backgroundColor: Colors.background.darkSteel,
     borderWidth: 1,
@@ -615,12 +615,12 @@ const s = StyleSheet.create({
   },
   categoryBadgeText: {
     color: Colors.text.copper,
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '800',
     letterSpacing: 0.4,
   },
   timeInline: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  timeText: { fontSize: 12, fontWeight: '600', color: Colors.text.secondary },
+  timeText: { fontSize: 14, fontWeight: '600', color: Colors.text.secondary },
   eventTitle: {
     fontSize: 18,
     fontWeight: '800',
@@ -631,12 +631,12 @@ const s = StyleSheet.create({
     alignItems: 'flex-start',
     gap: 6,
   },
-  venueLine: { flex: 1, fontSize: 13, color: Colors.text.secondary, lineHeight: 18 },
+  venueLine: { flex: 1, fontSize: 15, color: Colors.text.secondary, lineHeight: 20 },
   venueName: { fontWeight: '700', color: Colors.text.primary },
   eventDesc: {
-    fontSize: 13,
+    fontSize: 15,
     color: Colors.text.secondary,
-    lineHeight: 18,
+    lineHeight: 20,
   },
   checkInBtn: {
     flexDirection: 'row',
@@ -648,7 +648,7 @@ const s = StyleSheet.create({
     borderRadius: BorderRadius.sm,
     marginTop: 2,
   },
-  checkInBtnText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
+  checkInBtnText: { color: '#FFFFFF', fontSize: 16, fontWeight: '800' },
   followBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -663,6 +663,6 @@ const s = StyleSheet.create({
   followBtnActive: {
     backgroundColor: Colors.accent.copper,
   },
-  followBtnText: { fontSize: 11, fontWeight: '800', color: Colors.text.copper },
+  followBtnText: { fontSize: 13, fontWeight: '800', color: Colors.text.copper },
   followBtnTextActive: { color: '#FFFFFF' },
 });

@@ -10,9 +10,11 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Check, KeyRound, Lock } from 'lucide-react-native';
+import { Check, KeyRound, Lock, QrCode } from 'lucide-react-native';
 import { BorderRadius, Colors, Spacing } from '@/constants/theme';
 import { useUser } from '@/context/UserContext';
+import { QrScannerModal } from '@/src/components/QrScannerModal';
+import { parseScannedLudivicQr } from '@/src/lib/qrPayloads';
 import { supabase } from '@/src/lib/supabase';
 import { EventCheckinInfo, GenderType, InterestedInType } from '@/src/types/swingset';
 
@@ -56,6 +58,7 @@ export default function EventCheckinScreen() {
   );
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [scannerOpen, setScannerOpen] = useState(false);
 
   useEffect(() => {
     if (initialDoorPin) {
@@ -254,6 +257,42 @@ export default function EventCheckinScreen() {
     );
   }
 
+  const handleQrScanned = (rawValue: string) => {
+    setScannerOpen(false);
+    const parsed = parseScannedLudivicQr(rawValue);
+    if (parsed.kind === 'checkin') {
+      if (parsed.eventId === eventId) {
+        if (parsed.doorPin) {
+          setDoorPin(parsed.doorPin);
+          setErrorMsg('');
+        } else {
+          setErrorMsg('That check-in QR did not include a 6-digit Door PIN.');
+        }
+      } else {
+        router.replace({
+          pathname: '/event/[id]/checkin',
+          params: {
+            id: parsed.eventId,
+            ...(parsed.inviteCode ? { inviteCode: parsed.inviteCode } : {}),
+            ...(parsed.doorPin ? { doorPin: parsed.doorPin } : {}),
+          },
+        } as any);
+      }
+      return;
+    }
+    if (parsed.kind === 'pin') {
+      setDoorPin(parsed.pin);
+      setErrorMsg('');
+      return;
+    }
+    if (parsed.kind === 'code' && /^\d{6}$/.test(parsed.code)) {
+      setDoorPin(parsed.code);
+      setErrorMsg('');
+      return;
+    }
+    setErrorMsg('Scan the Confirmation / Door PIN QR from the host to auto-fill the 6-digit PIN.');
+  };
+
   const showMatchPrefs = eventInfo.is_lifestyle || eventInfo.category === 'Singles';
 
   return (
@@ -293,7 +332,25 @@ export default function EventCheckinScreen() {
             keyboardType="number-pad"
             maxLength={6}
           />
+          <TouchableOpacity
+            style={s.scanPinBtn}
+            onPress={() => {
+              setErrorMsg('');
+              setScannerOpen(true);
+            }}
+          >
+            <QrCode size={16} color={Colors.text.copper} />
+            <Text style={s.scanPinBtnText}>Scan Confirmation / Door PIN QR</Text>
+          </TouchableOpacity>
         </View>
+
+        <QrScannerModal
+          visible={scannerOpen}
+          title="Scan Confirmation / Door PIN QR"
+          subtitle="Scan the host's Door PIN QR code to fill your 6-digit confirmation PIN automatically."
+          onScanned={handleQrScanned}
+          onClose={() => setScannerOpen(false)}
+        />
 
         <View style={s.card}>
           <Text style={s.cardTitle}>Display Name *</Text>
@@ -394,10 +451,10 @@ const s = StyleSheet.create({
     textAlign: 'center',
   },
   lockedDesc: {
-    fontSize: 13,
+    fontSize: 15,
     color: Colors.text.secondary,
     textAlign: 'center',
-    lineHeight: 19,
+    lineHeight: 21,
   },
   scroll: { padding: Spacing.md, paddingBottom: Spacing.xl, gap: Spacing.md },
   headerBox: {
@@ -410,8 +467,8 @@ const s = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
   },
-  headerTitle: { fontSize: 13, fontWeight: '800', color: Colors.accent.copper },
-  headerSub: { fontSize: 13, color: Colors.text.primary, fontWeight: '700', marginTop: 2 },
+  headerTitle: { fontSize: 15, fontWeight: '800', color: Colors.accent.copper },
+  headerSub: { fontSize: 15, color: Colors.text.primary, fontWeight: '700', marginTop: 2 },
   errBox: {
     backgroundColor: 'rgba(217, 56, 58, 0.15)',
     borderColor: Colors.accent.crimson,
@@ -419,7 +476,7 @@ const s = StyleSheet.create({
     borderRadius: BorderRadius.md,
     padding: 10,
   },
-  errText: { color: Colors.accent.crimson, fontWeight: '600', fontSize: 13 },
+  errText: { color: Colors.accent.crimson, fontWeight: '600', fontSize: 15 },
   card: {
     backgroundColor: Colors.background.darkSteel,
     borderWidth: 1,
@@ -429,7 +486,7 @@ const s = StyleSheet.create({
     gap: 8,
   },
   cardTitle: {
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '800',
     color: Colors.text.primary,
     textTransform: 'uppercase',
@@ -446,6 +503,19 @@ const s = StyleSheet.create({
     color: Colors.accent.copper,
     textAlign: 'center',
   },
+  scanPinBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: Colors.background.card,
+    borderWidth: 1,
+    borderColor: Colors.accent.copper,
+    borderRadius: BorderRadius.md,
+    paddingVertical: 10,
+    marginTop: 4,
+  },
+  scanPinBtnText: { color: Colors.text.copper, fontSize: 15, fontWeight: '800' },
   input: {
     backgroundColor: Colors.background.inputBg,
     borderWidth: 1,
@@ -454,7 +524,7 @@ const s = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
     color: Colors.text.primary,
-    fontSize: 14,
+    fontSize: 16,
   },
   chipGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chipCard: {
@@ -472,7 +542,7 @@ const s = StyleSheet.create({
     borderColor: Colors.accent.copper,
     backgroundColor: 'rgba(90, 107, 255, 0.14)',
   },
-  chipCardText: { color: Colors.text.secondary, fontSize: 13, fontWeight: '600' },
+  chipCardText: { color: Colors.text.secondary, fontSize: 15, fontWeight: '600' },
   chipCardTextSel: { color: Colors.accent.copper, fontWeight: '700' },
   submitBtn: {
     width: '100%',

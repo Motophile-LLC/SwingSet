@@ -23,7 +23,13 @@ import {
   X,
 } from 'lucide-react-native';
 import { BorderRadius, Colors, Spacing } from '@/constants/theme';
+import { HostActiveRoundBar } from '@/src/components/HostActiveRoundBar';
 import { HostIntroBox } from '@/src/components/HostIntroBox';
+import {
+  HostRecapHighlight,
+  HostRoundRecapCard,
+  HostRoundRecapData,
+} from '@/src/components/HostRoundRecapCard';
 import { PHOTO_MADLIB_STORIES, PhotoMadLibSlot } from '@/src/data/photoMadLibs';
 import { supabase } from '@/src/lib/supabase';
 
@@ -103,6 +109,7 @@ interface PhotoMadLibModuleProps {
   currentUserId: string | null;
   currentDisplayName: string;
   onReelStart?: () => void;
+  onRoundActiveChange?: (isActive: boolean) => void;
 }
 
 export function PhotoMadLibModule({
@@ -111,6 +118,7 @@ export function PhotoMadLibModule({
   currentUserId,
   currentDisplayName,
   onReelStart,
+  onRoundActiveChange,
 }: PhotoMadLibModuleProps) {
   const [state, setState] = useState<PhotoLiveState>({
     storyId: PHOTO_MADLIB_STORIES[0].id,
@@ -124,7 +132,18 @@ export function PhotoMadLibModule({
   const [capturingSlot, setCapturingSlot] = useState<number | null>(null);
   const [showHostCapture, setShowHostCapture] = useState(false);
   const [attendeeTab, setAttendeeTab] = useState<'prompts' | 'reel'>('prompts');
+  const [showRecap, setShowRecap] = useState(false);
   const channelRef = useRef<any>(null);
+
+  useEffect(() => {
+    onRoundActiveChange?.(state.screensaverActive);
+  }, [onRoundActiveChange, state.screensaverActive]);
+
+  useEffect(() => {
+    return () => {
+      onRoundActiveChange?.(false);
+    };
+  }, [onRoundActiveChange]);
   const configRef = useRef<PhotoConfigPayload>({
     storyId: state.storyId,
     autoApprove: state.autoApprove,
@@ -460,8 +479,89 @@ export function PhotoMadLibModule({
     [activeStory.id, activeStory.slots, currentUserId, state.submissions]
   );
 
+  const hostRecap = useMemo<HostRoundRecapData | null>(() => {
+    if (!isHost || approvedForStory.length === 0) return null;
+
+    const highlights: HostRecapHighlight[] = [];
+    const contribCounts = new Map<string, number>();
+    const promptCounts = new Map<string, number>();
+
+    approvedForStory.forEach((sub) => {
+      contribCounts.set(sub.displayName, (contribCounts.get(sub.displayName) || 0) + 1);
+      promptCounts.set(sub.slotPrompt, (promptCounts.get(sub.slotPrompt) || 0) + 1);
+    });
+
+    const topContrib = Array.from(contribCounts.entries()).sort((a, b) => b[1] - a[1])[0];
+    if (topContrib) {
+      highlights.push({
+        label: 'Top Photographer',
+        headline: `${topContrib[0]} (${topContrib[1]} photo${topContrib[1] === 1 ? '' : 's'})`,
+        detail: `${contribCounts.size} guest${contribCounts.size === 1 ? '' : 's'} starred in "${activeStory.title}"`,
+        accent: 'gold',
+      });
+    }
+
+    const topPrompt = Array.from(promptCounts.entries()).sort((a, b) => b[1] - a[1])[0];
+    if (topPrompt) {
+      highlights.push({
+        label: 'Most Popular Prompt',
+        headline: `"${topPrompt[0]}"`,
+        detail: `${topPrompt[1]} approved submission${topPrompt[1] === 1 ? '' : 's'}`,
+        accent: 'copper',
+      });
+    }
+
+    const uniqueSlotsFilled = new Set(approvedForStory.map((s) => s.slotIndex)).size;
+    highlights.push({
+      label: 'Story Progress',
+      headline: `${uniqueSlotsFilled} of ${activeStory.slots.length} story scenes filled`,
+      detail: `${approvedForStory.length} total approved photos`,
+      accent: 'emerald',
+    });
+
+    const spotlight = approvedForStory[approvedForStory.length - 1];
+    if (spotlight?.storyCaption) {
+      highlights.push({
+        label: 'Spotlight Caption',
+        headline: `"${spotlight.storyCaption}"`,
+        detail: `Starring ${spotlight.displayName}`,
+        accent: 'crimson',
+      });
+    }
+
+    return {
+      gameTitle: 'Photo Mad Libs',
+      roundLabel: activeStory.title,
+      micOpener: topContrib
+        ? `"Let's check out '${activeStory.title}'! Shout out to ${topContrib[0]} for leading the camera roll with ${topContrib[1]} scene${topContrib[1] === 1 ? '' : 's'}!"`
+        : `"Here's our live Photo Story recap for '${activeStory.title}'!"`,
+      highlights,
+    };
+  }, [activeStory.slots.length, activeStory.title, approvedForStory, isHost]);
+
   return (
     <View style={s.wrapper}>
+      {isHost && state.screensaverActive ? (
+        <HostActiveRoundBar
+          gameLabel="Photo Story Reel"
+          statusText={`Live on all phones • ${approvedForStory.length} approved scene${approvedForStory.length === 1 ? '' : 's'}`}
+          stopLabel="Stop Live Reel"
+          confirmTitle="Stop Live Story Reel?"
+          confirmMessage="Stop broadcasting the photo reel to guests' phones and show the Host Mic Recap?"
+          onStopRound={() => {
+            broadcastConfig({
+              storyId: state.storyId,
+              autoApprove: state.autoApprove,
+              screensaverActive: false,
+            });
+            setShowRecap(true);
+          }}
+        />
+      ) : null}
+
+      {isHost && showRecap && hostRecap && !state.screensaverActive ? (
+        <HostRoundRecapCard recap={hostRecap} onDismiss={() => setShowRecap(false)} />
+      ) : null}
       {/* Header */}
       <View style={s.headerCard}>
         <View style={s.rowGap}>
@@ -501,6 +601,16 @@ export function PhotoMadLibModule({
       {isHost ? (
         <View style={s.card}>
           <Text style={s.sectionLabel}>HOST PHOTO STORY CONTROLS</Text>
+
+          {approvedForStory.length > 0 && !showRecap && !state.screensaverActive ? (
+            <TouchableOpacity
+              style={s.recapToggleBtn}
+              onPress={() => setShowRecap(true)}
+            >
+              <Sparkles size={15} color="#FBBF24" />
+              <Text style={s.recapToggleText}>Show Host Mic Recap ({approvedForStory.length} scenes)</Text>
+            </TouchableOpacity>
+          ) : null}
 
           <HostIntroBox
             gameTitle="Mad-Lib Photo Story"
@@ -544,7 +654,7 @@ export function PhotoMadLibModule({
                 })
               }
             >
-              <Text style={[s.toggleBtnText, state.autoApprove && { color: '#FFF' }]}>
+              <Text style={[s.toggleBtnText, state.autoApprove && { color: Colors.text.onEmerald }]}>
                 {state.autoApprove ? 'Auto-Approve: ON' : 'Host Inbox Approval: ON'}
               </Text>
             </TouchableOpacity>
@@ -595,8 +705,8 @@ export function PhotoMadLibModule({
                       style={s.approveBtn}
                       onPress={() => handleModerate(sub.id, 'approved')}
                     >
-                      <Check size={14} color="#FFF" />
-                      <Text style={s.modBtnText}>Approve</Text>
+                      <Check size={14} color={Colors.text.onEmerald} />
+                      <Text style={s.approveBtnText}>Approve</Text>
                     </TouchableOpacity>
                     <TouchableOpacity
                       style={s.rejectBtn}
@@ -765,7 +875,7 @@ export function PhotoMadLibModule({
                 style={[s.toggleBtn, storyScope === 'mine' && s.toggleBtnActive]}
                 onPress={() => setStoryScope('mine')}
               >
-                <Text style={[s.toggleBtnText, storyScope === 'mine' && { color: '#FFF' }]}>
+                <Text style={[s.toggleBtnText, storyScope === 'mine' && { color: Colors.text.onEmerald }]}>
                   My Story
                 </Text>
               </TouchableOpacity>
@@ -774,7 +884,7 @@ export function PhotoMadLibModule({
               style={[s.toggleBtn, storyScope === 'room' && s.toggleBtnActive]}
               onPress={() => setStoryScope('room')}
             >
-              <Text style={[s.toggleBtnText, storyScope === 'room' && { color: '#FFF' }]}>
+              <Text style={[s.toggleBtnText, storyScope === 'room' && { color: Colors.text.onEmerald }]}>
                 Room Story
               </Text>
             </TouchableOpacity>
@@ -841,7 +951,7 @@ const s = StyleSheet.create({
   },
   rowGap: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   headerTitle: { fontSize: 15, fontWeight: '800', color: Colors.text.primary },
-  headerSub: { fontSize: 12, color: Colors.text.secondary, lineHeight: 17 },
+  headerSub: { fontSize: 14, color: Colors.text.secondary, lineHeight: 19 },
   consentRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -851,7 +961,7 @@ const s = StyleSheet.create({
     padding: 8,
     marginTop: 4,
   },
-  consentText: { fontSize: 11, color: Colors.accent.emerald, fontWeight: '600', flex: 1 },
+  consentText: { fontSize: 13, color: Colors.accent.emerald, fontWeight: '600', flex: 1 },
   reelCard: {
     backgroundColor: Colors.background.darkSteel,
     borderWidth: 2,
@@ -861,10 +971,10 @@ const s = StyleSheet.create({
     gap: 8,
   },
   reelHeader: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  reelEyebrow: { fontSize: 11, fontWeight: '800', color: Colors.text.copper },
+  reelEyebrow: { fontSize: 13, fontWeight: '800', color: Colors.text.copper },
   reelImage: { width: '100%', height: 220, borderRadius: BorderRadius.sm, backgroundColor: '#000' },
   reelCaption: { fontSize: 15, fontWeight: '800', color: Colors.text.primary, lineHeight: 21 },
-  reelCredit: { fontSize: 11, color: Colors.text.secondary },
+  reelCredit: { fontSize: 13, color: Colors.text.secondary },
   card: {
     backgroundColor: Colors.background.darkSteel,
     borderWidth: 1,
@@ -873,8 +983,8 @@ const s = StyleSheet.create({
     padding: Spacing.md,
     gap: 10,
   },
-  sectionLabel: { fontSize: 11, fontWeight: '800', color: Colors.text.primary, letterSpacing: 0.5 },
-  subLabel: { fontSize: 11, fontWeight: '700', color: Colors.text.secondary },
+  sectionLabel: { fontSize: 13, fontWeight: '800', color: Colors.text.primary, letterSpacing: 0.5 },
+  subLabel: { fontSize: 13, fontWeight: '700', color: Colors.text.secondary },
   storyRow: { gap: 8 },
   storyChip: {
     paddingHorizontal: 12,
@@ -885,7 +995,7 @@ const s = StyleSheet.create({
     borderColor: Colors.border.steelGray,
   },
   storyChipActive: { backgroundColor: Colors.accent.copper, borderColor: Colors.accent.copper },
-  storyChipText: { fontSize: 11, fontWeight: '700', color: Colors.text.secondary },
+  storyChipText: { fontSize: 13, fontWeight: '700', color: Colors.text.secondary },
   storyChipTextActive: { color: '#FFFFFF' },
   toggleBtn: {
     flex: 1,
@@ -901,8 +1011,8 @@ const s = StyleSheet.create({
   },
   toggleBtnActive: { backgroundColor: Colors.accent.emerald, borderColor: Colors.accent.emerald },
   reelBtnActive: { backgroundColor: Colors.accent.copper, borderColor: Colors.accent.copper },
-  toggleBtnText: { fontSize: 11, fontWeight: '800', color: Colors.text.secondary },
-  emptyInboxText: { fontSize: 12, color: Colors.text.muted, fontStyle: 'italic' },
+  toggleBtnText: { fontSize: 13, fontWeight: '800', color: Colors.text.secondary },
+  emptyInboxText: { fontSize: 14, color: Colors.text.muted, fontStyle: 'italic' },
   inboxItem: {
     flexDirection: 'row',
     gap: 10,
@@ -912,8 +1022,8 @@ const s = StyleSheet.create({
     alignItems: 'center',
   },
   inboxThumb: { width: 68, height: 68, borderRadius: BorderRadius.sm, backgroundColor: '#000' },
-  inboxName: { fontSize: 13, fontWeight: '800', color: Colors.text.primary },
-  inboxPrompt: { fontSize: 11, color: Colors.text.secondary },
+  inboxName: { fontSize: 15, fontWeight: '800', color: Colors.text.primary },
+  inboxPrompt: { fontSize: 13, color: Colors.text.secondary },
   approveBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -932,8 +1042,9 @@ const s = StyleSheet.create({
     paddingVertical: 6,
     borderRadius: BorderRadius.sm,
   },
-  modBtnText: { color: '#FFF', fontSize: 11, fontWeight: '800' },
-  guideStep: { fontSize: 12, color: Colors.text.secondary, lineHeight: 18 },
+  modBtnText: { color: '#FFF', fontSize: 13, fontWeight: '800' },
+  approveBtnText: { color: Colors.text.onEmerald, fontSize: 13, fontWeight: '800' },
+  guideStep: { fontSize: 14, color: Colors.text.secondary, lineHeight: 20 },
   slotCard: {
     backgroundColor: Colors.background.card,
     borderWidth: 1,
@@ -951,8 +1062,8 @@ const s = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 2,
   },
-  slotBadgeText: { fontSize: 10, fontWeight: '800', color: Colors.text.copper },
-  slotPrompt: { fontSize: 14, fontWeight: '700', color: Colors.text.primary, lineHeight: 19 },
+  slotBadgeText: { fontSize: 12, fontWeight: '800', color: Colors.text.copper },
+  slotPrompt: { fontSize: 16, fontWeight: '700', color: Colors.text.primary, lineHeight: 21 },
   snapBtn: {
     flex: 1,
     flexDirection: 'row',
@@ -963,7 +1074,7 @@ const s = StyleSheet.create({
     borderRadius: BorderRadius.sm,
     paddingVertical: 9,
   },
-  snapBtnText: { color: '#FFF', fontSize: 12, fontWeight: '800' },
+  snapBtnText: { color: '#FFF', fontSize: 14, fontWeight: '800' },
   libBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -975,7 +1086,7 @@ const s = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 9,
   },
-  libBtnText: { color: Colors.text.copper, fontSize: 12, fontWeight: '800' },
+  libBtnText: { color: Colors.text.copper, fontSize: 14, fontWeight: '800' },
   timelineFrame: {
     backgroundColor: Colors.background.card,
     borderWidth: 1,
@@ -985,12 +1096,12 @@ const s = StyleSheet.create({
     gap: 8,
   },
   timelineTop: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  timelineNum: { fontSize: 10, fontWeight: '800', color: Colors.text.copper },
-  timelineBy: { fontSize: 11, fontWeight: '700', color: Colors.text.secondary, flex: 1 },
+  timelineNum: { fontSize: 12, fontWeight: '800', color: Colors.text.copper },
+  timelineBy: { fontSize: 13, fontWeight: '700', color: Colors.text.secondary, flex: 1 },
   timelineImage: { width: '100%', height: 190, borderRadius: BorderRadius.sm, backgroundColor: '#000' },
-  timelineCaption: { fontSize: 13, fontWeight: '700', color: Colors.text.primary, lineHeight: 19 },
+  timelineCaption: { fontSize: 15, fontWeight: '700', color: Colors.text.primary, lineHeight: 21 },
   slotCardDone: {
-    opacity: 0.58,
+    opacity: 0.8,
     borderColor: Colors.accent.emerald,
   },
   slotPromptDone: {
@@ -1007,7 +1118,7 @@ const s = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 2,
   },
-  doneBadgeText: { fontSize: 10, fontWeight: '800', color: Colors.accent.emerald },
+  doneBadgeText: { fontSize: 12, fontWeight: '800', color: Colors.accent.emerald },
   doneBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1017,7 +1128,7 @@ const s = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 8,
   },
-  doneBarText: { fontSize: 12, fontWeight: '700', color: Colors.accent.emerald },
+  doneBarText: { fontSize: 14, fontWeight: '700', color: Colors.accent.emerald },
   attendeeTabRow: { flexDirection: 'row', gap: 8 },
   attendeeTabBtn: {
     flex: 1,
@@ -1035,7 +1146,7 @@ const s = StyleSheet.create({
     backgroundColor: Colors.accent.copper,
     borderColor: Colors.accent.copper,
   },
-  attendeeTabText: { fontSize: 12, fontWeight: '800', color: Colors.text.secondary },
+  attendeeTabText: { fontSize: 14, fontWeight: '800', color: Colors.text.secondary },
   attendeeTabTextActive: { color: '#FFFFFF' },
   hostCaptureToggle: {
     flexDirection: 'row',
@@ -1048,5 +1159,18 @@ const s = StyleSheet.create({
     borderRadius: BorderRadius.md,
     paddingVertical: 11,
   },
-  hostCaptureToggleText: { fontSize: 12, fontWeight: '800', color: Colors.text.copper },
+  hostCaptureToggleText: { fontSize: 14, fontWeight: '800', color: Colors.text.copper },
+  recapToggleBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(251, 191, 36, 0.14)',
+    borderWidth: 1,
+    borderColor: '#FBBF24',
+    borderRadius: BorderRadius.sm,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+  },
+  recapToggleText: { fontSize: 14, fontWeight: '800', color: '#FDE68A' },
 });

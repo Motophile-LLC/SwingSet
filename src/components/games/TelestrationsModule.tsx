@@ -16,16 +16,17 @@ import {
   Palette,
   Pencil,
   Play,
+  RotateCcw,
   Shuffle,
   SkipForward,
   Sliders,
-  Square,
   Trash2,
   Users,
   Volume2,
   VolumeX,
 } from 'lucide-react-native';
 import { BorderRadius, Colors, Spacing } from '@/constants/theme';
+import { HostActiveRoundBar } from '@/src/components/HostActiveRoundBar';
 import { HostIntroBox } from '@/src/components/HostIntroBox';
 import {
   DRAWING_COLORS,
@@ -1243,6 +1244,50 @@ export function TelestrationsModule({
     timerPreset,
   ]);
 
+  const handleStopToRevealOrComplete = useCallback(async () => {
+    if (!isHost) return;
+    const cur = sessionRef.current;
+    if (!cur) return;
+
+    if (entriesRef.current.length === 0) {
+      await handleCompleteReveal();
+      return;
+    }
+
+    const nextSession: TelestrationsSession = {
+      ...cur,
+      status: 'reveal',
+      step_deadline: null,
+      reveal_chain_index: 0,
+      reveal_step_index: 0,
+      updated_at: new Date().toISOString(),
+    };
+    sessionRef.current = nextSession;
+    setSession(nextSession);
+
+    broadcastFullState({
+      session: nextSession,
+      chains: chainsRef.current,
+      entries: entriesRef.current,
+      reactions: reactionsRef.current,
+    });
+
+    try {
+      await supabase
+        .from('telestrations_sessions')
+        .update({
+          status: 'reveal',
+          step_deadline: null,
+          reveal_chain_index: 0,
+          reveal_step_index: 0,
+          updated_at: nextSession.updated_at,
+        })
+        .eq('id', cur.id);
+    } catch {
+      // Non-blocking
+    }
+  }, [broadcastFullState, handleCompleteReveal, isHost]);
+
   // ==========================================
   // HOST LOBBY ACTIONS
   // ==========================================
@@ -1402,31 +1447,31 @@ export function TelestrationsModule({
     if (hostInSession) {
       return (
         <View style={s.wrap}>
-          {/* Compact Host Quick Controls Bar */}
-          <View style={s.hostCompactBar}>
-            <View style={s.hostCompactTop}>
-              <Text style={s.hostCompactLabel}>
-                HOST: STEP {session.current_step}/{session.total_steps} •{' '}
-                {submittedSet.size}/{totalPlayers} READY
-              </Text>
-              <View style={s.hostCompactBtns}>
+          <HostActiveRoundBar
+            gameLabel="Telestrations"
+            statusText={`Step ${session.current_step} of ${session.total_steps} (${session.step_type.toUpperCase()}) • ${submittedSet.size}/${totalPlayers} ready`}
+            stopLabel="Stop & Reveal"
+            confirmMessage="Stop sketching/guessing now and jump to the Reveal & Host Recap?"
+            onStopRound={handleStopToRevealOrComplete}
+            secondaryActions={
+              <>
                 <TouchableOpacity
                   style={s.forceChip}
                   onPress={() => void advanceCurrentStep()}
                 >
-                  <SkipForward size={12} color="#FFFFFF" />
-                  <Text style={s.forceChipText}>Next Step</Text>
+                  <SkipForward size={13} color="#FFFFFF" />
+                  <Text style={s.forceChipText}>Force Next Step</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
-                  style={s.endRoundChip}
+                  style={s.cancelLobbyChip}
                   onPress={() => void handleBackToLobby()}
                 >
-                  <Square size={11} color="#FFFFFF" />
-                  <Text style={s.endRoundChipText}>End</Text>
+                  <RotateCcw size={13} color={Colors.text.secondary} />
+                  <Text style={s.cancelLobbyChipText}>Cancel to Lobby</Text>
                 </TouchableOpacity>
-              </View>
-            </View>
-          </View>
+              </>
+            }
+          />
 
           <TelestrationsPlayerView
             session={session}
@@ -1456,6 +1501,31 @@ export function TelestrationsModule({
     // Pure Host Moderator Phone Dashboard
     return (
       <View style={s.wrap}>
+        <HostActiveRoundBar
+          gameLabel="Telestrations"
+          statusText={`Step ${session.current_step} of ${session.total_steps} • ${formatClock(modSecondsLeft)} left • ${submittedSet.size}/${totalPlayers} ready`}
+          stopLabel="Stop & Reveal"
+          confirmMessage="Stop sketching/guessing now and jump to the Reveal & Host Recap?"
+          onStopRound={handleStopToRevealOrComplete}
+          secondaryActions={
+            <>
+              <TouchableOpacity
+                style={s.forceChip}
+                onPress={() => void advanceCurrentStep()}
+              >
+                <SkipForward size={13} color="#FFFFFF" />
+                <Text style={s.forceChipText}>Force Next Step</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={s.cancelLobbyChip}
+                onPress={() => void handleBackToLobby()}
+              >
+                <RotateCcw size={13} color={Colors.text.secondary} />
+                <Text style={s.cancelLobbyChipText}>Cancel to Lobby</Text>
+              </TouchableOpacity>
+            </>
+          }
+        />
         <View style={s.hostCard}>
           <View style={s.hostHeaderRow}>
             <View style={s.badgeRow}>
@@ -1511,23 +1581,6 @@ export function TelestrationsModule({
               );
             })}
           </View>
-
-          <View style={s.modActionsRow}>
-            <TouchableOpacity
-              style={s.forceNextBtn}
-              onPress={() => void advanceCurrentStep()}
-            >
-              <SkipForward size={15} color="#FFFFFF" />
-              <Text style={s.primaryBtnText}>Force Next Step</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={s.stopBtn}
-              onPress={() => void handleBackToLobby()}
-            >
-              <Square size={14} color="#FFFFFF" />
-              <Text style={s.primaryBtnText}>End Game</Text>
-            </TouchableOpacity>
-          </View>
         </View>
       </View>
     );
@@ -1541,27 +1594,40 @@ export function TelestrationsModule({
     (session.status === 'reveal' || session.status === 'completed')
   ) {
     return (
-      <TelestrationsPlayerView
-        session={session}
-        chains={chains}
-        entries={entries}
-        reactions={reactions}
-        currentUserId={currentUserId}
-        isHost={true}
-        lobbySummary={lobbySummary}
-        isMuted={isMuted}
-        submitting={submitting}
-        errorMsg={errorMsg}
-        onToggleMute={toggleMute}
-        onSubmitDrawing={handleSubmitDrawing}
-        onSubmitGuess={handleSubmitGuess}
-        onToggleReaction={handleToggleReaction}
-        onScrollLockChange={onScrollLockChange}
-        onNavigateReveal={handleNavigateReveal}
-        onCompleteReveal={handleCompleteReveal}
-        onToggleChainMatch={handleToggleChainMatch}
-        onBackToLobby={handleBackToLobby}
-      />
+      <View style={s.wrap}>
+        {session.status === 'reveal' ? (
+          <HostActiveRoundBar
+            gameLabel="Telestrations Reveal"
+            statusText={`Book ${(session.reveal_chain_index || 0) + 1} of ${Math.max(1, chains.length)}`}
+            stopLabel="Finish & Show Recap"
+            confirmTitle="Finish Reveal Early?"
+            confirmMessage="Wrap up the sketchbook reveal now and jump straight to Awards & Host Mic Recap?"
+            onStopRound={handleCompleteReveal}
+          />
+        ) : null}
+
+        <TelestrationsPlayerView
+          session={session}
+          chains={chains}
+          entries={entries}
+          reactions={reactions}
+          currentUserId={currentUserId}
+          isHost={true}
+          lobbySummary={lobbySummary}
+          isMuted={isMuted}
+          submitting={submitting}
+          errorMsg={errorMsg}
+          onToggleMute={toggleMute}
+          onSubmitDrawing={handleSubmitDrawing}
+          onSubmitGuess={handleSubmitGuess}
+          onToggleReaction={handleToggleReaction}
+          onScrollLockChange={onScrollLockChange}
+          onNavigateReveal={handleNavigateReveal}
+          onCompleteReveal={handleCompleteReveal}
+          onToggleChainMatch={handleToggleChainMatch}
+          onBackToLobby={handleBackToLobby}
+        />
+      </View>
     );
   }
 
@@ -1947,7 +2013,7 @@ const s = StyleSheet.create({
   },
   customizeSummaryText: {
     flex: 1,
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '700',
     color: Colors.text.secondary,
   },
@@ -1961,7 +2027,7 @@ const s = StyleSheet.create({
     backgroundColor: 'rgba(90, 107, 255, 0.14)',
   },
   customizeBadgeText: {
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
     color: Colors.text.copper,
   },
@@ -1980,8 +2046,8 @@ const s = StyleSheet.create({
   },
   overviewBody: {
     color: Colors.text.secondary,
-    fontSize: 13,
-    lineHeight: 18,
+    fontSize: 15,
+    lineHeight: 20,
   },
   hostCard: {
     backgroundColor: Colors.background.card,
@@ -2008,7 +2074,7 @@ const s = StyleSheet.create({
   },
   eyebrow: {
     color: Colors.text.copper,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
     letterSpacing: 0.7,
   },
@@ -2024,7 +2090,7 @@ const s = StyleSheet.create({
   },
   sectionLabel: {
     color: Colors.text.secondary,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
     letterSpacing: 0.6,
   },
@@ -2047,7 +2113,7 @@ const s = StyleSheet.create({
   },
   configChipText: {
     color: Colors.text.secondary,
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '700',
   },
   configChipTextActive: {
@@ -2064,8 +2130,8 @@ const s = StyleSheet.create({
     borderRadius: BorderRadius.md,
     padding: 10,
     color: Colors.text.primary,
-    fontSize: 13,
-    lineHeight: 18,
+    fontSize: 15,
+    lineHeight: 20,
   },
   toggleRow: {
     flexDirection: 'row',
@@ -2079,12 +2145,12 @@ const s = StyleSheet.create({
   },
   toggleTitle: {
     color: Colors.text.primary,
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '800',
   },
   toggleSub: {
     color: Colors.text.secondary,
-    fontSize: 11,
+    fontSize: 13,
     marginTop: 2,
   },
   rosterHeaderRow: {
@@ -2106,16 +2172,16 @@ const s = StyleSheet.create({
   },
   shuffleBtnText: {
     color: Colors.text.primary,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
   },
   rosterHint: {
     color: Colors.text.muted,
-    fontSize: 11,
+    fontSize: 13,
   },
   emptyTeamText: {
     color: Colors.text.muted,
-    fontSize: 12,
+    fontSize: 14,
     fontStyle: 'italic',
   },
   activePlayerChip: {
@@ -2128,7 +2194,7 @@ const s = StyleSheet.create({
   },
   activePlayerText: {
     color: Colors.text.primary,
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '800',
   },
   benchBox: {
@@ -2137,7 +2203,7 @@ const s = StyleSheet.create({
   },
   benchLabel: {
     color: Colors.text.muted,
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '800',
     letterSpacing: 0.5,
   },
@@ -2151,7 +2217,7 @@ const s = StyleSheet.create({
   },
   benchChipText: {
     color: Colors.text.secondary,
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '700',
   },
   testCanvasToggle: {
@@ -2167,7 +2233,7 @@ const s = StyleSheet.create({
   },
   testCanvasToggleText: {
     color: Colors.text.copper,
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '800',
   },
   testCanvasBox: {
@@ -2200,18 +2266,18 @@ const s = StyleSheet.create({
   },
   testClearText: {
     color: Colors.accent.crimson,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
   },
   warnText: {
     color: Colors.accent.crimson,
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '700',
     textAlign: 'center',
   },
   tipText: {
     color: Colors.text.copper,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '700',
     textAlign: 'center',
   },
@@ -2248,7 +2314,7 @@ const s = StyleSheet.create({
   },
   hostCompactLabel: {
     color: Colors.text.copper,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '900',
     letterSpacing: 0.4,
     flex: 1,
@@ -2269,8 +2335,24 @@ const s = StyleSheet.create({
   },
   forceChipText: {
     color: '#FFFFFF',
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
+  },
+  cancelLobbyChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: Colors.background.card,
+    borderWidth: 1,
+    borderColor: Colors.border.steelGray,
+    borderRadius: BorderRadius.sm,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  cancelLobbyChipText: {
+    color: Colors.text.secondary,
+    fontSize: 13,
+    fontWeight: '700',
   },
   endRoundChip: {
     flexDirection: 'row',
@@ -2283,7 +2365,7 @@ const s = StyleSheet.create({
   },
   endRoundChipText: {
     color: '#FFFFFF',
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
   },
   timerPill: {
@@ -2299,7 +2381,7 @@ const s = StyleSheet.create({
   },
   timerPillText: {
     color: Colors.accent.emerald,
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '900',
     fontVariant: ['tabular-nums'],
   },
@@ -2310,7 +2392,7 @@ const s = StyleSheet.create({
   },
   modSub: {
     color: Colors.text.secondary,
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '700',
   },
   checklistWrap: {
@@ -2333,12 +2415,12 @@ const s = StyleSheet.create({
   checkName: {
     flex: 1,
     color: Colors.text.primary,
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '700',
   },
   checkStatus: {
     color: Colors.text.secondary,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
   },
   modActionsRow: {

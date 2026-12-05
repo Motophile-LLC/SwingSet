@@ -78,7 +78,7 @@ const s = StyleSheet.create({
   },
   headerTitle: {
     flex: 1,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
     color: Colors.text.copper,
     letterSpacing: 0.4,
@@ -95,8 +95,8 @@ const s = StyleSheet.create({
   },
   scriptText: {
     color: Colors.text.primary,
-    fontSize: 13,
-    lineHeight: 19,
+    fontSize: 15,
+    lineHeight: 21,
     fontStyle: 'italic',
     fontWeight: '600',
   },
@@ -106,7 +106,7 @@ const s = StyleSheet.create({
   },
   bulletText: {
     color: Colors.text.secondary,
-    fontSize: 11,
-    lineHeight: 16,
+    fontSize: 13,
+    lineHeight: 18,
   },
 });

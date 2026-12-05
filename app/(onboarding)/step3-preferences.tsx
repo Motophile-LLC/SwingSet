@@ -400,7 +400,7 @@ const s = StyleSheet.create({
     paddingVertical: 3,
     marginBottom: 6,
   },
-  badgeText: { color: Colors.accent.copper, fontSize: 10, fontWeight: '800' },
+  badgeText: { color: Colors.accent.copper, fontSize: 12, fontWeight: '800' },
   barBg: {
     height: 4,
     backgroundColor: Colors.border.steelGray,
@@ -416,7 +416,7 @@ const s = StyleSheet.create({
     padding: 10,
     marginBottom: Spacing.md,
   },
-  errText: { color: Colors.accent.crimson, fontWeight: '600', fontSize: 13 },
+  errText: { color: Colors.accent.crimson, fontWeight: '600', fontSize: 15 },
   banner: {
     backgroundColor: 'rgba(90, 107, 255, 0.14)',
     borderWidth: 1,
@@ -426,11 +426,11 @@ const s = StyleSheet.create({
     marginBottom: Spacing.lg,
   },
   bannerHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 4 },
-  bannerTitle: { color: Colors.accent.copper, fontWeight: '800', fontSize: 12, letterSpacing: 0.5 },
-  bannerBody: { color: Colors.text.secondary, fontSize: 12, lineHeight: 17 },
+  bannerTitle: { color: Colors.accent.copper, fontWeight: '800', fontSize: 14, letterSpacing: 0.5 },
+  bannerBody: { color: Colors.text.secondary, fontSize: 14, lineHeight: 19 },
   group: { marginBottom: Spacing.lg },
   label: {
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '800',
     color: Colors.text.primary,
     marginBottom: 8,
@@ -449,7 +449,7 @@ const s = StyleSheet.create({
     alignItems: 'center',
   },
   chipSel: { borderColor: Colors.accent.copper, backgroundColor: 'rgba(90, 107, 255, 0.14)' },
-  chipText: { color: Colors.text.secondary, fontSize: 13, fontWeight: '600' },
+  chipText: { color: Colors.text.secondary, fontSize: 15, fontWeight: '600' },
   chipTextSel: { color: Colors.accent.copper, fontWeight: '700' },
   vaultCard: {
     backgroundColor: Colors.background.darkSteel,
@@ -462,8 +462,8 @@ const s = StyleSheet.create({
   },
   vaultSub: {
     color: Colors.text.secondary,
-    fontSize: 11,
-    lineHeight: 16,
+    fontSize: 13,
+    lineHeight: 18,
     marginBottom: 4,
   },
   vaultRow: {
@@ -477,7 +477,7 @@ const s = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 8,
   },
-  vaultInput: { flex: 1, color: Colors.text.primary, fontSize: 13, fontWeight: '600' },
+  vaultInput: { flex: 1, color: Colors.text.primary, fontSize: 15, fontWeight: '600' },
   finishBtn: {
     backgroundColor: Colors.accent.copper,
     borderRadius: BorderRadius.md,

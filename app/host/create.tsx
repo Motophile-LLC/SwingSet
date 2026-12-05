@@ -457,8 +457,8 @@ const s = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
   },
-  headerTitle: { fontSize: 13, fontWeight: '800', color: Colors.accent.copper, letterSpacing: 0.5 },
-  headerSub: { fontSize: 12, color: Colors.text.secondary },
+  headerTitle: { fontSize: 15, fontWeight: '800', color: Colors.accent.copper, letterSpacing: 0.5 },
+  headerSub: { fontSize: 14, color: Colors.text.secondary },
   errBox: {
     backgroundColor: 'rgba(255, 92, 122, 0.14)',
     borderColor: Colors.accent.crimson,
@@ -466,7 +466,7 @@ const s = StyleSheet.create({
     borderRadius: BorderRadius.md,
     padding: 10,
   },
-  errText: { color: Colors.accent.crimson, fontWeight: '700', fontSize: 13 },
+  errText: { color: Colors.accent.crimson, fontWeight: '700', fontSize: 15 },
   card: {
     backgroundColor: Colors.background.darkSteel,
     borderWidth: 1,
@@ -476,8 +476,8 @@ const s = StyleSheet.create({
     gap: 6,
   },
   rowCards: { flexDirection: 'row', gap: Spacing.md },
-  label: { fontSize: 11, fontWeight: '800', color: Colors.text.primary, textTransform: 'uppercase' },
-  subLabel: { fontSize: 11, fontWeight: '700', color: Colors.text.secondary },
+  label: { fontSize: 13, fontWeight: '800', color: Colors.text.primary, textTransform: 'uppercase' },
+  subLabel: { fontSize: 13, fontWeight: '700', color: Colors.text.secondary },
   choiceRow: { flexDirection: 'row', gap: 10, marginTop: 4 },
   choiceCard: {
     flex: 1,
@@ -492,9 +492,9 @@ const s = StyleSheet.create({
     borderColor: Colors.accent.copper,
     backgroundColor: 'rgba(90, 107, 255, 0.14)',
   },
-  choiceTitle: { fontSize: 14, fontWeight: '800', color: Colors.text.secondary },
+  choiceTitle: { fontSize: 16, fontWeight: '800', color: Colors.text.secondary },
   choiceTitleActive: { color: Colors.text.primary },
-  choiceDesc: { fontSize: 11, color: Colors.text.muted, lineHeight: 15 },
+  choiceDesc: { fontSize: 13, color: Colors.text.muted, lineHeight: 18 },
   pillWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 },
   pill: {
     paddingHorizontal: 12,
@@ -512,7 +512,7 @@ const s = StyleSheet.create({
     backgroundColor: Colors.accent.crimson,
     borderColor: Colors.accent.crimson,
   },
-  pillText: { fontSize: 12, fontWeight: '700', color: Colors.text.secondary },
+  pillText: { fontSize: 14, fontWeight: '700', color: Colors.text.secondary },
   pillTextActive: { color: '#FFFFFF' },
   badgeInfo: {
     flexDirection: 'row',
@@ -523,7 +523,7 @@ const s = StyleSheet.create({
     borderRadius: BorderRadius.sm,
     backgroundColor: 'rgba(255, 92, 122, 0.12)',
   },
-  badgeInfoText: { fontSize: 11, color: '#FFB4C2', flex: 1, fontWeight: '600' },
+  badgeInfoText: { fontSize: 13, color: '#FFB4C2', flex: 1, fontWeight: '600' },
   badgeInfoTrivia: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -533,9 +533,9 @@ const s = StyleSheet.create({
     borderRadius: BorderRadius.sm,
     backgroundColor: 'rgba(90, 107, 255, 0.14)',
   },
-  badgeInfoTriviaText: { fontSize: 11, color: Colors.text.copper, flex: 1, fontWeight: '600' },
+  badgeInfoTriviaText: { fontSize: 13, color: Colors.text.copper, flex: 1, fontWeight: '600' },
   disclosureHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  disclosureSummary: { fontSize: 12, color: Colors.text.copper, fontWeight: '700', marginTop: 2 },
+  disclosureSummary: { fontSize: 14, color: Colors.text.copper, fontWeight: '700', marginTop: 2 },
   codeHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   input: {
     backgroundColor: Colors.background.inputBg,
@@ -545,7 +545,7 @@ const s = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
     color: Colors.text.primary,
-    fontSize: 14,
+    fontSize: 16,
   },
   pinInput: {
     backgroundColor: Colors.background.inputBg,

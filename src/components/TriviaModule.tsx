@@ -23,7 +23,13 @@ import {
   Sliders,
 } from 'lucide-react-native';
 import { BorderRadius, Colors, Spacing } from '@/constants/theme';
+import { HostActiveRoundBar } from '@/src/components/HostActiveRoundBar';
 import { HostIntroBox } from '@/src/components/HostIntroBox';
+import {
+  HostRecapHighlight,
+  HostRoundRecapCard,
+  HostRoundRecapData,
+} from '@/src/components/HostRoundRecapCard';
 import { supabase } from '@/src/lib/supabase';
 import { EventAttendee } from '@/src/types/swingset';
 import {
@@ -76,8 +82,25 @@ interface TriviaLiveState {
   // Teammate suggested picks keyed by teamId -> userId -> pick
   teamSuggestions: Record<string, Record<string, TeamMemberPick>>;
   // Final locked answer keyed by teamId (in teams mode) or userId (in solo mode)
-  lockedAnswers: Record<string, { optionIndex: number; label: string }>;
+  lockedAnswers: Record<string, { optionIndex: number; label: string; answeredAtMs?: number }>;
   sentAtMs?: number;
+}
+
+interface TriviaQuestionLogAnswer {
+  id: string;
+  name: string;
+  optionIndex: number;
+  optionText: string;
+  elapsedMs: number | null;
+  isCorrect: boolean;
+}
+
+interface TriviaQuestionLog {
+  questionId: string;
+  prompt: string;
+  options: string[];
+  correctIndex: number;
+  answers: TriviaQuestionLogAnswer[];
 }
 
 type TriviaTeamActionPayload =
@@ -146,11 +169,14 @@ export function TriviaModule({
   const [customOpts, setCustomOpts] = useState<[string, string, string, string]>(['', '', '', '']);
   const [customCorrect, setCustomCorrect] = useState<0 | 1 | 2 | 3>(0);
   const [secondsLeft, setSecondsLeft] = useState<number>(30);
+  const [roundQuestionLogs, setRoundQuestionLogs] = useState<TriviaQuestionLog[]>([]);
 
   const channelRef = useRef<any>(null);
   const stateRef = useRef(state);
   stateRef.current = state;
   const clockOffsetMsRef = useRef(0);
+  const questionStartedAtRef = useRef<number | null>(null);
+  const roundQuestionLogsRef = useRef<TriviaQuestionLog[]>([]);
 
   const isRoundActive = state.phase === 'question' || state.phase === 'revealed';
 
@@ -260,7 +286,11 @@ export function TriviaModule({
           ...cur,
           lockedAnswers: {
             ...cur.lockedAnswers,
-            [ans.userId]: { optionIndex: ans.optionIndex, label: ans.displayName },
+            [ans.userId]: {
+              optionIndex: ans.optionIndex,
+              label: ans.displayName,
+              answeredAtMs: Date.now(),
+            },
           },
         };
       }
@@ -276,7 +306,11 @@ export function TriviaModule({
           ...cur,
           lockedAnswers: {
             ...cur.lockedAnswers,
-            [team.id]: { optionIndex: ans.optionIndex, label: team.name },
+            [team.id]: {
+              optionIndex: ans.optionIndex,
+              label: team.name,
+              answeredAtMs: Date.now(),
+            },
           },
         };
       }
@@ -488,6 +522,7 @@ export function TriviaModule({
         cur.activeQuestion?.id
       );
       const dur = cur.questionDurationSec || 30;
+      questionStartedAtRef.current = Date.now();
       void recordQuestionUsed(q.id);
       broadcastState({
         ...cur,
@@ -507,36 +542,96 @@ export function TriviaModule({
   const handleStartNewRound = () => {
     const cur = stateRef.current;
     const nextRound = cur.phase === 'round_complete' ? (cur.roundNumber || 1) + 1 : cur.roundNumber || 1;
+    roundQuestionLogsRef.current = [];
+    setRoundQuestionLogs([]);
     handleStartQuestion(0, 0, nextRound);
   };
+
+  const scoreAndLogQuestion = useCallback(
+    (cur: TriviaLiveState): { teams: TriviaTeam[]; soloScores: Record<string, { name: string; score: number }> } => {
+      if (!cur.activeQuestion) {
+        return { teams: cur.teams, soloScores: cur.soloScores };
+      }
+      const correctIdx = cur.activeQuestion.correctIndex;
+      const pts = cur.activeQuestion.points;
+      const qStartedAt = questionStartedAtRef.current;
+      const qOptions = cur.activeQuestion.options;
+
+      let nextTeams = cur.teams;
+      const nextSolo = { ...cur.soloScores };
+      const loggedAnswers: TriviaQuestionLogAnswer[] = [];
+
+      if (cur.playMode === 'teams') {
+        nextTeams = cur.teams.map((t) => {
+          const locked = cur.lockedAnswers[t.id];
+          if (locked) {
+            const isCorrect = locked.optionIndex === correctIdx;
+            loggedAnswers.push({
+              id: t.id,
+              name: t.name,
+              optionIndex: locked.optionIndex,
+              optionText: qOptions[locked.optionIndex] || `Option ${OPTION_LETTERS[locked.optionIndex] || '?'}`,
+              elapsedMs:
+                qStartedAt && locked.answeredAtMs
+                  ? Math.max(0, locked.answeredAtMs - qStartedAt)
+                  : null,
+              isCorrect,
+            });
+            if (isCorrect) {
+              return { ...t, score: t.score + pts };
+            }
+          }
+          return t;
+        });
+      } else {
+        Object.entries(cur.lockedAnswers).forEach(([uid, ans]) => {
+          const prev = nextSolo[uid] || { name: ans.label, score: 0 };
+          const isCorrect = ans.optionIndex === correctIdx;
+          loggedAnswers.push({
+            id: uid,
+            name: ans.label,
+            optionIndex: ans.optionIndex,
+            optionText: qOptions[ans.optionIndex] || `Option ${OPTION_LETTERS[ans.optionIndex] || '?'}`,
+            elapsedMs:
+              qStartedAt && ans.answeredAtMs
+                ? Math.max(0, ans.answeredAtMs - qStartedAt)
+                : null,
+            isCorrect,
+          });
+          nextSolo[uid] = {
+            name: ans.label,
+            score: prev.score + (isCorrect ? pts : 0),
+          };
+        });
+      }
+
+      const logEntry: TriviaQuestionLog = {
+        questionId: cur.activeQuestion.id,
+        prompt: cur.activeQuestion.question,
+        options: qOptions,
+        correctIndex: correctIdx,
+        answers: loggedAnswers,
+      };
+      const existingIdx = roundQuestionLogsRef.current.findIndex(
+        (l) => l.questionId === logEntry.questionId
+      );
+      const nextLogs =
+        existingIdx >= 0
+          ? roundQuestionLogsRef.current.map((l, idx) => (idx === existingIdx ? logEntry : l))
+          : [...roundQuestionLogsRef.current, logEntry];
+      roundQuestionLogsRef.current = nextLogs;
+      setRoundQuestionLogs(nextLogs);
+
+      return { teams: nextTeams, soloScores: nextSolo };
+    },
+    []
+  );
 
   const handleRevealAndScore = useCallback(() => {
     if (!isHost) return;
     const cur = stateRef.current;
     if (!cur.activeQuestion || cur.phase !== 'question') return;
-    const correctIdx = cur.activeQuestion.correctIndex;
-    const pts = cur.activeQuestion.points;
-
-    let nextTeams = cur.teams;
-    const nextSolo = { ...cur.soloScores };
-
-    if (cur.playMode === 'teams') {
-      nextTeams = cur.teams.map((t) => {
-        const locked = cur.lockedAnswers[t.id];
-        if (locked && locked.optionIndex === correctIdx) {
-          return { ...t, score: t.score + pts };
-        }
-        return t;
-      });
-    } else {
-      Object.entries(cur.lockedAnswers).forEach(([uid, ans]) => {
-        const prev = nextSolo[uid] || { name: ans.label, score: 0 };
-        nextSolo[uid] = {
-          name: ans.label,
-          score: prev.score + (ans.optionIndex === correctIdx ? pts : 0),
-        };
-      });
-    }
+    const { teams: nextTeams, soloScores: nextSolo } = scoreAndLogQuestion(cur);
 
     broadcastState({
       ...cur,
@@ -545,7 +640,31 @@ export function TriviaModule({
       teams: nextTeams,
       soloScores: nextSolo,
     });
-  }, [broadcastState, isHost]);
+  }, [broadcastState, isHost, scoreAndLogQuestion]);
+
+  const handleStopRound = useCallback(() => {
+    if (!isHost) return;
+    const cur = stateRef.current;
+    if (cur.phase !== 'question' && cur.phase !== 'revealed') return;
+
+    if (cur.phase === 'question' && cur.activeQuestion && Object.keys(cur.lockedAnswers).length > 0) {
+      const { teams: nextTeams, soloScores: nextSolo } = scoreAndLogQuestion(cur);
+      broadcastState({
+        ...cur,
+        phase: 'round_complete',
+        questionEndsAt: null,
+        teams: nextTeams,
+        soloScores: nextSolo,
+      });
+      return;
+    }
+
+    broadcastState({
+      ...cur,
+      phase: 'round_complete',
+      questionEndsAt: null,
+    });
+  }, [broadcastState, isHost, scoreAndLogQuestion]);
 
   // Auto-reveal & award points when timer hits 0s (host triggers broadcast once)
   useEffect(() => {
@@ -592,6 +711,8 @@ export function TriviaModule({
 
   const performResetScores = () => {
     const cur = stateRef.current;
+    roundQuestionLogsRef.current = [];
+    setRoundQuestionLogs([]);
     broadcastState({
       ...cur,
       phase: 'lobby',
@@ -731,6 +852,130 @@ export function TriviaModule({
     );
   }, [state.playMode, state.teams, state.soloScores, attendees, hostUserId]);
 
+  const hostRecap = useMemo<HostRoundRecapData | null>(() => {
+    if (!isHost || state.phase !== 'round_complete') return null;
+
+    const highlights: HostRecapHighlight[] = [];
+    const leader = leaderboard[0];
+    const runnerUp = leaderboard[1];
+
+    if (leader && leader.score > 0) {
+      const tiedLeaders = leaderboard.filter((r) => r.score === leader.score);
+      if (tiedLeaders.length > 1) {
+        highlights.push({
+          label: 'Co-Leaders on Top',
+          headline: `${tiedLeaders.map((t) => t.name).join(' & ')} (${leader.score} pts)`,
+          detail: 'Deadlocked at the top of the board!',
+          accent: 'gold',
+        });
+      } else {
+        const marginText =
+          runnerUp && runnerUp.score > 0
+            ? `Leading ${runnerUp.name} by ${leader.score - runnerUp.score} pts`
+            : 'Holding the #1 spot';
+        highlights.push({
+          label: 'Top Scorer',
+          headline: `${leader.name} — ${leader.score} pts`,
+          detail: marginText,
+          accent: 'gold',
+        });
+      }
+    }
+
+    const allAnswers = roundQuestionLogs.flatMap((q) =>
+      q.answers.map((a) => ({ ...a, questionPrompt: q.prompt }))
+    );
+
+    if (allAnswers.length > 0) {
+      // Most common answer across the round (grouped by question + optionText)
+      const pickBuckets = new Map<
+        string,
+        { optionText: string; count: number; isCorrect: boolean; questionPrompt: string; names: string[] }
+      >();
+      allAnswers.forEach((a) => {
+        const key = `${a.questionPrompt}::${a.optionIndex}`;
+        const existing = pickBuckets.get(key) || {
+          optionText: a.optionText,
+          count: 0,
+          isCorrect: a.isCorrect,
+          questionPrompt: a.questionPrompt,
+          names: [],
+        };
+        existing.count += 1;
+        existing.names.push(a.name);
+        pickBuckets.set(key, existing);
+      });
+
+      const sortedBuckets = Array.from(pickBuckets.values()).sort((a, b) => b.count - a.count);
+      const mostCommon = sortedBuckets[0];
+      if (mostCommon && mostCommon.count >= 2) {
+        highlights.push({
+          label: 'Most Common Answer',
+          headline: `"${mostCommon.optionText}" (${mostCommon.count} picks)`,
+          detail: mostCommon.isCorrect
+            ? 'The room nailed this one together.'
+            : 'Crowd trap — everyone walked right into the wrong answer!',
+          accent: mostCommon.isCorrect ? 'emerald' : 'crimson',
+        });
+      }
+
+      // Lone-wolf / oddest wrong pick
+      const loneWrong = sortedBuckets.find((b) => b.count === 1 && !b.isCorrect);
+      const loneAny = sortedBuckets.find((b) => b.count === 1);
+      const oddest = loneWrong || loneAny;
+      if (oddest) {
+        highlights.push({
+          label: 'Oddest / Lone-Wolf Pick',
+          headline: `${oddest.names[0]} went rogue with "${oddest.optionText}"`,
+          detail: oddest.isCorrect
+            ? 'Only one in the room to get it right!'
+            : `Nobody else guessed that on "${oddest.questionPrompt.slice(0, 52)}${oddest.questionPrompt.length > 52 ? '...' : ''}"`,
+          accent: 'copper',
+        });
+      }
+
+      // Fastest correct responder
+      const fastestCorrect = allAnswers
+        .filter((a) => a.isCorrect && typeof a.elapsedMs === 'number')
+        .sort((a, b) => (a.elapsedMs ?? 999999) - (b.elapsedMs ?? 999999))[0];
+      if (fastestCorrect && fastestCorrect.elapsedMs !== null) {
+        highlights.push({
+          label: 'Fastest Fingers',
+          headline: `${fastestCorrect.name} locked "${fastestCorrect.optionText}" in ${(fastestCorrect.elapsedMs / 1000).toFixed(1)}s`,
+          accent: 'emerald',
+        });
+      }
+
+      const correctCount = allAnswers.filter((a) => a.isCorrect).length;
+      const accuracyPct = Math.round((correctCount / allAnswers.length) * 100);
+      highlights.push({
+        label: 'Room Accuracy',
+        headline: `${accuracyPct}% correct across ${roundQuestionLogs.length} question${roundQuestionLogs.length === 1 ? '' : 's'}`,
+        detail: `${correctCount} of ${allAnswers.length} locked answers scored points`,
+        accent: 'copper',
+      });
+    } else {
+      highlights.push({
+        label: 'Round Summary',
+        headline: `${roundQuestionLogs.length} question${roundQuestionLogs.length === 1 ? '' : 's'} played`,
+        detail: 'No locked answers were recorded this round.',
+        accent: 'copper',
+      });
+    }
+
+    const micOpener =
+      leader && leader.score > 0
+        ? `"Round ${state.roundNumber} is in the books! ${leader.name} leads the room with ${leader.score} points — let's hear it for them!"`
+        : `"Round ${state.roundNumber} of ${state.genre} is wrapped! Ready to jump into the next round?"`;
+
+    return {
+      gameTitle: `Trivia (${state.genre})`,
+      roundLabel: `Round ${state.roundNumber}`,
+      micOpener,
+      highlights,
+    };
+  }, [isHost, leaderboard, roundQuestionLogs, state.genre, state.phase, state.roundNumber]);
+
   const myTeamSuggestions = myTeam ? Object.values(state.teamSuggestions[myTeam.id] || {}) : [];
   const myTeamLocked = myTeam ? state.lockedAnswers[myTeam.id] : undefined;
   const mySoloLocked = currentUserId ? state.lockedAnswers[currentUserId] : undefined;
@@ -759,6 +1004,16 @@ export function TriviaModule({
       {isHost ? (
         <View style={s.card}>
           <Text style={s.sectionLabel}>HOST TRIVIA CONTROLS</Text>
+
+          {isRoundActive ? (
+            <HostActiveRoundBar
+              gameLabel="Trivia"
+              statusText={`Round ${state.roundNumber} • Q${(state.roundQuestionIndex || 0) + 1} of ${state.questionsPerRound}${state.phase === 'question' ? ` • ${secondsLeft}s left` : ' • Answer Revealed'}`}
+              onStopRound={handleStopRound}
+            />
+          ) : null}
+
+          {hostRecap ? <HostRoundRecapCard recap={hostRecap} /> : null}
 
           {state.phase === 'lobby' && state.roundNumber === 1 ? (
             <HostIntroBox
@@ -916,8 +1171,8 @@ export function TriviaModule({
               </TouchableOpacity>
             ) : state.phase === 'question' ? (
               <TouchableOpacity style={s.revealBtn} onPress={handleRevealAndScore}>
-                <Eye size={15} color="#FFF" />
-                <Text style={s.primaryBtnText}>Reveal Answer & Score</Text>
+                <Eye size={15} color={Colors.text.onEmerald} />
+                <Text style={s.revealBtnText}>Reveal Answer & Score</Text>
               </TouchableOpacity>
             ) : (
               <TouchableOpacity style={s.primaryBtn} onPress={handleNextQuestion}>
@@ -932,6 +1187,7 @@ export function TriviaModule({
 
             <TouchableOpacity style={s.resetBtn} onPress={handleResetScores}>
               <RotateCcw size={15} color={Colors.text.secondary} />
+              <Text style={s.resetBtnText}>Reset Scores</Text>
             </TouchableOpacity>
           </View>
 
@@ -1305,7 +1561,7 @@ const s = StyleSheet.create({
     gap: 6,
   },
   headerRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  headerTitle: { fontSize: 14, fontWeight: '800', color: Colors.text.primary, flex: 1 },
+  headerTitle: { fontSize: 16, fontWeight: '800', color: Colors.text.primary, flex: 1 },
   modeBadge: {
     backgroundColor: Colors.background.card,
     borderWidth: 1,
@@ -1314,8 +1570,8 @@ const s = StyleSheet.create({
     paddingVertical: 3,
     borderRadius: BorderRadius.sm,
   },
-  modeBadgeText: { fontSize: 10, fontWeight: '800', color: Colors.text.copper },
-  headerSub: { fontSize: 12, color: Colors.text.secondary, lineHeight: 17 },
+  modeBadgeText: { fontSize: 12, fontWeight: '800', color: Colors.text.copper },
+  headerSub: { fontSize: 14, color: Colors.text.secondary, lineHeight: 19 },
   card: {
     backgroundColor: Colors.background.darkSteel,
     borderWidth: 1,
@@ -1324,8 +1580,8 @@ const s = StyleSheet.create({
     padding: Spacing.md,
     gap: 10,
   },
-  sectionLabel: { fontSize: 11, fontWeight: '800', color: Colors.text.primary, letterSpacing: 0.5 },
-  subLabel: { fontSize: 11, fontWeight: '700', color: Colors.text.secondary },
+  sectionLabel: { fontSize: 13, fontWeight: '800', color: Colors.text.primary, letterSpacing: 0.5 },
+  subLabel: { fontSize: 13, fontWeight: '700', color: Colors.text.secondary },
   rowGap: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   modeBtn: {
     flex: 1,
@@ -1340,7 +1596,7 @@ const s = StyleSheet.create({
     borderRadius: BorderRadius.sm,
   },
   modeBtnActive: { backgroundColor: Colors.accent.copper, borderColor: Colors.accent.copper },
-  modeBtnText: { fontSize: 12, fontWeight: '700', color: Colors.text.secondary },
+  modeBtnText: { fontSize: 14, fontWeight: '700', color: Colors.text.secondary },
   modeBtnTextActive: { color: '#FFFFFF' },
   genreRow: { gap: 8, paddingVertical: 2 },
   genreChip: {
@@ -1352,7 +1608,7 @@ const s = StyleSheet.create({
     borderColor: Colors.border.steelGray,
   },
   genreChipActive: { backgroundColor: Colors.accent.copper, borderColor: Colors.accent.copper },
-  genreChipText: { fontSize: 11, fontWeight: '700', color: Colors.text.secondary },
+  genreChipText: { fontSize: 13, fontWeight: '700', color: Colors.text.secondary },
   genreChipTextActive: { color: '#FFFFFF' },
   primaryBtn: {
     flex: 1,
@@ -1374,13 +1630,24 @@ const s = StyleSheet.create({
     paddingVertical: 11,
     borderRadius: BorderRadius.sm,
   },
-  primaryBtnText: { color: '#FFFFFF', fontWeight: '800', fontSize: 13 },
+  primaryBtnText: { color: '#FFFFFF', fontWeight: '800', fontSize: 15 },
+  revealBtnText: { color: Colors.text.onEmerald, fontWeight: '800', fontSize: 15 },
   resetBtn: {
-    padding: 11,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 11,
+    paddingHorizontal: 12,
     borderRadius: BorderRadius.sm,
     backgroundColor: Colors.background.card,
     borderWidth: 1,
     borderColor: Colors.border.steelGray,
+  },
+  resetBtnText: {
+    color: Colors.text.secondary,
+    fontWeight: '700',
+    fontSize: 14,
   },
   customToggle: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 4 },
   customizeSummaryRow: {
@@ -1395,7 +1662,7 @@ const s = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 8,
   },
-  customizeSummaryText: { flex: 1, fontSize: 12, fontWeight: '700', color: Colors.text.secondary },
+  customizeSummaryText: { flex: 1, fontSize: 14, fontWeight: '700', color: Colors.text.secondary },
   customizeBadge: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1405,8 +1672,8 @@ const s = StyleSheet.create({
     borderRadius: BorderRadius.sm,
     backgroundColor: 'rgba(90, 107, 255, 0.14)',
   },
-  customizeBadgeText: { fontSize: 11, fontWeight: '800', color: Colors.text.copper },
-  customToggleText: { fontSize: 12, fontWeight: '700', color: Colors.text.copper },
+  customizeBadgeText: { fontSize: 13, fontWeight: '800', color: Colors.text.copper },
+  customToggleText: { fontSize: 14, fontWeight: '700', color: Colors.text.copper },
   customForm: { gap: 8, marginTop: 6 },
   customOptRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   correctPick: {
@@ -1423,7 +1690,7 @@ const s = StyleSheet.create({
     backgroundColor: Colors.accent.emerald,
     borderColor: Colors.accent.emerald,
   },
-  correctPickText: { color: '#FFFFFF', fontWeight: '800', fontSize: 13 },
+  correctPickText: { color: '#FFFFFF', fontWeight: '800', fontSize: 15 },
   input: {
     backgroundColor: Colors.background.inputBg,
     borderWidth: 1,
@@ -1432,7 +1699,7 @@ const s = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 8,
     color: Colors.text.primary,
-    fontSize: 13,
+    fontSize: 15,
   },
   joinBtn: {
     backgroundColor: Colors.accent.copper,
@@ -1440,15 +1707,15 @@ const s = StyleSheet.create({
     paddingVertical: 10,
     borderRadius: BorderRadius.sm,
   },
-  joinBtnText: { color: '#FFFFFF', fontWeight: '800', fontSize: 12 },
+  joinBtnText: { color: '#FFFFFF', fontWeight: '800', fontSize: 14 },
   teamStatusBox: {
     backgroundColor: Colors.background.card,
     borderRadius: BorderRadius.sm,
     padding: 10,
     gap: 4,
   },
-  teamStatusText: { color: Colors.text.primary, fontWeight: '700', fontSize: 12 },
-  teamMembersText: { color: Colors.text.secondary, fontSize: 11 },
+  teamStatusText: { color: Colors.text.primary, fontWeight: '700', fontSize: 14 },
+  teamMembersText: { color: Colors.text.secondary, fontSize: 13 },
   teamList: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   teamChip: {
     paddingHorizontal: 10,
@@ -1459,7 +1726,7 @@ const s = StyleSheet.create({
     borderColor: Colors.border.steelGray,
   },
   teamChipActive: { borderColor: Colors.accent.emerald, backgroundColor: 'rgba(52, 211, 153, 0.14)' },
-  teamChipText: { fontSize: 12, fontWeight: '700', color: Colors.text.secondary },
+  teamChipText: { fontSize: 14, fontWeight: '700', color: Colors.text.secondary },
   teamChipTextActive: { color: Colors.accent.emerald },
   questionCard: {
     backgroundColor: Colors.background.darkSteel,
@@ -1470,8 +1737,8 @@ const s = StyleSheet.create({
     gap: 10,
   },
   qHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  qMeta: { fontSize: 10, fontWeight: '800', color: Colors.text.copper },
-  qStatus: { fontSize: 10, fontWeight: '800', color: Colors.accent.emerald },
+  qMeta: { fontSize: 12, fontWeight: '800', color: Colors.text.copper },
+  qStatus: { fontSize: 12, fontWeight: '800', color: Colors.accent.emerald },
   qText: { fontSize: 17, fontWeight: '800', color: Colors.text.primary, lineHeight: 23 },
   optionBtn: {
     flexDirection: 'row',
@@ -1494,8 +1761,8 @@ const s = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  optionLetter: { color: Colors.text.primary, fontWeight: '800', fontSize: 12 },
-  optionText: { flex: 1, color: Colors.text.primary, fontSize: 14, fontWeight: '600' },
+  optionLetter: { color: Colors.text.primary, fontWeight: '800', fontSize: 14 },
+  optionText: { flex: 1, color: Colors.text.primary, fontSize: 16, fontWeight: '600' },
   captainPanel: {
     backgroundColor: Colors.background.card,
     borderWidth: 1,
@@ -1505,10 +1772,10 @@ const s = StyleSheet.create({
     gap: 8,
     marginTop: 4,
   },
-  captainTitle: { fontSize: 11, fontWeight: '800', color: Colors.text.copper },
-  captainSub: { fontSize: 11, color: Colors.text.secondary },
+  captainTitle: { fontSize: 13, fontWeight: '800', color: Colors.text.copper },
+  captainSub: { fontSize: 13, color: Colors.text.secondary },
   suggestionList: { gap: 3 },
-  suggestionItem: { fontSize: 12, color: Colors.text.primary },
+  suggestionItem: { fontSize: 14, color: Colors.text.primary },
   lockRow: { flexDirection: 'row', gap: 6 },
   lockBtn: {
     flex: 1,
@@ -1520,7 +1787,7 @@ const s = StyleSheet.create({
     alignItems: 'center',
   },
   lockBtnActive: { backgroundColor: Colors.accent.copper, borderColor: Colors.accent.copper },
-  lockBtnText: { color: Colors.text.secondary, fontSize: 11, fontWeight: '800' },
+  lockBtnText: { color: Colors.text.secondary, fontSize: 13, fontWeight: '800' },
   lockBtnTextActive: { color: '#FFFFFF' },
   waitingCard: {
     alignItems: 'center',
@@ -1531,8 +1798,8 @@ const s = StyleSheet.create({
     borderRadius: BorderRadius.md,
     gap: 6,
   },
-  waitingTitle: { fontSize: 14, fontWeight: '800', color: Colors.text.primary },
-  waitingSub: { fontSize: 12, color: Colors.text.secondary, textAlign: 'center' },
+  waitingTitle: { fontSize: 16, fontWeight: '800', color: Colors.text.primary },
+  waitingSub: { fontSize: 14, color: Colors.text.secondary, textAlign: 'center' },
   attendeeGuide: {
     width: '100%',
     backgroundColor: Colors.background.card,
@@ -1544,15 +1811,15 @@ const s = StyleSheet.create({
     marginTop: 6,
   },
   attendeeGuideTitle: {
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '800',
     color: Colors.text.copper,
     letterSpacing: 0.4,
   },
   attendeeGuideStep: {
-    fontSize: 12,
+    fontSize: 14,
     color: Colors.text.secondary,
-    lineHeight: 17,
+    lineHeight: 19,
   },
   leaderRow: {
     flexDirection: 'row',
@@ -1563,9 +1830,9 @@ const s = StyleSheet.create({
     borderRadius: BorderRadius.sm,
   },
   leaderRank: { fontSize: 15, fontWeight: '900', color: Colors.text.copper, width: 28 },
-  leaderName: { fontSize: 14, fontWeight: '700', color: Colors.text.primary },
-  leaderSub: { fontSize: 11, color: Colors.text.muted },
-  leaderScore: { fontSize: 14, fontWeight: '800', color: Colors.accent.emerald },
+  leaderName: { fontSize: 16, fontWeight: '700', color: Colors.text.primary },
+  leaderSub: { fontSize: 13, color: Colors.text.muted },
+  leaderScore: { fontSize: 16, fontWeight: '800', color: Colors.accent.emerald },
   timerChoiceBtn: {
     flex: 1,
     flexDirection: 'row',
@@ -1582,7 +1849,7 @@ const s = StyleSheet.create({
     backgroundColor: Colors.accent.copper,
     borderColor: Colors.accent.copper,
   },
-  timerChoiceText: { fontSize: 12, fontWeight: '700', color: Colors.text.secondary },
+  timerChoiceText: { fontSize: 14, fontWeight: '700', color: Colors.text.secondary },
   timerChoiceTextActive: { color: '#FFFFFF' },
   timerPill: {
     flexDirection: 'row',
@@ -1599,7 +1866,7 @@ const s = StyleSheet.create({
     backgroundColor: 'rgba(255, 92, 122, 0.16)',
     borderColor: Colors.accent.crimson,
   },
-  timerPillText: { fontSize: 11, fontWeight: '800', color: Colors.text.copper },
+  timerPillText: { fontSize: 13, fontWeight: '800', color: Colors.text.copper },
   timerPillTextUrgent: { color: Colors.accent.crimson },
   resultBanner: {
     borderRadius: BorderRadius.sm,
@@ -1616,11 +1883,11 @@ const s = StyleSheet.create({
     borderColor: Colors.accent.crimson,
   },
   resultBannerTitle: {
-    fontSize: 14,
+    fontSize: 16,
     fontWeight: '800',
   },
   resultBannerSub: {
-    fontSize: 12,
+    fontSize: 14,
     color: Colors.text.primary,
     fontWeight: '600',
   },
@@ -1640,13 +1907,13 @@ const s = StyleSheet.create({
     paddingVertical: 3,
   },
   topicBadgeText: {
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '800',
     color: Colors.text.copper,
     letterSpacing: 0.4,
   },
   roundProgressText: {
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '800',
     color: Colors.text.secondary,
     letterSpacing: 0.4,
@@ -1666,7 +1933,7 @@ const s = StyleSheet.create({
     color: Colors.accent.emerald,
   },
   roundCompleteSub: {
-    fontSize: 12,
+    fontSize: 14,
     color: Colors.text.secondary,
     textAlign: 'center',
   },

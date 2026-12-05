@@ -312,7 +312,7 @@ const s = StyleSheet.create({
     paddingVertical: 3,
     marginBottom: 6,
   },
-  badgeText: { color: Colors.accent.copper, fontSize: 10, fontWeight: '800' },
+  badgeText: { color: Colors.accent.copper, fontSize: 12, fontWeight: '800' },
   barBg: {
     height: 4,
     backgroundColor: Colors.border.steelGray,
@@ -336,7 +336,7 @@ const s = StyleSheet.create({
     borderColor: Colors.accent.copper,
     backgroundColor: 'rgba(90, 107, 255, 0.14)',
   },
-  chipText: { color: Colors.text.secondary, fontSize: 13, fontWeight: '600' },
+  chipText: { color: Colors.text.secondary, fontSize: 15, fontWeight: '600' },
   chipTextSel: { color: Colors.accent.copper, fontWeight: '700' },
   card: {
     backgroundColor: Colors.background.darkSteel,
@@ -346,8 +346,8 @@ const s = StyleSheet.create({
     padding: Spacing.md,
     marginBottom: Spacing.md,
   },
-  cardTitle: { fontSize: 13, fontWeight: '700', color: Colors.text.primary, marginBottom: 2 },
-  cardSub: { fontSize: 11, color: Colors.text.secondary, marginBottom: 8 },
+  cardTitle: { fontSize: 15, fontWeight: '700', color: Colors.text.primary, marginBottom: 2 },
+  cardSub: { fontSize: 13, color: Colors.text.secondary, marginBottom: 8 },
   codeRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -371,7 +371,7 @@ const s = StyleSheet.create({
     paddingVertical: 6,
     borderRadius: BorderRadius.sm,
   },
-  regenText: { color: Colors.accent.copper, fontSize: 11, fontWeight: '700' },
+  regenText: { color: Colors.accent.copper, fontSize: 13, fontWeight: '700' },
   inputRow: { flexDirection: 'row', gap: 8 },
   codeInput: {
     flex: 1,
@@ -393,7 +393,7 @@ const s = StyleSheet.create({
     paddingHorizontal: 16,
     justifyContent: 'center',
   },
-  linkBtnText: { color: Colors.accent.copper, fontWeight: '800', fontSize: 13 },
+  linkBtnText: { color: Colors.accent.copper, fontWeight: '800', fontSize: 15 },
   unlinkBtn: {
     backgroundColor: 'rgba(217, 56, 58, 0.15)',
     borderWidth: 1,
@@ -402,12 +402,12 @@ const s = StyleSheet.create({
     paddingHorizontal: 16,
     justifyContent: 'center',
   },
-  unlinkBtnText: { color: Colors.accent.crimson, fontWeight: '800', fontSize: 13 },
-  msgOk: { color: Colors.accent.emerald, fontWeight: '700', fontSize: 12, marginTop: 6 },
-  msgErr: { color: Colors.accent.crimson, fontWeight: '700', fontSize: 12, marginTop: 6 },
+  unlinkBtnText: { color: Colors.accent.crimson, fontWeight: '800', fontSize: 15 },
+  msgOk: { color: Colors.accent.emerald, fontWeight: '700', fontSize: 14, marginTop: 6 },
+  msgErr: { color: Colors.accent.crimson, fontWeight: '700', fontSize: 14, marginTop: 6 },
   group: { marginBottom: Spacing.md },
   label: {
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '800',
     color: Colors.text.primary,
     marginBottom: 6,
@@ -426,7 +426,7 @@ const s = StyleSheet.create({
     backgroundColor: 'rgba(90, 107, 255, 0.14)',
   },
   toggleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  toggleTitle: { fontSize: 13, fontWeight: '700', color: Colors.text.primary },
+  toggleTitle: { fontSize: 15, fontWeight: '700', color: Colors.text.primary },
   primaryBtn: {
     backgroundColor: Colors.accent.copper,
     borderRadius: BorderRadius.md,

@@ -384,7 +384,8 @@ export function CatchPhrasePlayerView({
 
   // 2. ROUND OVER STATE
   if (state.phase === 'round_over' && state.roundResult) {
-    const myTeamWon = myPlayer?.team === state.roundResult.winningTeam;
+    const isStoppedEarly = Boolean(state.roundResult.stoppedEarly);
+    const myTeamWon = !isStoppedEarly && myPlayer?.team === state.roundResult.winningTeam;
     return (
       <View style={s.wrap}>
         {renderScoreboard()}
@@ -392,18 +393,23 @@ export function CatchPhrasePlayerView({
         <View style={[s.card, s.roundOverCard]}>
           <View style={s.boomBadge}>
             <AlertTriangle size={18} color="#FFFFFF" />
-            <Text style={s.boomBadgeText}>BOOM! TIME EXPIRED!</Text>
+            <Text style={s.boomBadgeText}>
+              {isStoppedEarly ? 'ROUND STOPPED BY HOST' : 'BOOM! TIME EXPIRED!'}
+            </Text>
           </View>
 
           <Text style={s.roundOverHeadline}>
-            Team {state.roundResult.winningTeam} scores +1 point!
+            {isStoppedEarly
+              ? 'Round stopped early — scores unchanged'
+              : `Team ${state.roundResult.winningTeam} scores +1 point!`}
           </Text>
           <Text style={s.roundOverSub}>
-            {state.roundResult.caughtHolderName} (Team{' '}
-            {state.roundResult.losingTeam}) was caught holding the hot potato.
+            {isStoppedEarly
+              ? `${state.roundResult.caughtHolderName} (Team ${state.roundResult.losingTeam}) was holding the phone when the host stopped the round.`
+              : `${state.roundResult.caughtHolderName} (Team ${state.roundResult.losingTeam}) was caught holding the hot potato.`}
           </Text>
 
-          {myPlayer ? (
+          {myPlayer && !isStoppedEarly ? (
             <View
               style={[
                 s.outcomePill,
@@ -838,7 +844,7 @@ const s = StyleSheet.create({
   },
   eyebrow: {
     color: Colors.text.copper,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
     letterSpacing: 0.7,
   },
@@ -857,7 +863,7 @@ const s = StyleSheet.create({
   },
   targetPillText: {
     color: Colors.text.secondary,
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '800',
   },
   muteBtn: {
@@ -898,7 +904,7 @@ const s = StyleSheet.create({
   },
   teamName: {
     color: Colors.text.secondary,
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '800',
   },
   youTag: {
@@ -909,7 +915,7 @@ const s = StyleSheet.create({
   },
   youTagText: {
     color: '#FFFFFF',
-    fontSize: 9,
+    fontSize: 12,
     fontWeight: '900',
   },
   teamPts: {
@@ -919,7 +925,7 @@ const s = StyleSheet.create({
   },
   vsText: {
     color: Colors.text.muted,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '900',
   },
   paceRow: {
@@ -948,13 +954,13 @@ const s = StyleSheet.create({
   paceText: {
     flex: 1,
     color: Colors.text.primary,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
     letterSpacing: 0.5,
   },
   clearedCounter: {
     color: Colors.text.secondary,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '700',
   },
   card: {
@@ -972,8 +978,8 @@ const s = StyleSheet.create({
   },
   sub: {
     color: Colors.text.secondary,
-    fontSize: 13,
-    lineHeight: 19,
+    fontSize: 15,
+    lineHeight: 21,
   },
   myTeamBanner: {
     flexDirection: 'row',
@@ -987,7 +993,7 @@ const s = StyleSheet.create({
   },
   myTeamLabel: {
     color: Colors.text.copper,
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '800',
     letterSpacing: 0.7,
   },
@@ -1017,7 +1023,7 @@ const s = StyleSheet.create({
   },
   myCodeLabel: {
     color: Colors.text.secondary,
-    fontSize: 9,
+    fontSize: 12,
     fontWeight: '800',
   },
   myCodeValue: {
@@ -1039,13 +1045,13 @@ const s = StyleSheet.create({
   },
   rosterColTitle: {
     color: Colors.text.copper,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
     marginBottom: 2,
   },
   rosterItem: {
     color: Colors.text.primary,
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '600',
   },
   guideCard: {
@@ -1058,15 +1064,15 @@ const s = StyleSheet.create({
   },
   guideHeader: {
     color: Colors.text.copper,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '900',
     letterSpacing: 0.7,
   },
   guideOverview: {
     color: Colors.text.primary,
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '600',
-    lineHeight: 19,
+    lineHeight: 21,
   },
   screenKeyBox: {
     backgroundColor: Colors.background.inputBg,
@@ -1088,8 +1094,8 @@ const s = StyleSheet.create({
   screenKeyText: {
     flex: 1,
     color: Colors.text.secondary,
-    fontSize: 12,
-    lineHeight: 17,
+    fontSize: 14,
+    lineHeight: 19,
   },
   screenKeyBold: {
     color: Colors.text.primary,
@@ -1103,8 +1109,8 @@ const s = StyleSheet.create({
   },
   ruleStep: {
     color: Colors.text.secondary,
-    fontSize: 12,
-    lineHeight: 18,
+    fontSize: 14,
+    lineHeight: 20,
   },
   waitingPill: {
     flexDirection: 'row',
@@ -1119,7 +1125,7 @@ const s = StyleSheet.create({
   },
   waitingText: {
     color: Colors.text.copper,
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '700',
   },
   spectatorBanner: {
@@ -1133,18 +1139,18 @@ const s = StyleSheet.create({
   spectatorText: {
     flex: 1,
     color: Colors.text.secondary,
-    fontSize: 12,
-    lineHeight: 17,
+    fontSize: 14,
+    lineHeight: 19,
   },
   spectatorTitle: {
     color: Colors.text.copper,
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '900',
     letterSpacing: 0.7,
   },
   spectatorHint: {
     color: Colors.text.muted,
-    fontSize: 12,
+    fontSize: 14,
   },
   // Playing: Active Holder (Emerald)
   holderCard: {
@@ -1184,13 +1190,13 @@ const s = StyleSheet.create({
   },
   roleBannerText: {
     color: '#FFFFFF',
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '900',
     letterSpacing: 0.6,
   },
   cardInstruction: {
     color: '#A7F3D0',
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '700',
     textAlign: 'center',
   },
@@ -1204,7 +1210,7 @@ const s = StyleSheet.create({
   },
   tabooSectionLabel: {
     color: '#FCA5A5',
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
     letterSpacing: 0.8,
     textAlign: 'center',
@@ -1225,7 +1231,7 @@ const s = StyleSheet.create({
   },
   tabooPillOutlineText: {
     color: '#FECACA',
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '800',
   },
   tabooPillSolid: {
@@ -1236,7 +1242,7 @@ const s = StyleSheet.create({
   },
   tabooPillSolidText: {
     color: '#FFFFFF',
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '800',
   },
   handoffSection: {
@@ -1258,7 +1264,7 @@ const s = StyleSheet.create({
   },
   bumpArmText: {
     color: '#FFFFFF',
-    fontSize: 14,
+    fontSize: 16,
     fontWeight: '900',
     letterSpacing: 0.4,
   },
@@ -1273,12 +1279,12 @@ const s = StyleSheet.create({
   },
   bumpArmedTitle: {
     color: '#06281E',
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '900',
   },
   bumpArmedSub: {
     color: '#1F2937',
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '700',
     marginTop: 2,
   },
@@ -1290,7 +1296,7 @@ const s = StyleSheet.create({
   sensorFallbackNote: {
     flex: 1,
     color: '#A7F3D0',
-    fontSize: 11,
+    fontSize: 13,
     fontStyle: 'italic',
   },
   simBumpBtn: {
@@ -1303,7 +1309,7 @@ const s = StyleSheet.create({
   },
   simBumpText: {
     color: '#FFFFFF',
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
   },
   codePassRow: {
@@ -1319,7 +1325,7 @@ const s = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
     color: '#FFFFFF',
-    fontSize: 14,
+    fontSize: 16,
     fontWeight: '800',
     textAlign: 'center',
     letterSpacing: 2,
@@ -1333,12 +1339,12 @@ const s = StyleSheet.create({
   },
   codePassBtnText: {
     color: '#FFFFFF',
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '900',
   },
   codePassErrorText: {
     color: '#FCA5A5',
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '700',
     textAlign: 'center',
   },
@@ -1347,7 +1353,7 @@ const s = StyleSheet.create({
   },
   quickPassLabel: {
     color: 'rgba(255,255,255,0.72)',
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '800',
     letterSpacing: 0.5,
   },
@@ -1366,7 +1372,7 @@ const s = StyleSheet.create({
   },
   quickPassChipText: {
     color: '#FFFFFF',
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '800',
   },
   skipBtn: {
@@ -1382,7 +1388,7 @@ const s = StyleSheet.create({
   },
   skipBtnText: {
     color: '#FFFFFF',
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '700',
   },
   btnDisabled: {
@@ -1401,7 +1407,7 @@ const s = StyleSheet.create({
   },
   watchdogHolderLabel: {
     color: '#FCA5A5',
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '800',
     letterSpacing: 0.7,
   },
@@ -1421,12 +1427,12 @@ const s = StyleSheet.create({
   },
   catchBannerTitle: {
     color: '#06281E',
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '900',
   },
   catchBannerSub: {
     color: '#064E3B',
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '700',
     marginTop: 2,
   },
@@ -1438,7 +1444,7 @@ const s = StyleSheet.create({
   },
   simCatchText: {
     color: '#FFFFFF',
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
   },
   bounceBlockedBanner: {
@@ -1448,7 +1454,7 @@ const s = StyleSheet.create({
   },
   bounceBlockedText: {
     color: '#FCA5A5',
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '700',
     textAlign: 'center',
   },
@@ -1487,7 +1493,7 @@ const s = StyleSheet.create({
   },
   undoBuzzText: {
     color: '#FCA5A5',
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '700',
   },
   buzzAlertBanner: {
@@ -1502,7 +1508,7 @@ const s = StyleSheet.create({
   buzzAlertText: {
     flex: 1,
     color: '#FFFFFF',
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '800',
   },
   // Playing: Guessing Teammates (Indigo)
@@ -1525,9 +1531,9 @@ const s = StyleSheet.create({
   },
   guessingSub: {
     color: '#C7D2FE',
-    fontSize: 14,
+    fontSize: 16,
     textAlign: 'center',
-    lineHeight: 20,
+    lineHeight: 22,
     paddingHorizontal: 8,
   },
   clearedBox: {
@@ -1542,12 +1548,12 @@ const s = StyleSheet.create({
   },
   clearedBoxText: {
     color: '#A7F3D0',
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '800',
   },
   lastPassText: {
     color: '#A5B4FC',
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '600',
     textAlign: 'center',
   },
@@ -1572,7 +1578,7 @@ const s = StyleSheet.create({
   },
   boomBadgeText: {
     color: '#FFFFFF',
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '900',
     letterSpacing: 0.8,
   },
@@ -1590,9 +1596,9 @@ const s = StyleSheet.create({
   },
   roundOverSub: {
     color: Colors.text.secondary,
-    fontSize: 13,
+    fontSize: 15,
     textAlign: 'center',
-    lineHeight: 19,
+    lineHeight: 21,
   },
   outcomePill: {
     borderRadius: BorderRadius.md,
@@ -1612,7 +1618,7 @@ const s = StyleSheet.create({
   },
   outcomePillText: {
     color: Colors.text.primary,
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '900',
     letterSpacing: 0.5,
   },
@@ -1625,7 +1631,7 @@ const s = StyleSheet.create({
   },
   revealWordLabel: {
     color: Colors.text.muted,
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '800',
     letterSpacing: 0.8,
   },
@@ -1636,6 +1642,6 @@ const s = StyleSheet.create({
   },
   revealMeta: {
     color: Colors.text.secondary,
-    fontSize: 12,
+    fontSize: 14,
   },
 });

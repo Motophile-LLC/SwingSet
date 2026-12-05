@@ -300,7 +300,7 @@ const s = StyleSheet.create({
     gap: 12,
     padding: Spacing.md,
   },
-  loadingText: { color: Colors.text.secondary, fontSize: 13, fontWeight: '700' },
+  loadingText: { color: Colors.text.secondary, fontSize: 15, fontWeight: '700' },
   lockedWrap: { flex: 1, justifyContent: 'center', padding: Spacing.md },
   lockedCard: {
     backgroundColor: Colors.background.darkSteel,
@@ -326,10 +326,10 @@ const s = StyleSheet.create({
     textAlign: 'center',
   },
   lockedDesc: {
-    fontSize: 13,
+    fontSize: 15,
     color: Colors.text.secondary,
     textAlign: 'center',
-    lineHeight: 19,
+    lineHeight: 21,
   },
   returnBtn: {
     width: '100%',
@@ -339,10 +339,10 @@ const s = StyleSheet.create({
     alignItems: 'center',
     marginTop: 4,
   },
-  returnBtnText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
+  returnBtnText: { color: '#FFFFFF', fontSize: 16, fontWeight: '800' },
   scroll: { padding: Spacing.md, paddingBottom: Spacing.xl, gap: Spacing.md },
   backBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start' },
-  backText: { color: Colors.text.secondary, fontSize: 13, fontWeight: '700' },
+  backText: { color: Colors.text.secondary, fontSize: 15, fontWeight: '700' },
   inviteBadge: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -357,7 +357,7 @@ const s = StyleSheet.create({
   inviteBadgeText: {
     flex: 1,
     color: Colors.accent.emerald,
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '800',
     letterSpacing: 0.4,
   },
@@ -369,7 +369,7 @@ const s = StyleSheet.create({
     padding: Spacing.md,
     gap: 8,
   },
-  heroSub: { color: Colors.text.secondary, fontSize: 13, lineHeight: 19 },
+  heroSub: { color: Colors.text.secondary, fontSize: 15, lineHeight: 21 },
   errBox: {
     backgroundColor: 'rgba(255, 92, 122, 0.14)',
     borderColor: Colors.accent.crimson,
@@ -377,7 +377,7 @@ const s = StyleSheet.create({
     borderRadius: BorderRadius.md,
     padding: 10,
   },
-  errText: { color: Colors.accent.crimson, fontWeight: '700', fontSize: 13 },
+  errText: { color: Colors.accent.crimson, fontWeight: '700', fontSize: 15 },
   card: {
     backgroundColor: Colors.background.darkSteel,
     borderWidth: 1,
@@ -387,15 +387,15 @@ const s = StyleSheet.create({
     gap: 10,
   },
   rowGap: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  cardTitle: { color: Colors.text.copper, fontSize: 12, fontWeight: '800', letterSpacing: 0.5 },
+  cardTitle: { color: Colors.text.copper, fontSize: 14, fontWeight: '800', letterSpacing: 0.5 },
   ruleItem: {
     backgroundColor: Colors.background.card,
     borderRadius: BorderRadius.sm,
     padding: 10,
     gap: 3,
   },
-  ruleTitle: { color: Colors.text.primary, fontSize: 13, fontWeight: '800' },
-  ruleDesc: { color: Colors.text.secondary, fontSize: 12, lineHeight: 17 },
+  ruleTitle: { color: Colors.text.primary, fontSize: 15, fontWeight: '800' },
+  ruleDesc: { color: Colors.text.secondary, fontSize: 14, lineHeight: 19 },
   agreeRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
@@ -410,7 +410,7 @@ const s = StyleSheet.create({
     borderColor: Colors.accent.emerald,
     backgroundColor: 'rgba(52, 211, 153, 0.1)',
   },
-  agreeText: { flex: 1, color: Colors.text.primary, fontSize: 13, lineHeight: 18, fontWeight: '600' },
+  agreeText: { flex: 1, color: Colors.text.primary, fontSize: 15, lineHeight: 20, fontWeight: '600' },
   enterBtn: {
     flexDirection: 'row',
     alignItems: 'center',

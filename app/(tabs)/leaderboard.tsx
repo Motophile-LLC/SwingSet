@@ -508,8 +508,8 @@ const s = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
-  headerTitle: { fontSize: 14, fontWeight: '800', color: Colors.accent.copper, letterSpacing: 0.5 },
-  headerSub: { fontSize: 11, color: Colors.text.secondary, marginTop: 2 },
+  headerTitle: { fontSize: 16, fontWeight: '800', color: Colors.accent.copper, letterSpacing: 0.5 },
+  headerSub: { fontSize: 13, color: Colors.text.secondary, marginTop: 2 },
   refreshBtn: {
     padding: 8,
     backgroundColor: Colors.background.inputBg,
@@ -532,7 +532,7 @@ const s = StyleSheet.create({
     backgroundColor: 'rgba(255, 92, 122, 0.14)',
     borderColor: Colors.accent.crimson,
   },
-  bannerText: { flex: 1, fontSize: 12, fontWeight: '700', color: Colors.accent.emerald },
+  bannerText: { flex: 1, fontSize: 14, fontWeight: '700', color: Colors.accent.emerald },
   tabBar: { flexDirection: 'row', gap: 8, marginBottom: Spacing.md },
   tabBtn: {
     flex: 1,
@@ -550,7 +550,7 @@ const s = StyleSheet.create({
     borderColor: Colors.accent.copper,
     backgroundColor: 'rgba(90, 107, 255, 0.14)',
   },
-  tabBtnText: { fontSize: 12, fontWeight: '700', color: Colors.text.secondary },
+  tabBtnText: { fontSize: 14, fontWeight: '700', color: Colors.text.secondary },
   tabBtnTextActive: { color: Colors.accent.copper, fontWeight: '800' },
   section: { gap: 10 },
   emptyCard: {
@@ -563,7 +563,7 @@ const s = StyleSheet.create({
     gap: 8,
   },
   emptyTitle: { fontSize: 15, fontWeight: '800', color: Colors.text.primary },
-  emptySub: { fontSize: 12, color: Colors.text.secondary, textAlign: 'center', lineHeight: 18 },
+  emptySub: { fontSize: 14, color: Colors.text.secondary, textAlign: 'center', lineHeight: 20 },
   contactCard: {
     backgroundColor: Colors.background.darkSteel,
     borderWidth: 1,
@@ -593,8 +593,8 @@ const s = StyleSheet.create({
   },
   avatarInitial: { fontSize: 16, fontWeight: '800', color: Colors.accent.copper },
   contactName: { fontSize: 15, fontWeight: '800', color: Colors.text.primary },
-  contactEvent: { fontSize: 11, color: Colors.text.secondary, marginTop: 2 },
-  tapDate: { fontSize: 10, color: Colors.text.muted, marginTop: 2 },
+  contactEvent: { fontSize: 13, color: Colors.text.secondary, marginTop: 2 },
+  tapDate: { fontSize: 12, color: Colors.text.muted, marginTop: 2 },
   unlockedBadge: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -606,8 +606,8 @@ const s = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 4,
   },
-  unlockedBadgeText: { fontSize: 10, fontWeight: '800', color: Colors.accent.emerald },
-  taglineText: { fontSize: 12, color: Colors.text.secondary, fontStyle: 'italic' },
+  unlockedBadgeText: { fontSize: 12, fontWeight: '800', color: Colors.accent.emerald },
+  taglineText: { fontSize: 14, color: Colors.text.secondary, fontStyle: 'italic' },
   vaultList: {
     backgroundColor: Colors.background.inputBg,
     borderWidth: 1,
@@ -617,16 +617,16 @@ const s = StyleSheet.create({
     gap: 6,
   },
   vaultRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  vaultLabel: { fontSize: 12, fontWeight: '700', color: Colors.text.secondary, width: 72 },
-  vaultVal: { fontSize: 13, fontWeight: '700', color: Colors.text.primary, flex: 1 },
+  vaultLabel: { fontSize: 14, fontWeight: '700', color: Colors.text.secondary, width: 72 },
+  vaultVal: { fontSize: 15, fontWeight: '700', color: Colors.text.primary, flex: 1 },
   vaultValLink: {
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '700',
     color: Colors.text.copper,
     flex: 1,
     textDecorationLine: 'underline',
   },
-  noVaultHint: { fontSize: 11, color: Colors.text.muted, fontStyle: 'italic' },
+  noVaultHint: { fontSize: 13, color: Colors.text.muted, fontStyle: 'italic' },
   acceptedPill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -638,7 +638,7 @@ const s = StyleSheet.create({
     borderRadius: BorderRadius.md,
     paddingVertical: 10,
   },
-  acceptedPillText: { fontSize: 12, fontWeight: '800', color: Colors.accent.emerald },
+  acceptedPillText: { fontSize: 14, fontWeight: '800', color: Colors.accent.emerald },
   pendingPill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -650,7 +650,7 @@ const s = StyleSheet.create({
     borderRadius: BorderRadius.md,
     paddingVertical: 10,
   },
-  pendingPillText: { fontSize: 12, fontWeight: '700', color: Colors.accent.copper },
+  pendingPillText: { fontSize: 14, fontWeight: '700', color: Colors.accent.copper },
   declinedPill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -662,7 +662,7 @@ const s = StyleSheet.create({
     borderRadius: BorderRadius.md,
     paddingVertical: 9,
   },
-  declinedPillText: { fontSize: 12, fontWeight: '600', color: Colors.text.muted },
+  declinedPillText: { fontSize: 14, fontWeight: '600', color: Colors.text.muted },
   incomingBox: {
     backgroundColor: 'rgba(90, 107, 255, 0.14)',
     borderWidth: 1,
@@ -671,7 +671,7 @@ const s = StyleSheet.create({
     padding: 10,
     gap: 8,
   },
-  incomingTitle: { fontSize: 12, fontWeight: '800', color: Colors.text.primary },
+  incomingTitle: { fontSize: 14, fontWeight: '800', color: Colors.text.primary },
   incomingBtns: { flexDirection: 'row', gap: 8 },
   acceptBtn: {
     flex: 1,
@@ -683,7 +683,7 @@ const s = StyleSheet.create({
     borderRadius: BorderRadius.sm,
     paddingVertical: 10,
   },
-  acceptBtnText: { fontSize: 12, fontWeight: '800', color: '#FFF' },
+  acceptBtnText: { fontSize: 14, fontWeight: '800', color: '#FFF' },
   declineBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -696,7 +696,7 @@ const s = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 10,
   },
-  declineBtnText: { fontSize: 12, fontWeight: '800', color: Colors.accent.crimson },
+  declineBtnText: { fontSize: 14, fontWeight: '800', color: Colors.accent.crimson },
   requestBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -706,7 +706,7 @@ const s = StyleSheet.create({
     borderRadius: BorderRadius.md,
     paddingVertical: 11,
   },
-  requestBtnText: { fontSize: 13, fontWeight: '800', color: '#FFF' },
+  requestBtnText: { fontSize: 15, fontWeight: '800', color: '#FFF' },
   gateWrap: { flex: 1, justifyContent: 'center', padding: Spacing.md },
   gateCard: {
     backgroundColor: Colors.background.darkSteel,
@@ -726,7 +726,7 @@ const s = StyleSheet.create({
     justifyContent: 'center',
   },
   gateTitle: { fontSize: 18, fontWeight: '800', color: Colors.text.primary, textAlign: 'center' },
-  gateDesc: { fontSize: 13, color: Colors.text.secondary, textAlign: 'center', lineHeight: 19 },
+  gateDesc: { fontSize: 15, color: Colors.text.secondary, textAlign: 'center', lineHeight: 21 },
   gateBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -739,5 +739,5 @@ const s = StyleSheet.create({
     width: '100%',
     marginTop: 4,
   },
-  gateBtnText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
+  gateBtnText: { color: '#FFFFFF', fontSize: 16, fontWeight: '800' },
 });

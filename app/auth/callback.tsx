@@ -123,7 +123,7 @@ const s = StyleSheet.create({
   },
   text: {
     color: Colors.text.secondary,
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '700',
   },
 });

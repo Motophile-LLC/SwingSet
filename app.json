@@ -4,6 +4,12 @@
     "slug": "ludivic",
     "owner": "motophile-llc",
     "version": "1.0.0",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/133add43-bed2-4e6e-9683-54d16855d765"
+    },
     "orientation": "portrait",
     "icon": "./assets/ludivic-logo.png",
     "scheme": "ludivic",
@@ -13,7 +19,7 @@
       "bundleIdentifier": "com.motophile.ludivic",
       "buildNumber": "1",
       "infoPlist": {
-        "NSCameraUsageDescription": "Ludivic uses your camera so you can snap and share photos in event Photo Story rounds.",
+        "NSCameraUsageDescription": "Ludivic uses your camera to scan event QR codes and snap photos in Photo Story rounds.",
         "NSPhotoLibraryUsageDescription": "Ludivic lets you choose photos from your library for event Photo Story rounds.",
         "NSMotionUsageDescription": "Ludivic uses motion detection so players can bump phones to pass the hot potato in Party Mode.",
         "ITSAppUsesNonExemptEncryption": false
@@ -49,7 +55,15 @@
         "expo-image-picker",
         {
           "photosPermission": "Ludivic lets you pick photos for event Photo Story rounds.",
-          "cameraPermission": "Ludivic uses your camera to snap photos for event Photo Story rounds."
+          "cameraPermission": "Ludivic uses your camera to scan event QR codes and snap photos."
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Ludivic uses your camera to scan event QR codes and snap photos.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false
         }
       ],
       [

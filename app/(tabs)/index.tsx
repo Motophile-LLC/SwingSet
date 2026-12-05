@@ -25,6 +25,8 @@ import {
 } from 'lucide-react-native';
 import { BorderRadius, Colors, Spacing } from '@/constants/theme';
 import { useUser } from '@/context/UserContext';
+import { QrScannerModal } from '@/src/components/QrScannerModal';
+import { parseScannedLudivicQr } from '@/src/lib/qrPayloads';
 import { supabase } from '@/src/lib/supabase';
 import { EventLookupResult, PendingUserInvitation } from '@/src/types/swingset';
 
@@ -66,6 +68,7 @@ export default function PlayHubScreen() {
   const [joinCode, setJoinCode] = useState('');
   const [joinError, setJoinError] = useState('');
   const [joining, setJoining] = useState(false);
+  const [scannerOpen, setScannerOpen] = useState(false);
 
   const loadMyActiveEvents = useCallback(async () => {
     setLoadError('');
@@ -254,8 +257,8 @@ export default function PlayHubScreen() {
     router.push(`/event/${inv.event_id}/checkin` as any);
   };
 
-  const handleJoinByCode = async () => {
-    const code = joinCode.trim().toUpperCase();
+  const handleJoinByCode = async (codeOverride?: string) => {
+    const code = (typeof codeOverride === 'string' ? codeOverride : joinCode).trim().toUpperCase();
     if (!code) {
       setJoinError('Enter an Invite Code or 6-digit Door PIN.');
       return;
@@ -316,6 +319,34 @@ export default function PlayHubScreen() {
       setJoining(false);
       setJoinError('Could not look up that event code right now.');
     }
+  };
+
+  const handleQrScanned = (rawValue: string) => {
+    setScannerOpen(false);
+    const parsed = parseScannedLudivicQr(rawValue);
+    if (parsed.kind === 'checkin') {
+      setJoinError('');
+      router.push({
+        pathname: '/event/[id]/checkin',
+        params: {
+          id: parsed.eventId,
+          ...(parsed.inviteCode ? { inviteCode: parsed.inviteCode } : {}),
+          ...(parsed.doorPin ? { doorPin: parsed.doorPin } : {}),
+        },
+      } as any);
+      return;
+    }
+    if (parsed.kind === 'invite' || parsed.kind === 'code') {
+      setJoinCode(parsed.code);
+      void handleJoinByCode(parsed.code);
+      return;
+    }
+    if (parsed.kind === 'pin') {
+      setJoinCode(parsed.pin);
+      void handleJoinByCode(parsed.pin);
+      return;
+    }
+    setJoinError("That QR code doesn't look like a Ludivic event or Door PIN.");
   };
 
   return (
@@ -471,11 +502,11 @@ export default function PlayHubScreen() {
               autoCapitalize="characters"
               maxLength={8}
               returnKeyType="go"
-              onSubmitEditing={handleJoinByCode}
+              onSubmitEditing={() => void handleJoinByCode()}
             />
             <TouchableOpacity
               style={s.joinBtn}
-              onPress={handleJoinByCode}
+              onPress={() => void handleJoinByCode()}
               disabled={joining}
             >
               {joining ? (
@@ -485,8 +516,26 @@ export default function PlayHubScreen() {
               )}
             </TouchableOpacity>
           </View>
+          <TouchableOpacity
+            style={s.scanQrBtn}
+            onPress={() => {
+              setJoinError('');
+              setScannerOpen(true);
+            }}
+          >
+            <QrCode size={17} color={Colors.text.copper} />
+            <Text style={s.scanQrBtnText}>Scan Event or Door PIN QR</Text>
+          </TouchableOpacity>
           {joinError ? <Text style={s.errText}>{joinError}</Text> : null}
         </View>
+
+        <QrScannerModal
+          visible={scannerOpen}
+          title="Scan Event QR"
+          subtitle="Scan the host's Event Invite QR or Door PIN QR code to jump right in."
+          onScanned={handleQrScanned}
+          onClose={() => setScannerOpen(false)}
+        />
 
         {/* Host an Event CTA */}
         <TouchableOpacity
@@ -564,9 +613,9 @@ const s = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background.black },
   scroll: { padding: Spacing.md, paddingBottom: Spacing.xl, gap: Spacing.md },
   emptyIntroSub: {
-    fontSize: 13,
+    fontSize: 15,
     color: Colors.text.secondary,
-    lineHeight: 19,
+    lineHeight: 21,
   },
   errorBanner: {
     flexDirection: 'row',
@@ -578,18 +627,18 @@ const s = StyleSheet.create({
     borderRadius: BorderRadius.md,
     padding: 12,
   },
-  errorBannerText: { flex: 1, fontSize: 12, color: Colors.accent.crimson, fontWeight: '700' },
+  errorBannerText: { flex: 1, fontSize: 14, color: Colors.accent.crimson, fontWeight: '700' },
   retryBtn: {
     backgroundColor: Colors.accent.crimson,
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: BorderRadius.sm,
   },
-  retryBtnText: { color: '#FFFFFF', fontSize: 11, fontWeight: '800' },
+  retryBtnText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
   loadingBox: { paddingVertical: 20, alignItems: 'center' },
   section: { gap: 8 },
   sectionLabel: {
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
     color: Colors.text.copper,
     letterSpacing: 0.6,
@@ -628,8 +677,8 @@ const s = StyleSheet.create({
     borderColor: Colors.border.steelGray,
     backgroundColor: Colors.background.card,
   },
-  statusBadgeText: { fontSize: 9, fontWeight: '800', letterSpacing: 0.5 },
-  otherEventTitle: { fontSize: 14, fontWeight: '800', color: Colors.text.primary },
+  statusBadgeText: { fontSize: 12, fontWeight: '800', letterSpacing: 0.5 },
+  otherEventTitle: { fontSize: 16, fontWeight: '800', color: Colors.text.primary },
   inviteCard: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -644,15 +693,15 @@ const s = StyleSheet.create({
     borderColor: Colors.accent.crimson,
   },
   inviteEyebrow: {
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '800',
     color: Colors.accent.copper,
     letterSpacing: 0.5,
   },
   roleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  roleText: { fontSize: 10, fontWeight: '800', color: Colors.accent.emerald, letterSpacing: 0.5 },
+  roleText: { fontSize: 12, fontWeight: '800', color: Colors.accent.emerald, letterSpacing: 0.5 },
   eventTitle: { fontSize: 16, fontWeight: '800', color: Colors.text.primary },
-  eventMeta: { fontSize: 12, color: Colors.text.secondary },
+  eventMeta: { fontSize: 14, color: Colors.text.secondary },
   cardActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   enterBadge: {
     flexDirection: 'row',
@@ -663,7 +712,7 @@ const s = StyleSheet.create({
     paddingVertical: 8,
     borderRadius: BorderRadius.sm,
   },
-  enterBadgeText: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
+  enterBadgeText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
   deleteIconBtn: {
     padding: 7,
     borderRadius: BorderRadius.sm,
@@ -691,7 +740,7 @@ const s = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
     color: Colors.text.primary,
-    fontSize: 14,
+    fontSize: 16,
     fontWeight: '700',
   },
   joinBtn: {
@@ -701,8 +750,20 @@ const s = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
-  joinBtnText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
-  errText: { color: Colors.accent.crimson, fontSize: 12, fontWeight: '700' },
+  joinBtnText: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
+  scanQrBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: Colors.background.card,
+    borderWidth: 1,
+    borderColor: Colors.accent.copper,
+    borderRadius: BorderRadius.sm,
+    paddingVertical: 11,
+  },
+  scanQrBtnText: { color: Colors.text.copper, fontSize: 15, fontWeight: '800' },
+  errText: { color: Colors.accent.crimson, fontSize: 14, fontWeight: '700' },
   hostCtaBtn: {
     flexDirection: 'row',
     alignItems: 'center',

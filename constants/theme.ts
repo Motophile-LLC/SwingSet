@@ -6,47 +6,48 @@ export const Colors = {
     inputBg: '#0E0E16',
   },
   border: {
-    steelGray: '#262638',
-    brushedSteel: '#5A6BFF',
+    steelGray: '#33354D',
+    brushedSteel: '#5262FF',
   },
   accent: {
-    copper: '#5A6BFF',
+    copper: '#5262FF',
     copperHover: '#7B89FF',
-    crimson: '#FF5C7A',
+    crimson: '#DC3553',
     emerald: '#34D399',
   },
   text: {
     primary: '#FFFFFF',
-    secondary: '#A6A6C0',
-    muted: '#6C6C86',
-    copper: '#8290FF',
+    secondary: '#CDD0E4',
+    muted: '#9AA0BC',
+    copper: '#A4B0FF',
+    onEmerald: '#052E20',
   },
 };
 
 export const Typography = {
   header: {
-    fontSize: 26,
+    fontSize: 28,
     fontWeight: '800' as const,
     color: Colors.text.primary,
     letterSpacing: 0.5,
   },
   title: {
-    fontSize: 20,
+    fontSize: 22,
     fontWeight: '700' as const,
     color: Colors.text.primary,
   },
   subtitle: {
-    fontSize: 16,
+    fontSize: 17,
     fontWeight: '600' as const,
     color: Colors.text.secondary,
   },
   body: {
-    fontSize: 14,
+    fontSize: 16,
     fontWeight: '400' as const,
     color: Colors.text.primary,
   },
   caption: {
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '500' as const,
     color: Colors.text.secondary,
   },

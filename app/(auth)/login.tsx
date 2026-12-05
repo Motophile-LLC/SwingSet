@@ -467,7 +467,7 @@ const s = StyleSheet.create({
     height: '100%',
   },
   taglineText: {
-    fontSize: 14,
+    fontSize: 16,
     fontWeight: '700',
     color: Colors.accent.copper,
     marginTop: 4,
@@ -484,7 +484,7 @@ const s = StyleSheet.create({
     padding: 12,
     marginBottom: Spacing.md,
   },
-  errText: { color: Colors.accent.crimson, fontSize: 12, fontWeight: '700', flex: 1 },
+  errText: { color: Colors.accent.crimson, fontSize: 14, fontWeight: '700', flex: 1 },
   statusCard: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -496,7 +496,7 @@ const s = StyleSheet.create({
     padding: 12,
     marginBottom: Spacing.md,
   },
-  statusText: { color: '#A7F3D0', fontSize: 12, fontWeight: '700', flex: 1 },
+  statusText: { color: '#A7F3D0', fontSize: 14, fontWeight: '700', flex: 1 },
   logoWrap: { marginRight: 10, justifyContent: 'center', alignItems: 'center' },
   googleBtn: {
     backgroundColor: '#FFFFFF',
@@ -548,7 +548,7 @@ const s = StyleSheet.create({
   },
   modeTabText: {
     color: Colors.text.secondary,
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '800',
   },
   modeTabTextActive: {
@@ -556,7 +556,7 @@ const s = StyleSheet.create({
   },
   inputGroup: { marginBottom: Spacing.md },
   inputLabel: {
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '800',
     color: Colors.text.primary,
     marginBottom: 6,
@@ -572,7 +572,7 @@ const s = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
   },
-  input: { flex: 1, fontSize: 14, color: Colors.text.primary, fontWeight: '600' },
+  input: { flex: 1, fontSize: 16, color: Colors.text.primary, fontWeight: '600' },
   signInBtn: {
     backgroundColor: Colors.background.card,
     borderWidth: 1,
@@ -591,7 +591,7 @@ const s = StyleSheet.create({
   },
   forgotText: {
     color: Colors.text.secondary,
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '700',
   },
 });

@@ -27,6 +27,7 @@ import {
   Music,
   Pause,
   Plus,
+  QrCode,
   Radio,
   Share2,
   Shield,
@@ -47,14 +48,20 @@ import { useUser } from '@/context/UserContext';
 import { EventInvitationsCard } from '@/src/components/EventInvitationsCard';
 import { HostIntroBox } from '@/src/components/HostIntroBox';
 import { HostLiveDashboard } from '@/src/components/HostLiveDashboard';
+import {
+  HostRecapHighlight,
+  HostRoundRecapData,
+} from '@/src/components/HostRoundRecapCard';
 import { PhotoMadLibModule } from '@/src/components/PhotoMadLibModule';
+import { QrCodeSvg } from '@/src/components/QrCodeSvg';
 import { TapsTonightDrawer } from '@/src/components/TapsTonightDrawer';
 import { TriviaModule } from '@/src/components/TriviaModule';
 import { PartyModeModule } from '@/src/components/games/PartyModeModule';
 import { WordGameModule } from '@/src/components/games/WordGameModule';
 import { GAME_SKINS } from '@/src/config/gameSkins';
-import { CatalystGameEngine } from '@/src/engine/catalystGameEngine';
+import { CatalystGameEngine, SocialRoundSummary } from '@/src/engine/catalystGameEngine';
 import { getEventInviteUrl } from '@/src/lib/inviteLinks';
+import { getEventDoorPinQrValue, getEventInviteQrValue } from '@/src/lib/qrPayloads';
 import { supabase } from '@/src/lib/supabase';
 import { ContactExchangeService } from '@/src/services/contactExchangeService';
 import {
@@ -79,6 +86,71 @@ const ARRIVAL_MISSIONS = [
   'Find another couple or guest visiting from a different neighborhood.',
   'Compliment someone on their outfit and trade first names.',
 ];
+
+function buildSocialRecap(
+  summary: SocialRoundSummary,
+  attendeesList: EventAttendee[]
+): HostRoundRecapData {
+  const skin = GAME_SKINS[summary.skinId];
+  const nameMap = new Map(attendeesList.map((a) => [a.id, a.display_name]));
+  const getName = (id: string) => nameMap.get(id) || 'A guest';
+  const highlights: HostRecapHighlight[] = [];
+
+  const topTappers = Object.entries(summary.tapCountsByAttendee).sort((a, b) => b[1] - a[1]);
+  if (topTappers.length > 0) {
+    const [topId, count] = topTappers[0];
+    highlights.push({
+      label: 'Social Butterfly (Most Taps)',
+      headline: `${getName(topId)} — ${count} tap${count === 1 ? '' : 's'}`,
+      detail: `${summary.totalTaps} total verified tap${summary.totalTaps === 1 ? '' : 's'} across the room`,
+      accent: 'gold',
+    });
+  } else {
+    highlights.push({
+      label: 'Room Activity',
+      headline: `${summary.totalTaps} manual taps recorded`,
+      detail: 'Unpaired guests were auto-matched for Mingle prompts.',
+      accent: 'copper',
+    });
+  }
+
+  if (summary.firstMatch) {
+    highlights.push({
+      label: 'Fastest Connection',
+      headline: `${getName(summary.firstMatch.idA)} & ${getName(summary.firstMatch.idB)} paired in ${summary.firstMatch.elapsedSec}s!`,
+      accent: 'emerald',
+    });
+  }
+
+  if (summary.catalystPassCount > 0 || summary.finalCatalystIds.length > 0) {
+    const holderNames = summary.finalCatalystIds.map(getName).join(', ');
+    highlights.push({
+      label: `${skin?.catalystRole.label || 'Catalyst'} Chaos`,
+      headline: `Passed ${summary.catalystPassCount} time${summary.catalystPassCount === 1 ? '' : 's'}`,
+      detail: holderNames ? `Final holder${summary.finalCatalystIds.length > 1 ? 's' : ''}: ${holderNames}` : undefined,
+      accent: 'crimson',
+    });
+  }
+
+  highlights.push({
+    label: 'Pairs & Connections',
+    headline: `${summary.totalPairs} pair${summary.totalPairs === 1 ? '' : 's'} locked in`,
+    detail: 'All new connections are saved in Taps Tonight & Black Book.',
+    accent: 'copper',
+  });
+
+  const micOpener =
+    topTappers.length > 0
+      ? `"${skin?.name || 'Social Round'} wrap-up! Shout out to ${getName(topTappers[0][0])} for leading the room with ${topTappers[0][1]} verified taps!"`
+      : `"${skin?.name || 'Social Round'} is wrapped — check your phones to see who you matched with!"`;
+
+  return {
+    gameTitle: skin?.name || 'Social Icebreaker',
+    roundLabel: 'Round Complete',
+    micOpener,
+    highlights,
+  };
+}
 
 function renderGameTokenIcon(iconName: string, size: number, color: string) {
   switch (iconName) {
@@ -142,11 +214,21 @@ export default function EventDetailRoomScreen() {
   const [isTriviaRoundActive, setIsTriviaRoundActive] = useState(false);
   const [isWordGameRoundActive, setIsWordGameRoundActive] = useState(false);
   const [isPartyRoundActive, setIsPartyRoundActive] = useState(false);
+  const [isPhotoReelActive, setIsPhotoReelActive] = useState(false);
   const [isCanvasScrollLocked, setIsCanvasScrollLocked] = useState(false);
   const [lockBannerVisible, setLockBannerVisible] = useState(false);
   const [shareModalVisible, setShareModalVisible] = useState(false);
+  const [enlargedQr, setEnlargedQr] = useState<{
+    title: string;
+    codeLabel: string;
+    codeValue: string;
+    qrValue: string;
+  } | null>(null);
+  const [lastSocialRecap, setLastSocialRecap] = useState<HostRoundRecapData | null>(null);
   const [showGuestHowToPlay, setShowGuestHowToPlay] = useState(false);
   const [socialNowMs, setSocialNowMs] = useState(() => Date.now());
+  const attendeesRef = React.useRef<EventAttendee[]>([]);
+  attendeesRef.current = attendees;
   const modeChannelRef = React.useRef<any>(null);
   const hostScrollRef = React.useRef<any>(null);
   const guestScrollRef = React.useRef<any>(null);
@@ -165,6 +247,7 @@ export default function EventDetailRoomScreen() {
     (roomMode === 'trivia' && isTriviaRoundActive) ||
     (roomMode === 'word_games' && isWordGameRoundActive) ||
     (roomMode === 'party' && isPartyRoundActive) ||
+    (roomMode === 'photos' && isPhotoReelActive) ||
     isSocialRoundActive;
 
   const showLockFeedback = React.useCallback(() => {
@@ -338,11 +421,14 @@ export default function EventDetailRoomScreen() {
         (updated) => {
           if (!cancelled) setLiveRound(updated);
         },
-        (endedBlockId) => {
+        (endedBlockId, summary) => {
           if (!cancelled) {
             setBlocks((prev) =>
               prev.map((b) => (b.id === endedBlockId ? { ...b, state: 'ended' } : b))
             );
+            if (summary) {
+              setLastSocialRecap(buildSocialRecap(summary, attendeesRef.current));
+            }
           }
         }
       );
@@ -540,6 +626,7 @@ export default function EventDetailRoomScreen() {
     );
 
     if (nextState === 'active') {
+      setLastSocialRecap(null);
       await engine.startRound({
         eventId,
         blockId: block.id,
@@ -548,7 +635,28 @@ export default function EventDetailRoomScreen() {
         config: block.config,
       });
     } else if (nextState === 'ended_early' || nextState === 'ended') {
-      await engine.endRound(false);
+      const summary = await engine.endRound(false);
+      if (summary) {
+        setLastSocialRecap(buildSocialRecap(summary, attendeesRef.current));
+      }
+    }
+  };
+
+  const handleStopActiveSocialRound = async () => {
+    if (!engine) return;
+    const activeBlk = liveRound
+      ? blocks.find((b) => b.id === liveRound.block_id) ||
+        blocks.find((b) => b.state === 'active' || b.state === 'paused')
+      : blocks.find((b) => b.state === 'active' || b.state === 'paused');
+
+    if (activeBlk) {
+      await handleTransitionBlock(activeBlk, 'ended_early');
+      return;
+    }
+
+    const summary = await engine.endRound(false);
+    if (summary) {
+      setLastSocialRecap(buildSocialRecap(summary, attendeesRef.current));
     }
   };
 
@@ -708,9 +816,13 @@ export default function EventDetailRoomScreen() {
                 <Text style={s.hostHeaderCode}>{eventData.checkin_pin_6}</Text>
               </Text>
             </View>
+            <TouchableOpacity style={s.qrHeaderBtn} onPress={() => setShareModalVisible(true)}>
+              <QrCode size={16} color={Colors.text.copper} />
+              <Text style={s.qrHeaderBtnText}>QR Codes</Text>
+            </TouchableOpacity>
             <TouchableOpacity style={s.shareBtn} onPress={() => setShareModalVisible(true)}>
               <Share2 size={15} color="#FFF" />
-              <Text style={s.shareBtnText}>Share & Invites</Text>
+              <Text style={s.shareBtnText}>Share</Text>
             </TouchableOpacity>
           </View>
 
@@ -812,6 +924,7 @@ export default function EventDetailRoomScreen() {
                 currentUserId={currentUserId}
                 currentDisplayName="Host"
                 onReelStart={() => hostScrollRef.current?.scrollTo({ y: 0, animated: true })}
+                onRoundActiveChange={setIsPhotoReelActive}
               />
             </View>
           ) : (
@@ -861,6 +974,9 @@ export default function EventDetailRoomScreen() {
                 blocks={blocks}
                 attendees={attendees}
                 liveRound={liveRound}
+                lastSocialRecap={lastSocialRecap}
+                onDismissRecap={() => setLastSocialRecap(null)}
+                onStopActiveRound={handleStopActiveSocialRound}
                 onTransitionBlock={handleTransitionBlock}
                 onExtendMingle={handleExtendMingle}
                 onTogglePause={handleTogglePause}
@@ -891,16 +1007,64 @@ export default function EventDetailRoomScreen() {
             </View>
             <ScrollView contentContainerStyle={s.modalScroll} keyboardShouldPersistTaps="handled">
               <View style={s.modalCodesCard}>
-                <View style={s.shareRow}>
-                  <View>
-                    <Text style={s.codeLabel}>INVITE CODE</Text>
+                <Text style={s.qrHelperText}>
+                  Guests can scan either QR code with their phone Camera app or the Scan QR button in Ludivic.
+                </Text>
+
+                <View style={s.qrPairGrid}>
+                  <View style={s.qrCard}>
+                    <Text style={s.codeLabel}>1. EVENT INVITE QR</Text>
+                    <QrCodeSvg value={getEventInviteQrValue(eventData.invite_code)} size={146} quietZone={10} />
                     <Text style={s.shareCode}>{eventData.invite_code}</Text>
+                    <TouchableOpacity
+                      style={s.enlargeQrBtn}
+                      onPress={() =>
+                        setEnlargedQr({
+                          title: `${eventData.title} — Event Invite`,
+                          codeLabel: 'INVITE CODE',
+                          codeValue: eventData.invite_code,
+                          qrValue: getEventInviteQrValue(eventData.invite_code),
+                        })
+                      }
+                    >
+                      <QrCode size={14} color={Colors.text.copper} />
+                      <Text style={s.enlargeQrText}>Tap to Enlarge</Text>
+                    </TouchableOpacity>
                   </View>
-                  <View>
-                    <Text style={s.codeLabel}>DOOR PIN</Text>
+
+                  <View style={s.qrCard}>
+                    <Text style={s.codeLabel}>2. CONFIRMATION / DOOR PIN QR</Text>
+                    <QrCodeSvg
+                      value={getEventDoorPinQrValue(
+                        eventId,
+                        eventData.checkin_pin_6,
+                        eventData.invite_code
+                      )}
+                      size={146}
+                      quietZone={10}
+                    />
                     <Text style={s.shareCode}>{eventData.checkin_pin_6}</Text>
+                    <TouchableOpacity
+                      style={s.enlargeQrBtn}
+                      onPress={() =>
+                        setEnlargedQr({
+                          title: `${eventData.title} — Door Check-In`,
+                          codeLabel: 'CONFIRMATION / DOOR PIN',
+                          codeValue: eventData.checkin_pin_6,
+                          qrValue: getEventDoorPinQrValue(
+                            eventId,
+                            eventData.checkin_pin_6,
+                            eventData.invite_code
+                          ),
+                        })
+                      }
+                    >
+                      <QrCode size={14} color={Colors.text.copper} />
+                      <Text style={s.enlargeQrText}>Tap to Enlarge</Text>
+                    </TouchableOpacity>
                   </View>
                 </View>
+
                 <TouchableOpacity style={s.modalShareBtn} onPress={handleShareInvite}>
                   <Share2 size={16} color="#FFF" />
                   <Text style={s.shareBtnText}>Share Invite Link</Text>
@@ -929,6 +1093,39 @@ export default function EventDetailRoomScreen() {
                 <Text style={s.modalDeleteText}>Delete Event</Text>
               </TouchableOpacity>
             </ScrollView>
+          </SafeAreaView>
+        </Modal>
+
+        {/* Full-Screen Enlarged QR Modal */}
+        <Modal
+          visible={Boolean(enlargedQr)}
+          animationType="fade"
+          presentationStyle="fullScreen"
+          onRequestClose={() => setEnlargedQr(null)}
+        >
+          <SafeAreaView style={s.enlargedSafe} edges={['top', 'left', 'right', 'bottom']}>
+            <View style={s.enlargedHeader}>
+              <Text style={s.enlargedTitle} numberOfLines={2}>
+                {enlargedQr?.title}
+              </Text>
+              <TouchableOpacity
+                style={s.modalCloseBtn}
+                onPress={() => setEnlargedQr(null)}
+                hitSlop={10}
+              >
+                <X size={22} color={Colors.text.primary} />
+              </TouchableOpacity>
+            </View>
+            {enlargedQr ? (
+              <View style={s.enlargedCenter}>
+                <QrCodeSvg value={enlargedQr.qrValue} size={270} quietZone={18} />
+                <Text style={s.enlargedLabel}>{enlargedQr.codeLabel}</Text>
+                <Text style={s.enlargedCode}>{enlargedQr.codeValue}</Text>
+                <Text style={s.qrHelperText}>
+                  Point any phone camera or Ludivic scanner here to scan.
+                </Text>
+              </View>
+            ) : null}
           </SafeAreaView>
         </Modal>
       </SafeAreaView>
@@ -1011,6 +1208,7 @@ export default function EventDetailRoomScreen() {
             currentUserId={currentUserId}
             currentDisplayName={myAttendee?.display_name || 'Guest'}
             onReelStart={() => guestScrollRef.current?.scrollTo({ y: 0, animated: true })}
+            onRoundActiveChange={setIsPhotoReelActive}
           />
         ) : myAssignment && liveRound ? (() => {
           const secLeft = liveRound.phase_ends_at
@@ -1268,7 +1466,7 @@ const s = StyleSheet.create({
   },
   hostHeaderMeta: {
     color: Colors.text.secondary,
-    fontSize: 12,
+    fontSize: 14,
     marginTop: 2,
   },
   hostHeaderCode: {
@@ -1286,7 +1484,90 @@ const s = StyleSheet.create({
     paddingVertical: 9,
     borderRadius: BorderRadius.md,
   },
-  shareBtnText: { color: '#FFF', fontWeight: '800', fontSize: 12 },
+  qrHeaderBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: Colors.background.card,
+    borderWidth: 1,
+    borderColor: Colors.accent.copper,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    borderRadius: BorderRadius.md,
+  },
+  qrHeaderBtnText: { color: Colors.text.copper, fontWeight: '800', fontSize: 14 },
+  shareBtnText: { color: '#FFF', fontWeight: '800', fontSize: 14 },
+  qrHelperText: {
+    fontSize: 14,
+    color: Colors.text.secondary,
+    textAlign: 'center',
+    lineHeight: 20,
+  },
+  qrPairGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+    justifyContent: 'center',
+  },
+  qrCard: {
+    flex: 1,
+    minWidth: 230,
+    backgroundColor: Colors.background.card,
+    borderWidth: 1,
+    borderColor: Colors.border.steelGray,
+    borderRadius: BorderRadius.md,
+    padding: 14,
+    alignItems: 'center',
+    gap: 10,
+  },
+  enlargeQrBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(82, 98, 255, 0.16)',
+    borderWidth: 1,
+    borderColor: Colors.accent.copper,
+    borderRadius: BorderRadius.sm,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+  },
+  enlargeQrText: { fontSize: 13, fontWeight: '800', color: Colors.text.copper },
+  enlargedSafe: {
+    flex: 1,
+    backgroundColor: Colors.background.black,
+    padding: Spacing.md,
+  },
+  enlargedHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  enlargedTitle: {
+    flex: 1,
+    fontSize: 20,
+    fontWeight: '800',
+    color: Colors.text.primary,
+  },
+  enlargedCenter: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 14,
+    paddingHorizontal: Spacing.md,
+  },
+  enlargedLabel: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: Colors.text.secondary,
+    letterSpacing: 1,
+  },
+  enlargedCode: {
+    fontSize: 34,
+    fontWeight: '900',
+    color: Colors.text.copper,
+    letterSpacing: 4,
+  },
   modalSafe: { flex: 1, backgroundColor: Colors.background.black },
   modalHeader: {
     flexDirection: 'row',
@@ -1335,7 +1616,7 @@ const s = StyleSheet.create({
     paddingVertical: 13,
     marginTop: Spacing.sm,
   },
-  modalDeleteText: { color: Colors.accent.crimson, fontWeight: '800', fontSize: 14 },
+  modalDeleteText: { color: Colors.accent.crimson, fontWeight: '800', fontSize: 16 },
   guestHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1350,7 +1631,7 @@ const s = StyleSheet.create({
     paddingVertical: 6,
     alignItems: 'center',
   },
-  tapCodeLabel: { fontSize: 9, fontWeight: '800', color: Colors.text.secondary, letterSpacing: 0.5 },
+  tapCodeLabel: { fontSize: 12, fontWeight: '800', color: Colors.text.secondary, letterSpacing: 0.5 },
   tapCodeVal: { fontSize: 16, fontWeight: '900', color: Colors.text.copper, letterSpacing: 2 },
   guestHowToBox: {
     backgroundColor: Colors.background.card,
@@ -1361,8 +1642,8 @@ const s = StyleSheet.create({
     gap: 8,
   },
   guestHowToHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  guestHowToTitle: { flex: 1, fontSize: 12, fontWeight: '700', color: Colors.text.primary },
-  guestHowToStep: { fontSize: 12, color: Colors.text.secondary, lineHeight: 17 },
+  guestHowToTitle: { flex: 1, fontSize: 14, fontWeight: '700', color: Colors.text.primary },
+  guestHowToStep: { fontSize: 14, color: Colors.text.secondary, lineHeight: 19 },
   builderCard: {
     margin: Spacing.md,
     marginBottom: 0,
@@ -1373,7 +1654,7 @@ const s = StyleSheet.create({
     padding: Spacing.md,
     gap: 10,
   },
-  builderTitle: { color: Colors.accent.copper, fontSize: 11, fontWeight: '800', letterSpacing: 0.8 },
+  builderTitle: { color: Colors.accent.copper, fontSize: 13, fontWeight: '800', letterSpacing: 0.8 },
   skinChip: {
     paddingHorizontal: 12,
     paddingVertical: 8,
@@ -1383,9 +1664,9 @@ const s = StyleSheet.create({
     borderColor: Colors.border.steelGray,
   },
   skinChipActive: { borderColor: Colors.accent.copper, backgroundColor: 'rgba(90, 107, 255, 0.16)' },
-  skinChipText: { color: Colors.text.secondary, fontSize: 12, fontWeight: '700' },
+  skinChipText: { color: Colors.text.secondary, fontSize: 14, fontWeight: '700' },
   skinChipTextActive: { color: Colors.accent.copper },
-  skinTagline: { color: Colors.text.secondary, fontSize: 12 },
+  skinTagline: { color: Colors.text.secondary, fontSize: 14 },
   addRoundBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1395,7 +1676,7 @@ const s = StyleSheet.create({
     paddingVertical: 12,
     borderRadius: BorderRadius.md,
   },
-  addRoundText: { color: '#FFF', fontWeight: '800', fontSize: 13 },
+  addRoundText: { color: '#FFF', fontWeight: '800', fontSize: 15 },
   headerBox: {
     backgroundColor: Colors.background.darkSteel,
     borderWidth: 1,
@@ -1405,7 +1686,7 @@ const s = StyleSheet.create({
     paddingVertical: 12,
   },
   headerTitle: { color: Colors.text.primary, fontSize: 17, fontWeight: '800' },
-  headerSub: { color: Colors.text.secondary, fontSize: 12, marginTop: 2 },
+  headerSub: { color: Colors.text.secondary, fontSize: 14, marginTop: 2 },
   liveCard: {
     backgroundColor: Colors.background.darkSteel,
     borderWidth: 2,
@@ -1414,7 +1695,7 @@ const s = StyleSheet.create({
     padding: Spacing.md,
     gap: 10,
   },
-  liveBadge: { color: Colors.accent.copper, fontWeight: '800', fontSize: 12 },
+  liveBadge: { color: Colors.accent.copper, fontWeight: '800', fontSize: 14 },
   liveCardTopRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   socialTimerPill: {
     flexDirection: 'row',
@@ -1425,7 +1706,7 @@ const s = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 4,
   },
-  socialTimerText: { color: '#FFFFFF', fontSize: 12, fontWeight: '900' },
+  socialTimerText: { color: '#FFFFFF', fontSize: 14, fontWeight: '900' },
   pausedBanner: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1437,7 +1718,7 @@ const s = StyleSheet.create({
     borderRadius: BorderRadius.sm,
     paddingVertical: 7,
   },
-  pausedBannerText: { color: '#FDE68A', fontSize: 12, fontWeight: '800', letterSpacing: 0.6 },
+  pausedBannerText: { color: '#FDE68A', fontSize: 14, fontWeight: '800', letterSpacing: 0.6 },
   promoBanner: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1449,7 +1730,7 @@ const s = StyleSheet.create({
     borderRadius: BorderRadius.sm,
     padding: 10,
   },
-  promoBannerText: { color: '#FDE68A', fontSize: 13, fontWeight: '800', flex: 1 },
+  promoBannerText: { color: '#FDE68A', fontSize: 15, fontWeight: '800', flex: 1 },
   mingleMatchCard: {
     backgroundColor: 'rgba(255,255,255,0.08)',
     borderWidth: 1,
@@ -1458,7 +1739,7 @@ const s = StyleSheet.create({
     padding: Spacing.md,
     gap: 8,
   },
-  mingleLabel: { fontSize: 10, fontWeight: '800', color: Colors.text.copper, letterSpacing: 0.8 },
+  mingleLabel: { fontSize: 12, fontWeight: '800', color: Colors.text.copper, letterSpacing: 0.8 },
   minglePartners: { fontSize: 20, fontWeight: '900', color: '#FFFFFF' },
   minglePromptBox: {
     backgroundColor: 'rgba(10,10,16,0.65)',
@@ -1466,10 +1747,10 @@ const s = StyleSheet.create({
     padding: 12,
     gap: 4,
   },
-  minglePromptLabel: { fontSize: 10, fontWeight: '800', color: Colors.accent.emerald, letterSpacing: 0.6 },
+  minglePromptLabel: { fontSize: 12, fontWeight: '800', color: Colors.accent.emerald, letterSpacing: 0.6 },
   minglePromptText: { fontSize: 15, fontWeight: '700', color: '#FFFFFF', lineHeight: 22 },
   roleText: { color: Colors.text.primary, fontSize: 19, fontWeight: '800' },
-  targetText: { color: Colors.text.secondary, fontSize: 14, fontWeight: '700' },
+  targetText: { color: Colors.text.secondary, fontSize: 16, fontWeight: '700' },
   codeBox: {
     backgroundColor: Colors.background.inputBg,
     borderWidth: 1,
@@ -1478,7 +1759,7 @@ const s = StyleSheet.create({
     padding: 12,
     alignItems: 'center',
   },
-  codeLabel: { fontSize: 10, color: Colors.text.secondary, fontWeight: '800' },
+  codeLabel: { fontSize: 12, color: Colors.text.secondary, fontWeight: '800' },
   codeText: { fontSize: 28, color: Colors.accent.copper, fontWeight: '900', letterSpacing: 4 },
   tapRow: { flexDirection: 'row', gap: 8, marginTop: 4 },
   tapInput: {
@@ -1499,8 +1780,8 @@ const s = StyleSheet.create({
     paddingHorizontal: 16,
     justifyContent: 'center',
   },
-  tapBtnText: { color: '#FFF', fontWeight: '800', fontSize: 13 },
-  tapFeedback: { color: Colors.accent.copper, fontSize: 12, fontWeight: '700', textAlign: 'center' },
+  tapBtnText: { color: '#FFF', fontWeight: '800', fontSize: 15 },
+  tapFeedback: { color: Colors.accent.copper, fontSize: 14, fontWeight: '700', textAlign: 'center' },
   emptyCard: {
     backgroundColor: Colors.background.darkSteel,
     borderWidth: 1,
@@ -1511,9 +1792,9 @@ const s = StyleSheet.create({
     gap: 10,
   },
   emptyTitle: { color: Colors.text.primary, fontSize: 17, fontWeight: '800' },
-  emptySub: { color: Colors.text.secondary, fontSize: 12, textAlign: 'center', lineHeight: 18 },
+  emptySub: { color: Colors.text.secondary, fontSize: 14, textAlign: 'center', lineHeight: 20 },
   missionList: { width: '100%', gap: 8, marginTop: 8 },
-  missionHeader: { color: Colors.accent.copper, fontSize: 10, fontWeight: '800', letterSpacing: 0.8 },
+  missionHeader: { color: Colors.accent.copper, fontSize: 12, fontWeight: '800', letterSpacing: 0.8 },
   missionItem: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1525,7 +1806,7 @@ const s = StyleSheet.create({
     padding: 12,
   },
   missionItemDone: { borderColor: Colors.accent.copper, opacity: 0.75 },
-  missionText: { flex: 1, color: Colors.text.primary, fontSize: 13 },
+  missionText: { flex: 1, color: Colors.text.primary, fontSize: 15 },
   missionTextDone: { textDecorationLine: 'line-through', color: Colors.text.secondary },
   tapsBtn: {
     flexDirection: 'row',
@@ -1536,7 +1817,7 @@ const s = StyleSheet.create({
     borderRadius: BorderRadius.md,
     paddingVertical: 14,
   },
-  tapsBtnText: { color: '#FFF', fontWeight: '800', fontSize: 14 },
+  tapsBtnText: { color: '#FFF', fontWeight: '800', fontSize: 16 },
   backBtn: {
     backgroundColor: Colors.background.darkSteel,
     borderWidth: 1,
@@ -1545,7 +1826,7 @@ const s = StyleSheet.create({
     paddingVertical: 14,
     alignItems: 'center',
   },
-  backBtnText: { color: Colors.text.secondary, fontWeight: '800', fontSize: 14 },
+  backBtnText: { color: Colors.text.secondary, fontWeight: '800', fontSize: 16 },
   roomModeBar: {
     flexDirection: 'row',
     gap: 8,
@@ -1569,7 +1850,7 @@ const s = StyleSheet.create({
     backgroundColor: Colors.accent.copper,
     borderColor: Colors.accent.copper,
   },
-  roomModeText: { color: Colors.text.secondary, fontSize: 12, fontWeight: '800' },
+  roomModeText: { color: Colors.text.secondary, fontSize: 14, fontWeight: '800' },
   roomModeTextActive: { color: '#FFFFFF' },
   guideCard: {
     width: '100%',
@@ -1583,20 +1864,20 @@ const s = StyleSheet.create({
   },
   guideHeader: {
     color: Colors.text.copper,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
     letterSpacing: 0.5,
   },
   guideTagline: {
     color: Colors.text.primary,
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '700',
-    lineHeight: 18,
+    lineHeight: 20,
   },
   guideStep: {
     color: Colors.text.secondary,
-    fontSize: 12,
-    lineHeight: 17,
+    fontSize: 14,
+    lineHeight: 19,
   },
   deleteEventBtn: {
     padding: 10,
@@ -1620,7 +1901,7 @@ const s = StyleSheet.create({
     borderColor: '#FFFFFF',
   },
   visualRoleLabel: {
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
     color: Colors.text.secondary,
     letterSpacing: 1,
@@ -1644,7 +1925,7 @@ const s = StyleSheet.create({
     justifyContent: 'center',
   },
   findLabel: {
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '800',
     color: Colors.text.copper,
     letterSpacing: 0.8,
@@ -1663,7 +1944,7 @@ const s = StyleSheet.create({
   },
   lockBannerText: {
     color: '#FFFFFF',
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '700',
     flexShrink: 1,
   },
@@ -1681,7 +1962,7 @@ const s = StyleSheet.create({
   },
   lockedHubText: {
     color: Colors.text.secondary,
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '700',
   },
 });

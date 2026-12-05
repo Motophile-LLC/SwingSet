@@ -360,7 +360,7 @@ const s = StyleSheet.create({
   },
   emptyText: {
     color: '#64748B',
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '700',
     fontStyle: 'italic',
     textAlign: 'center',

@@ -4,12 +4,24 @@ import {
   AttendeeBucketType,
   CatalystGameConfig,
   EventAttendee,
+  GameSkinId,
   GenderType,
   LiveRoundBroadcast,
   PlayerRoundAssignment,
   VerificationMethod,
 } from '../types/swingset';
 import { GAME_SKINS, pickSkin } from '../config/gameSkins';
+
+export interface SocialRoundSummary {
+  blockId: string;
+  skinId: GameSkinId;
+  totalTaps: number;
+  tapCountsByAttendee: Record<string, number>;
+  catalystPassCount: number;
+  firstMatch: { idA: string; idB: string; elapsedSec: number } | null;
+  totalPairs: number;
+  finalCatalystIds: string[];
+}
 
 const SHORT_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // Excludes 0, O, 1, I
 const ANTI_STALL_MS = 18_000;
@@ -74,12 +86,18 @@ export class CatalystGameEngine {
   private antiStallInterval: ReturnType<typeof setInterval> | null = null;
   private phaseTimer: ReturnType<typeof setTimeout> | null = null;
   private onStateUpdate?: (state: LiveRoundBroadcast | null) => void;
-  private onRoundEnded?: (blockId: string) => void;
+  private onRoundEnded?: (blockId: string, summary?: SocialRoundSummary) => void;
+  private roundStartedAtMs = 0;
+  private tapCountsByAttendee: Record<string, number> = {};
+  private catalystPassCount = 0;
+  private totalTapsCount = 0;
+  private firstMatch: { idA: string; idB: string; elapsedSec: number } | null = null;
+  private totalPairsCount = 0;
 
   constructor(
     supabase: SupabaseClient,
     onStateUpdate?: (state: LiveRoundBroadcast | null) => void,
-    onRoundEnded?: (blockId: string) => void
+    onRoundEnded?: (blockId: string, summary?: SocialRoundSummary) => void
   ) {
     this.supabase = supabase;
     this.onStateUpdate = onStateUpdate;
@@ -190,6 +208,12 @@ export class CatalystGameEngine {
     };
 
     const now = Date.now();
+    this.roundStartedAtMs = now;
+    this.tapCountsByAttendee = {};
+    this.catalystPassCount = 0;
+    this.totalTapsCount = 0;
+    this.firstMatch = null;
+    this.totalPairsCount = 0;
     const minSec = Math.max(15, params.config.scramble_min_sec || 30);
     const maxSec = Math.max(minSec, params.config.scramble_max_sec || 60);
     const randomDurationMs =
@@ -298,8 +322,25 @@ export class CatalystGameEngine {
   /**
    * HOST ACTION: Cleanly end the current round, stop timers, and notify all phones
    */
-  public async endRound(markDbEnded = false): Promise<void> {
-    const finishedBlockId = this.state?.block_id;
+  public async endRound(markDbEnded = false): Promise<SocialRoundSummary | null> {
+    const prevState = this.state;
+    const finishedBlockId = prevState?.block_id;
+    const summary: SocialRoundSummary | null =
+      prevState && this.isHost
+        ? {
+            blockId: prevState.block_id,
+            skinId: prevState.skin_id,
+            totalTaps: this.totalTapsCount,
+            tapCountsByAttendee: { ...this.tapCountsByAttendee },
+            catalystPassCount: this.catalystPassCount,
+            firstMatch: this.firstMatch,
+            totalPairs: this.totalPairsCount,
+            finalCatalystIds: Object.values(prevState.assignments)
+              .filter((a) => a.is_catalyst)
+              .map((a) => a.attendee_id),
+          }
+        : null;
+
     this.clearTimers();
     this.pausedAt = null;
     this.remainingPhaseMs = null;
@@ -320,11 +361,12 @@ export class CatalystGameEngine {
           .from('timeline_blocks')
           .update({ state: 'ended' })
           .eq('id', finishedBlockId);
-        this.onRoundEnded?.(finishedBlockId);
+        this.onRoundEnded?.(finishedBlockId, summary || undefined);
       } catch {
         // Non-blocking DB status sync
       }
     }
+    return summary;
   }
 
   /**
@@ -416,6 +458,7 @@ export class CatalystGameEngine {
       initiator.target_icon = restoredMatch.icon;
 
       interactionContext = `Passed the ${skin.catalystRole.label} in ${skin.name}`;
+      this.catalystPassCount += 1;
     }
     // CASE B: Two Hunters complete a complementary pair
     else if (!initiator.is_catalyst && !target.is_catalyst) {
@@ -425,9 +468,21 @@ export class CatalystGameEngine {
       initiator.paired_with_ids = Array.from(new Set([...initiator.paired_with_ids, targetId]));
       target.paired_with_ids = Array.from(new Set([...target.paired_with_ids, initiatorId]));
       interactionContext = `Paired up in ${skin.name}`;
+      this.totalPairsCount += 1;
+      if (!this.firstMatch) {
+        const elapsedSec = Math.max(
+          1,
+          Math.round((now - (this.roundStartedAtMs || now)) / 1000)
+        );
+        this.firstMatch = { idA: initiatorId, idB: targetId, elapsedSec };
+      }
     } else {
       return false;
     }
+
+    this.totalTapsCount += 1;
+    this.tapCountsByAttendee[initiatorId] = (this.tapCountsByAttendee[initiatorId] || 0) + 1;
+    this.tapCountsByAttendee[targetId] = (this.tapCountsByAttendee[targetId] || 0) + 1;
 
     await this.recordTapToDatabase(initiatorId, targetId, interactionContext, method);
     await this.broadcastState();

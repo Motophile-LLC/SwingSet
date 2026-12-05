@@ -288,12 +288,12 @@ const s = StyleSheet.create({
   },
   headerRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   headerTitle: {
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
     color: Colors.accent.copper,
     letterSpacing: 0.7,
   },
-  desc: { fontSize: 12, color: Colors.text.secondary, lineHeight: 17 },
+  desc: { fontSize: 14, color: Colors.text.secondary, lineHeight: 19 },
   inputRow: { flexDirection: 'row', gap: 8 },
   input: {
     flex: 1,
@@ -304,7 +304,7 @@ const s = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 9,
     color: Colors.text.primary,
-    fontSize: 13,
+    fontSize: 15,
   },
   inviteBtn: {
     flexDirection: 'row',
@@ -315,9 +315,9 @@ const s = StyleSheet.create({
     borderRadius: BorderRadius.sm,
     paddingHorizontal: 14,
   },
-  inviteBtnText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
-  errText: { color: Colors.accent.crimson, fontSize: 12, fontWeight: '700' },
-  okText: { color: Colors.accent.emerald, fontSize: 12, fontWeight: '600', lineHeight: 17 },
+  inviteBtnText: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
+  errText: { color: Colors.accent.crimson, fontSize: 14, fontWeight: '700' },
+  okText: { color: Colors.accent.emerald, fontSize: 14, fontWeight: '600', lineHeight: 19 },
   shareLinkBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -329,7 +329,7 @@ const s = StyleSheet.create({
     borderRadius: BorderRadius.sm,
     paddingVertical: 10,
   },
-  shareLinkBtnText: { color: Colors.accent.copper, fontSize: 12, fontWeight: '800' },
+  shareLinkBtnText: { color: Colors.accent.copper, fontSize: 14, fontWeight: '800' },
   list: { gap: 6, marginTop: 2 },
   invRow: {
     flexDirection: 'row',
@@ -342,7 +342,7 @@ const s = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 8,
   },
-  invEmail: { flex: 1, color: Colors.text.primary, fontSize: 12, fontWeight: '600' },
+  invEmail: { flex: 1, color: Colors.text.primary, fontSize: 14, fontWeight: '600' },
   badge: {
     paddingHorizontal: 7,
     paddingVertical: 3,
@@ -361,7 +361,7 @@ const s = StyleSheet.create({
     backgroundColor: 'rgba(217, 56, 58, 0.12)',
     borderColor: Colors.accent.crimson,
   },
-  badgeText: { fontSize: 10, fontWeight: '800' },
+  badgeText: { fontSize: 12, fontWeight: '800' },
   badgeTextPending: { color: Colors.accent.copper },
   badgeTextAccepted: { color: Colors.accent.emerald },
   badgeTextRevoked: { color: Colors.accent.crimson },
@@ -370,5 +370,5 @@ const s = StyleSheet.create({
     borderRadius: BorderRadius.sm,
     backgroundColor: 'rgba(217, 56, 58, 0.12)',
   },
-  emptyText: { fontSize: 11, color: Colors.text.muted, fontStyle: 'italic' },
+  emptyText: { fontSize: 13, color: Colors.text.muted, fontStyle: 'italic' },
 });

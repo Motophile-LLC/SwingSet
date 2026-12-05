@@ -207,7 +207,7 @@ const s = StyleSheet.create({
     borderWidth: 1,
     borderColor: Colors.accent.copper,
   },
-  badgeText: { color: Colors.text.copper, fontSize: 10, fontWeight: '800', letterSpacing: 0.6 },
+  badgeText: { color: Colors.text.copper, fontSize: 12, fontWeight: '800', letterSpacing: 0.6 },
   signOutBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -219,7 +219,7 @@ const s = StyleSheet.create({
     borderWidth: 1,
     borderColor: Colors.accent.crimson,
   },
-  signOutText: { color: Colors.accent.crimson, fontSize: 11, fontWeight: '800' },
+  signOutText: { color: Colors.accent.crimson, fontSize: 13, fontWeight: '800' },
   errBox: {
     backgroundColor: 'rgba(255, 92, 122, 0.14)',
     borderColor: Colors.accent.crimson,
@@ -228,10 +228,10 @@ const s = StyleSheet.create({
     padding: 10,
     marginBottom: Spacing.md,
   },
-  errText: { color: Colors.accent.crimson, fontWeight: '700', fontSize: 13 },
+  errText: { color: Colors.accent.crimson, fontWeight: '700', fontSize: 15 },
   group: { marginBottom: Spacing.md },
   label: {
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '700',
     color: Colors.text.primary,
     marginBottom: 6,
@@ -250,7 +250,7 @@ const s = StyleSheet.create({
   },
   input: { flex: 1, fontSize: 15, color: Colors.text.primary },
   ssoHintRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6 },
-  ssoHintText: { fontSize: 11, color: Colors.text.copper, fontWeight: '600', flex: 1 },
+  ssoHintText: { fontSize: 13, color: Colors.text.copper, fontWeight: '600', flex: 1 },
   privacyNote: {
     backgroundColor: Colors.background.darkSteel,
     borderWidth: 1,
@@ -259,7 +259,7 @@ const s = StyleSheet.create({
     padding: 12,
     marginBottom: Spacing.lg,
   },
-  privacyNoteText: { fontSize: 12, color: Colors.text.secondary, lineHeight: 18 },
+  privacyNoteText: { fontSize: 14, color: Colors.text.secondary, lineHeight: 20 },
   nextBtn: {
     flexDirection: 'row',
     alignItems: 'center',

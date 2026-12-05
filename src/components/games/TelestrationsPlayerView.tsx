@@ -861,7 +861,7 @@ const s = StyleSheet.create({
   },
   eyebrow: {
     color: Colors.text.copper,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
     letterSpacing: 0.7,
   },
@@ -872,8 +872,8 @@ const s = StyleSheet.create({
   },
   sub: {
     color: Colors.text.secondary,
-    fontSize: 13,
-    lineHeight: 19,
+    fontSize: 15,
+    lineHeight: 21,
   },
   muteBtn: {
     width: 32,
@@ -903,7 +903,7 @@ const s = StyleSheet.create({
   },
   metaChipText: {
     color: Colors.text.primary,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '700',
   },
   inRingBanner: {
@@ -918,7 +918,7 @@ const s = StyleSheet.create({
   },
   inRingText: {
     color: '#A7F3D0',
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '700',
     flex: 1,
   },
@@ -934,9 +934,9 @@ const s = StyleSheet.create({
   },
   spectatorText: {
     color: Colors.text.secondary,
-    fontSize: 12,
+    fontSize: 14,
     flex: 1,
-    lineHeight: 17,
+    lineHeight: 19,
   },
   guideCard: {
     backgroundColor: Colors.background.darkSteel,
@@ -948,29 +948,29 @@ const s = StyleSheet.create({
   },
   guideHeader: {
     color: Colors.text.copper,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
     letterSpacing: 0.5,
   },
   guideOverview: {
     color: Colors.text.primary,
-    fontSize: 13,
-    lineHeight: 18,
+    fontSize: 15,
+    lineHeight: 20,
   },
   rulesBox: {
     gap: 5,
   },
   ruleStep: {
     color: Colors.text.secondary,
-    fontSize: 12,
-    lineHeight: 17,
+    fontSize: 14,
+    lineHeight: 19,
   },
   rosterBox: {
     gap: 6,
   },
   sectionLabel: {
     color: Colors.text.secondary,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
     letterSpacing: 0.6,
   },
@@ -993,7 +993,7 @@ const s = StyleSheet.create({
   },
   rosterPillText: {
     color: Colors.text.primary,
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '700',
   },
   warmupToggle: {
@@ -1009,7 +1009,7 @@ const s = StyleSheet.create({
   },
   warmupToggleText: {
     color: Colors.text.copper,
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '800',
   },
   warmupBox: {
@@ -1044,7 +1044,7 @@ const s = StyleSheet.create({
   },
   smallGhostText: {
     color: Colors.text.secondary,
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '700',
   },
   waitingPill: {
@@ -1058,7 +1058,7 @@ const s = StyleSheet.create({
   },
   waitingText: {
     color: Colors.text.secondary,
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '700',
   },
   timerBadge: {
@@ -1072,7 +1072,7 @@ const s = StyleSheet.create({
     paddingVertical: 4,
   },
   timerBadgeText: {
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '900',
     fontVariant: ['tabular-nums'],
   },
@@ -1097,7 +1097,7 @@ const s = StyleSheet.create({
   },
   promptLabel: {
     color: Colors.text.copper,
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '800',
     letterSpacing: 0.7,
   },
@@ -1137,7 +1137,7 @@ const s = StyleSheet.create({
   brushDot: {},
   brushLabel: {
     color: Colors.text.secondary,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
   },
   brushLabelActive: {
@@ -1161,7 +1161,7 @@ const s = StyleSheet.create({
   },
   utilityText: {
     color: Colors.text.primary,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
   },
   swatchRow: {
@@ -1188,7 +1188,7 @@ const s = StyleSheet.create({
   },
   whiteSwatchTag: {
     color: '#334155',
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '900',
   },
   submitBtn: {
@@ -1210,7 +1210,7 @@ const s = StyleSheet.create({
   },
   errorText: {
     color: Colors.accent.crimson,
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '700',
     textAlign: 'center',
   },
@@ -1226,7 +1226,7 @@ const s = StyleSheet.create({
   },
   lockedInSub: {
     color: Colors.text.copper,
-    fontSize: 14,
+    fontSize: 16,
     fontWeight: '800',
   },
   readyGrid: {
@@ -1248,7 +1248,7 @@ const s = StyleSheet.create({
   },
   readyChipText: {
     color: Colors.text.primary,
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '700',
   },
   guessCanvasHeader: {
@@ -1258,7 +1258,7 @@ const s = StyleSheet.create({
   },
   guessCanvasHint: {
     color: Colors.text.secondary,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
     letterSpacing: 0.5,
   },
@@ -1275,7 +1275,7 @@ const s = StyleSheet.create({
   },
   zoomBtnText: {
     color: Colors.text.primary,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
   },
   guessInputWrap: {
@@ -1294,7 +1294,7 @@ const s = StyleSheet.create({
   },
   charCounter: {
     color: Colors.text.muted,
-    fontSize: 11,
+    fontSize: 13,
     textAlign: 'right',
     fontWeight: '700',
   },
@@ -1319,7 +1319,7 @@ const s = StyleSheet.create({
   },
   zoomModalTitle: {
     color: Colors.text.copper,
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '900',
     letterSpacing: 0.6,
   },

@@ -1,7 +1,7 @@
 // Update these links once your TestFlight Public Link and Android APK build are ready.
 const BETA_CONFIG = {
   iosTestFlightUrl: 'https://testflight.apple.com/join/ywCwKVAN',
-  androidApkUrl: 'https://expo.dev/artifacts/eas/u4huSVdPiI93KSrrdn4QeoqYq76RWYasS_rE0wVr-_o.apk',
+  androidApkUrl: 'https://expo.dev/artifacts/eas/jHXClHtfhx9Dq13BKsF7IbwPE31TAOktLChhgDf19ec.apk',
   feedbackUrl: 'mailto:farah@motophileusa.com?subject=Ludivic%20Beta%20Feedback',
 };
 

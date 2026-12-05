@@ -14,14 +14,15 @@ import {
   Play,
   PlusCircle,
   SkipForward,
-  Square,
   ThumbsDown,
   ThumbsUp,
   UserX,
 } from 'lucide-react-native';
 import { BorderRadius, Colors, Spacing } from '@/constants/theme';
 import { GAME_SKINS } from '../config/gameSkins';
+import { HostActiveRoundBar } from './HostActiveRoundBar';
 import { HostIntroBox } from './HostIntroBox';
+import { HostRoundRecapCard, HostRoundRecapData } from './HostRoundRecapCard';
 import {
   BlockState,
   EventAttendee,
@@ -35,6 +36,9 @@ interface HostLiveDashboardProps {
   blocks: TimelineBlock[];
   attendees: EventAttendee[];
   liveRound: LiveRoundBroadcast | null;
+  lastSocialRecap?: HostRoundRecapData | null;
+  onDismissRecap?: () => void;
+  onStopActiveRound?: () => Promise<void>;
   onTransitionBlock: (block: TimelineBlock, nextState: BlockState) => Promise<void>;
   onExtendMingle: (seconds: number) => Promise<void>;
   onTogglePause: (paused: boolean) => Promise<void>;
@@ -47,6 +51,9 @@ export const HostLiveDashboard: React.FC<HostLiveDashboardProps> = ({
   blocks,
   attendees,
   liveRound,
+  lastSocialRecap,
+  onDismissRecap,
+  onStopActiveRound,
   onTransitionBlock,
   onExtendMingle,
   onTogglePause,
@@ -93,35 +100,53 @@ export const HostLiveDashboard: React.FC<HostLiveDashboardProps> = ({
     ]);
   };
 
+  const activeBlock = liveRound
+    ? blocks.find((b) => b.id === liveRound.block_id) || blocks.find((b) => b.state === 'active' || b.state === 'paused')
+    : null;
+  const activeSkinName = liveRound ? GAME_SKINS[liveRound.skin_id]?.name || liveRound.skin_id : 'Social Round';
+
   return (
     <View style={styles.container}>
       {/* Live Round Quick Controls */}
       {liveRound ? (
-        <View style={styles.liveCard}>
-          <Text style={styles.liveBadge}>
-            LIVE: {liveRound.phase.toUpperCase()} ({liveRound.skin_id})
-          </Text>
-          <View style={styles.rowBtns}>
-            <Pressable
-              style={styles.ctrlBtn}
-              onPress={() => onTogglePause(!liveRound.is_paused)}
-            >
-              {liveRound.is_paused ? (
-                <Play color={Colors.accent.emerald} size={17} />
-              ) : (
-                <Pause color={Colors.accent.copper} size={17} />
-              )}
-              <Text style={styles.ctrlText}>{liveRound.is_paused ? 'Resume' : 'Pause'}</Text>
-            </Pressable>
-
-            {liveRound.phase === 'mingle' ? (
-              <Pressable style={styles.ctrlBtn} onPress={() => onExtendMingle(60)}>
-                <PlusCircle color={Colors.text.copper} size={17} />
-                <Text style={styles.ctrlText}>+1 Min Mingle</Text>
+        <HostActiveRoundBar
+          gameLabel={activeSkinName}
+          statusText={`Phase: ${liveRound.phase.toUpperCase()}${liveRound.is_paused ? ' (PAUSED)' : ''}`}
+          confirmMessage="Stop the live social round now? Paired guests stay logged in Taps Tonight and you'll get the Host Mic Recap."
+          onStopRound={async () => {
+            if (onStopActiveRound) {
+              await onStopActiveRound();
+            } else if (activeBlock) {
+              await onTransitionBlock(activeBlock, 'ended_early');
+            }
+          }}
+          secondaryActions={
+            <>
+              <Pressable
+                style={styles.ctrlBtn}
+                onPress={() => onTogglePause(!liveRound.is_paused)}
+              >
+                {liveRound.is_paused ? (
+                  <Play color={Colors.accent.emerald} size={17} />
+                ) : (
+                  <Pause color={Colors.accent.copper} size={17} />
+                )}
+                <Text style={styles.ctrlText}>{liveRound.is_paused ? 'Resume' : 'Pause'}</Text>
               </Pressable>
-            ) : null}
-          </View>
-        </View>
+
+              {liveRound.phase === 'mingle' ? (
+                <Pressable style={styles.ctrlBtn} onPress={() => onExtendMingle(60)}>
+                  <PlusCircle color={Colors.text.copper} size={17} />
+                  <Text style={styles.ctrlText}>+1 Min Mingle</Text>
+                </Pressable>
+              ) : null}
+            </>
+          }
+        />
+      ) : null}
+
+      {!liveRound && lastSocialRecap ? (
+        <HostRoundRecapCard recap={lastSocialRecap} onDismiss={onDismissRecap} />
       ) : null}
 
       {/* Linear Event Timeline Blocks */}
@@ -183,8 +208,7 @@ export const HostLiveDashboard: React.FC<HostLiveDashboardProps> = ({
                   style={[styles.ctrlBtn, styles.dangerBtn]}
                   onPress={() => onTransitionBlock(block, 'ended_early')}
                 >
-                  <Square color="#FFFFFF" size={16} />
-                  <Text style={styles.primaryBtnText}>End Early</Text>
+                  <Text style={styles.primaryBtnText}>Stop Round</Text>
                 </Pressable>
               )}
             </View>
@@ -276,12 +300,12 @@ const styles = StyleSheet.create({
   liveBadge: {
     color: Colors.text.copper,
     fontWeight: '900',
-    fontSize: 12,
+    fontSize: 14,
     letterSpacing: 0.7,
   },
   sectionTitle: {
     color: Colors.text.copper,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
     letterSpacing: 0.8,
     marginTop: 4,
@@ -293,7 +317,7 @@ const styles = StyleSheet.create({
   },
   emptyRosterText: {
     color: Colors.text.muted,
-    fontSize: 12,
+    fontSize: 14,
     fontStyle: 'italic',
   },
   blockCard: {
@@ -310,7 +334,7 @@ const styles = StyleSheet.create({
   },
   blockState: {
     color: Colors.accent.emerald,
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '800',
     letterSpacing: 0.8,
   },
@@ -322,7 +346,7 @@ const styles = StyleSheet.create({
   },
   blockMeta: {
     color: Colors.text.secondary,
-    fontSize: 12,
+    fontSize: 14,
   },
   rowBtns: {
     flexDirection: 'row',
@@ -351,12 +375,12 @@ const styles = StyleSheet.create({
   ctrlText: {
     color: Colors.text.primary,
     fontWeight: '700',
-    fontSize: 13,
+    fontSize: 15,
   },
   primaryBtnText: {
     color: '#FFFFFF',
     fontWeight: '800',
-    fontSize: 13,
+    fontSize: 15,
   },
   ratingRow: {
     flexDirection: 'row',
@@ -368,7 +392,7 @@ const styles = StyleSheet.create({
   },
   ratingLabel: {
     color: Colors.text.secondary,
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '700',
   },
   rateBtn: {
@@ -386,7 +410,7 @@ const styles = StyleSheet.create({
   },
   rateText: {
     color: Colors.text.primary,
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '600',
   },
   rosterRow: {
@@ -402,11 +426,11 @@ const styles = StyleSheet.create({
   rosterName: {
     color: Colors.text.primary,
     fontWeight: '700',
-    fontSize: 14,
+    fontSize: 16,
   },
   rosterSub: {
     color: Colors.text.muted,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '700',
   },
   removeBtn: {
@@ -427,6 +451,6 @@ const styles = StyleSheet.create({
   removeText: {
     color: Colors.accent.crimson,
     fontWeight: '700',
-    fontSize: 12,
+    fontSize: 14,
   },
 });

@@ -15,14 +15,19 @@ import {
   RotateCcw,
   Shuffle,
   Sliders,
-  Square,
   Trophy,
   Users,
   Volume2,
   VolumeX,
 } from 'lucide-react-native';
 import { BorderRadius, Colors, Spacing } from '@/constants/theme';
+import { HostActiveRoundBar } from '@/src/components/HostActiveRoundBar';
 import { HostIntroBox } from '@/src/components/HostIntroBox';
+import {
+  HostRecapHighlight,
+  HostRoundRecapCard,
+  HostRoundRecapData,
+} from '@/src/components/HostRoundRecapCard';
 import { CatchPhrasePlayerView } from '@/src/components/games/CatchPhrasePlayerView';
 import {
   PARTY_GAME_SUB_MODES,
@@ -139,6 +144,7 @@ export function CatchPhraseModule({
   const [codePassError, setCodePassError] = useState<string | null>(null);
   const [clockOffsetMs, setClockOffsetMs] = useState(0);
   const [bumpClockMs, setBumpClockMs] = useState<number>(() => Date.now());
+  const [lastRoundRecap, setLastRoundRecap] = useState<HostRoundRecapData | null>(null);
 
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -159,6 +165,9 @@ export function CatchPhraseModule({
   const usedWordIdsRef = useRef<string[]>([]);
   const lastBuzzAtRef = useRef<number>(0);
   const sessionDbIdRef = useRef<string | null>(null);
+  const roundSolvedCardsRef = useRef<{ word: string; byName: string }[]>([]);
+  const roundSkippedWordsRef = useRef<string[]>([]);
+  const roundBuzzesRef = useRef<{ byName: string; word: string }[]>([]);
 
   const {
     playTick,
@@ -549,6 +558,95 @@ export function CatchPhraseModule({
   // HOST ARBITER FUNCTIONS
   // ==========================================
 
+  const buildCatchPhraseRecap = useCallback(
+    (nextState: CatchPhraseLiveState, stoppedEarly = false): HostRoundRecapData => {
+      const highlights: HostRecapHighlight[] = [];
+      const rr = nextState.roundResult;
+
+      if (rr) {
+        if (stoppedEarly) {
+          highlights.push({
+            label: 'Round Stopped Early',
+            headline: `Team A ${nextState.teamAScore} — Team B ${nextState.teamBScore}`,
+            detail: `${rr.caughtHolderName} was holding "${rr.finalWord}" when the round ended.`,
+            accent: 'copper',
+          });
+        } else {
+          highlights.push({
+            label: nextState.winnerTeam
+              ? `Team ${nextState.winnerTeam} Wins the Match!`
+              : `Team ${rr.winningTeam} Scores +1`,
+            headline: `Team A ${nextState.teamAScore} — Team B ${nextState.teamBScore} (to ${nextState.pointsToWin})`,
+            detail: nextState.lastPassNotice
+              ? `${nextState.lastPassNotice.fromName} passed the hot potato to ${rr.caughtHolderName} right before the buzzer!`
+              : `${rr.caughtHolderName} (Team ${rr.losingTeam}) got caught on "${rr.finalWord}".`,
+            accent: 'gold',
+          });
+        }
+      }
+
+      const solved = roundSolvedCardsRef.current;
+      if (solved.length > 0) {
+        const solverCounts = new Map<string, number>();
+        solved.forEach((entry) => {
+          solverCounts.set(entry.byName, (solverCounts.get(entry.byName) || 0) + 1);
+        });
+        const topSolver = Array.from(solverCounts.entries()).sort((a, b) => b[1] - a[1])[0];
+        highlights.push({
+          label: 'Fastest Clue-Giver',
+          headline: `${topSolver[0]} cleared ${topSolver[1]} card${topSolver[1] === 1 ? '' : 's'}`,
+          detail: `${solved.length} total word${solved.length === 1 ? '' : 's'} cleared: ${solved
+            .slice(-4)
+            .map((s) => s.word)
+            .join(', ')}`,
+          accent: 'emerald',
+        });
+      } else {
+        highlights.push({
+          label: 'Words Cleared',
+          headline: '0 cards passed this round',
+          detail: rr?.finalWord ? `Stuck on "${rr.finalWord}"!` : undefined,
+          accent: 'crimson',
+        });
+      }
+
+      const skipped = roundSkippedWordsRef.current;
+      if (skipped.length > 0) {
+        highlights.push({
+          label: 'Toughest Skips',
+          headline: `${skipped.length} word${skipped.length === 1 ? '' : 's'} skipped`,
+          detail: `Skipped: ${skipped.slice(0, 4).join(', ')}`,
+          accent: 'copper',
+        });
+      }
+
+      const buzzes = roundBuzzesRef.current;
+      if (buzzes.length > 0) {
+        const lastBuzz = buzzes[buzzes.length - 1];
+        highlights.push({
+          label: 'Taboo Buzzes',
+          headline: `${buzzes.length} Taboo foul${buzzes.length === 1 ? '' : 's'} called!`,
+          detail: `Last buzz by ${lastBuzz.byName} on "${lastBuzz.word}"`,
+          accent: 'crimson',
+        });
+      }
+
+      const micOpener = stoppedEarly
+        ? `"Round ${nextState.roundNumber} stopped — score stays Team A ${nextState.teamAScore}, Team B ${nextState.teamBScore}!"`
+        : rr
+        ? `"BOOM! ${rr.caughtHolderName} got caught holding '${rr.finalWord}'! Team ${rr.winningTeam} takes the point — ${nextState.teamAScore} to ${nextState.teamBScore}!"`
+        : `"Round ${nextState.roundNumber} wrapped!"`;
+
+      return {
+        gameTitle: 'Catch Phrase / Taboo',
+        roundLabel: `Round ${nextState.roundNumber}`,
+        micOpener,
+        highlights,
+      };
+    },
+    []
+  );
+
   const handleRoundExpired = useCallback(() => {
     if (!isHost) return;
     clearHostTimers();
@@ -584,11 +682,13 @@ export function CatchPhraseModule({
       sessionDbId: sessionDbIdRef.current,
     };
 
+    setLastRoundRecap(buildCatchPhraseRecap(nextState, false));
     emitFx({ type: 'explosion' });
     broadcastState(nextState);
     void persistSessionSnapshot(nextState, usedWordIdsRef.current);
   }, [
     broadcastState,
+    buildCatchPhraseRecap,
     clearHostTimers,
     emitFx,
     isHost,
@@ -668,6 +768,12 @@ export function CatchPhraseModule({
         buzzNoticeTimerRef.current = null;
       }
       setCodePassError(null);
+      if (cur.currentCard?.targetWord) {
+        roundSolvedCardsRef.current.push({
+          word: cur.currentCard.targetWord,
+          byName: oldHolder?.displayName || 'Player',
+        });
+      }
 
       const nextState: CatchPhraseLiveState = {
         ...cur,
@@ -888,6 +994,9 @@ export function CatchPhraseModule({
         cur.currentCard?.id
       );
       usedWordIdsRef.current = nextUsedIds;
+      if (cur.currentCard?.targetWord) {
+        roundSkippedWordsRef.current.push(cur.currentCard.targetWord);
+      }
 
       const nextState: CatchPhraseLiveState = {
         ...cur,
@@ -931,6 +1040,10 @@ export function CatchPhraseModule({
       }
 
       const previousCard = cur.currentCard;
+      roundBuzzesRef.current.push({
+        byName: displayName,
+        word: previousCard.targetWord,
+      });
       const pool = getCardsForDeck(
         cur.deckId,
         isLifestyleEvent,
@@ -1444,6 +1557,10 @@ export function CatchPhraseModule({
     clearHostTimers();
     recentBumpsRef.current = [];
     lastBuzzAtRef.current = 0;
+    roundSolvedCardsRef.current = [];
+    roundSkippedWordsRef.current = [];
+    roundBuzzesRef.current = [];
+    setLastRoundRecap(null);
 
     if (startFreshMatch || cur.phase === 'match_over') {
       usedWordIdsRef.current = [];
@@ -1508,20 +1625,27 @@ export function CatchPhraseModule({
     clearHostTimers();
     recentBumpsRef.current = [];
     const cur = stateRef.current;
+    const holder =
+      cur.roster.find((p) => p.userId === cur.activeHolderUserId) || null;
+    const losingTeam: PartyTeamId = holder?.team || 'A';
+    const winningTeam: PartyTeamId = losingTeam === 'A' ? 'B' : 'A';
     const nextState: CatchPhraseLiveState = {
       ...cur,
-      phase: 'lobby',
-      activeHolderUserId: null,
-      previousHolderUserId: null,
-      currentCard: null,
-      skipsUsedThisTurn: 0,
-      wordsClearedThisRound: 0,
-      tickIntensity: 'calm',
+      phase: 'round_over',
       bumpArmedUntil: null,
       activeBuzzNotice: null,
-      lastPassNotice: null,
-      roundResult: null,
+      tickIntensity: 'calm',
+      roundResult: {
+        losingTeam,
+        winningTeam,
+        caughtHolderName: holder?.displayName || 'Unknown Player',
+        finalWord: cur.currentCard?.targetWord || '---',
+        wordsCleared: cur.wordsClearedThisRound,
+        stoppedEarly: true,
+      },
+      sessionDbId: sessionDbIdRef.current,
     };
+    setLastRoundRecap(buildCatchPhraseRecap(nextState, true));
     broadcastState(nextState);
     void persistSessionSnapshot(nextState, usedWordIdsRef.current);
   };
@@ -1531,6 +1655,10 @@ export function CatchPhraseModule({
     clearHostTimers();
     recentBumpsRef.current = [];
     usedWordIdsRef.current = [];
+    roundSolvedCardsRef.current = [];
+    roundSkippedWordsRef.current = [];
+    roundBuzzesRef.current = [];
+    setLastRoundRecap(null);
     sessionDbIdRef.current = null;
     const cur = stateRef.current;
     const nextState: CatchPhraseLiveState = {
@@ -1592,19 +1720,17 @@ export function CatchPhraseModule({
 
   if (state.phase === 'playing') {
     if (hostInRoster) {
-      // Host is playing in the game: show compact Host Controls Bar WITHOUT secret word leaks!
+      // Host is playing in the game: show unified Stop bar + compact Host Controls WITHOUT secret word leaks!
       return (
         <View style={s.wrap}>
+          <HostActiveRoundBar
+            gameLabel="Catch Phrase"
+            statusText={`Round ${state.roundNumber} • Team A ${state.teamAScore} – Team B ${state.teamBScore} • ${state.wordsClearedThisRound} cleared`}
+            onStopRound={handleHostEndRoundEarly}
+          />
           <View style={s.hostCompactBar}>
             <View style={s.hostCompactTop}>
               <Text style={s.hostCompactLabel}>HOST QUICK CONTROLS</Text>
-              <TouchableOpacity
-                style={s.endRoundChip}
-                onPress={handleHostEndRoundEarly}
-              >
-                <Square size={12} color="#FFFFFF" />
-                <Text style={s.endRoundChipText}>End Round</Text>
-              </TouchableOpacity>
             </View>
 
             {opposingPlayersForForcePass.length > 0 ? (
@@ -1663,6 +1789,11 @@ export function CatchPhraseModule({
     // Pure Host Moderator View (Host is NOT on either team)
     return (
       <View style={s.wrap}>
+        <HostActiveRoundBar
+          gameLabel="Catch Phrase"
+          statusText={`Round ${state.roundNumber} • Team A ${state.teamAScore} – Team B ${state.teamBScore} (to ${state.pointsToWin})`}
+          onStopRound={handleHostEndRoundEarly}
+        />
         <View style={s.hostCard}>
           <View style={s.hostHeaderRow}>
             <View style={s.badgeRow}>
@@ -1717,14 +1848,6 @@ export function CatchPhraseModule({
             >
               <AlertTriangle size={15} color="#FFFFFF" />
               <Text style={s.primaryBtnText}>Host Taboo Buzz</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={s.stopBtn}
-              onPress={handleHostEndRoundEarly}
-            >
-              <Square size={15} color="#FFFFFF" />
-              <Text style={s.primaryBtnText}>End Round</Text>
             </TouchableOpacity>
           </View>
 
@@ -1781,10 +1904,13 @@ export function CatchPhraseModule({
       {state.phase === 'round_over' && state.roundResult ? (
         <View style={s.hostResultCard}>
           <Text style={s.hostResultTitle}>
-            BOOM! Team {state.roundResult.winningTeam} scores +1!
+            {state.roundResult.stoppedEarly
+              ? 'Round stopped by host (no points awarded)'
+              : `BOOM! Team ${state.roundResult.winningTeam} scores +1!`}
           </Text>
           <Text style={s.hostResultSub}>
-            Caught: {state.roundResult.caughtHolderName} (Team{' '}
+            {state.roundResult.stoppedEarly ? 'Holding phone: ' : 'Caught: '}
+            {state.roundResult.caughtHolderName} (Team{' '}
             {state.roundResult.losingTeam}) • Final Word:{' '}
             {state.roundResult.finalWord}
           </Text>
@@ -1807,6 +1933,10 @@ export function CatchPhraseModule({
             Final Score: Team A {state.teamAScore} — Team B {state.teamBScore}
           </Text>
         </View>
+      ) : null}
+
+      {(state.phase === 'round_over' || state.phase === 'match_over') && lastRoundRecap ? (
+        <HostRoundRecapCard recap={lastRoundRecap} />
       ) : null}
 
       {state.phase === 'lobby' ? (
@@ -2082,7 +2212,7 @@ export function CatchPhraseModule({
               onPress={handleHostResetMatch}
             >
               <RotateCcw size={15} color={Colors.text.primary} />
-              <Text style={s.resetBtnText}>Reset</Text>
+              <Text style={s.resetBtnText}>Reset Match</Text>
             </TouchableOpacity>
           ) : null}
         </View>
@@ -2109,7 +2239,7 @@ const s = StyleSheet.create({
   },
   customizeSummaryText: {
     flex: 1,
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '700',
     color: Colors.text.secondary,
   },
@@ -2123,7 +2253,7 @@ const s = StyleSheet.create({
     backgroundColor: 'rgba(90, 107, 255, 0.14)',
   },
   customizeBadgeText: {
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
     color: Colors.text.copper,
   },
@@ -2147,7 +2277,7 @@ const s = StyleSheet.create({
   },
   eyebrow: {
     color: Colors.text.copper,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
     letterSpacing: 0.8,
   },
@@ -2163,7 +2293,7 @@ const s = StyleSheet.create({
   },
   sectionLabel: {
     color: Colors.text.secondary,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
     letterSpacing: 0.6,
   },
@@ -2186,7 +2316,7 @@ const s = StyleSheet.create({
   },
   configChipText: {
     color: Colors.text.secondary,
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '700',
   },
   configChipTextActive: {
@@ -2209,12 +2339,12 @@ const s = StyleSheet.create({
   },
   toggleTitle: {
     color: Colors.text.primary,
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '800',
   },
   toggleSub: {
     color: Colors.text.secondary,
-    fontSize: 11,
+    fontSize: 13,
   },
   rosterHeaderRow: {
     flexDirection: 'row',
@@ -2235,12 +2365,12 @@ const s = StyleSheet.create({
   },
   shuffleBtnText: {
     color: Colors.text.primary,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '700',
   },
   rosterHint: {
     color: Colors.text.muted,
-    fontSize: 11,
+    fontSize: 13,
   },
   teamsBuilderRow: {
     flexDirection: 'row',
@@ -2257,13 +2387,13 @@ const s = StyleSheet.create({
   },
   teamBuilderTitle: {
     color: Colors.text.copper,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '900',
     marginBottom: 2,
   },
   emptyTeamText: {
     color: Colors.text.muted,
-    fontSize: 11,
+    fontSize: 13,
     fontStyle: 'italic',
   },
   playerChip: {
@@ -2287,12 +2417,12 @@ const s = StyleSheet.create({
   playerChipName: {
     flex: 1,
     color: Colors.text.primary,
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '700',
   },
   playerChipCode: {
     color: Colors.text.secondary,
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '800',
   },
   benchBox: {
@@ -2300,7 +2430,7 @@ const s = StyleSheet.create({
   },
   benchLabel: {
     color: Colors.text.muted,
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '800',
   },
   benchChip: {
@@ -2313,12 +2443,12 @@ const s = StyleSheet.create({
   },
   benchChipText: {
     color: Colors.text.secondary,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '700',
   },
   needPlayersWarn: {
     color: '#FBBF24',
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '700',
     textAlign: 'center',
   },
@@ -2338,7 +2468,7 @@ const s = StyleSheet.create({
   },
   primaryBtnText: {
     color: '#FFFFFF',
-    fontSize: 14,
+    fontSize: 16,
     fontWeight: '800',
   },
   btnDisabled: {
@@ -2357,7 +2487,7 @@ const s = StyleSheet.create({
   },
   resetBtnText: {
     color: Colors.text.primary,
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '700',
   },
   hostResultCard: {
@@ -2383,11 +2513,11 @@ const s = StyleSheet.create({
   },
   hostResultSub: {
     color: Colors.text.secondary,
-    fontSize: 12,
+    fontSize: 14,
   },
   hostResultScore: {
     color: Colors.text.copper,
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '800',
     marginTop: 2,
   },
@@ -2407,7 +2537,7 @@ const s = StyleSheet.create({
   },
   hostCompactLabel: {
     color: Colors.text.copper,
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '900',
     letterSpacing: 0.7,
   },
@@ -2422,7 +2552,7 @@ const s = StyleSheet.create({
   },
   endRoundChipText: {
     color: '#FFFFFF',
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
   },
   forcePassWrap: {
@@ -2430,7 +2560,7 @@ const s = StyleSheet.create({
   },
   forcePassLabel: {
     color: Colors.text.secondary,
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '800',
   },
   forceChip: {
@@ -2443,7 +2573,7 @@ const s = StyleSheet.create({
   },
   forceChipText: {
     color: Colors.text.primary,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '700',
   },
   hostUndoBtn: {
@@ -2459,7 +2589,7 @@ const s = StyleSheet.create({
   },
   hostUndoText: {
     color: '#FCA5A5',
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
   },
   scoreStrip: {
@@ -2470,7 +2600,7 @@ const s = StyleSheet.create({
   },
   scoreStripText: {
     color: Colors.text.primary,
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '900',
   },
   moderatorInfoBox: {
@@ -2482,7 +2612,7 @@ const s = StyleSheet.create({
   },
   modLabel: {
     color: Colors.text.secondary,
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '800',
     letterSpacing: 0.7,
   },
@@ -2512,7 +2642,7 @@ const s = StyleSheet.create({
   },
   modTabooText: {
     color: '#FFFFFF',
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
   },
   modActionRow: {
@@ -2554,8 +2684,8 @@ const s = StyleSheet.create({
   },
   overviewBody: {
     color: Colors.text.secondary,
-    fontSize: 12,
-    lineHeight: 18,
+    fontSize: 14,
+    lineHeight: 20,
   },
   screenKeyBox: {
     backgroundColor: Colors.background.darkSteel,
@@ -2577,8 +2707,8 @@ const s = StyleSheet.create({
   screenKeyText: {
     flex: 1,
     color: Colors.text.secondary,
-    fontSize: 11,
-    lineHeight: 16,
+    fontSize: 13,
+    lineHeight: 18,
   },
   screenKeyBold: {
     color: Colors.text.primary,

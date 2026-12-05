@@ -35,6 +35,7 @@ interface WordGamePlayerViewProps {
   clockOffsetMs?: number;
   onAnagramWordFound: (word: string, points: number) => void;
   onVowelPhraseSolved: (points: number, elapsedMs: number) => void;
+  onWrongGuess?: (guess: string) => void;
 }
 
 export function WordGamePlayerView({
@@ -44,6 +45,7 @@ export function WordGamePlayerView({
   clockOffsetMs = 0,
   onAnagramWordFound,
   onVowelPhraseSolved,
+  onWrongGuess,
 }: WordGamePlayerViewProps) {
   const subModeDef = WORD_GAME_SUB_MODES[state.subMode];
   const myScoreEntry = currentUserId ? state.scores[currentUserId] : undefined;
@@ -146,6 +148,7 @@ export function WordGamePlayerView({
         candidate === state.anagramPrompt.bonusWord.toUpperCase());
 
     if (!isAllowed) {
+      onWrongGuess?.(candidate);
       setAnagramFeedback({ text: `${candidate} is not in the word list.`, tone: 'warn' });
       setSelectedIndices([]);
       return;
@@ -187,6 +190,7 @@ export function WordGamePlayerView({
       setGuessInput('');
       setVowelFeedback(null);
     } else {
+      onWrongGuess?.(normalizedGuess);
       setCooldownUntilMs(Date.now() + WRONG_GUESS_COOLDOWN_SEC * 1000);
       setVowelFeedback(
         `Not quite! ${WRONG_GUESS_COOLDOWN_SEC}s cooldown before your next guess.`
@@ -546,7 +550,7 @@ const s = StyleSheet.create({
   },
   eyebrow: {
     color: Colors.text.copper,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
     letterSpacing: 0.8,
   },
@@ -557,8 +561,8 @@ const s = StyleSheet.create({
   },
   sub: {
     color: Colors.text.secondary,
-    fontSize: 13,
-    lineHeight: 19,
+    fontSize: 15,
+    lineHeight: 21,
   },
   rulesBox: {
     backgroundColor: Colors.background.darkSteel,
@@ -568,8 +572,8 @@ const s = StyleSheet.create({
   },
   ruleStep: {
     color: Colors.text.secondary,
-    fontSize: 12,
-    lineHeight: 18,
+    fontSize: 14,
+    lineHeight: 20,
   },
   waitingPill: {
     flexDirection: 'row',
@@ -584,7 +588,7 @@ const s = StyleSheet.create({
   },
   waitingText: {
     color: Colors.text.copper,
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '700',
   },
   timerHeader: {
@@ -606,7 +610,7 @@ const s = StyleSheet.create({
   },
   timerText: {
     color: '#FFFFFF',
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '900',
   },
   progressTrack: {
@@ -621,7 +625,7 @@ const s = StyleSheet.create({
   },
   hintText: {
     color: Colors.text.secondary,
-    fontSize: 12,
+    fontSize: 14,
     fontStyle: 'italic',
   },
   trayBox: {
@@ -636,7 +640,7 @@ const s = StyleSheet.create({
   },
   trayPlaceholder: {
     color: Colors.text.muted,
-    fontSize: 13,
+    fontSize: 15,
   },
   trayTilesRow: {
     flexDirection: 'row',
@@ -705,7 +709,7 @@ const s = StyleSheet.create({
   },
   secondaryBtnText: {
     color: Colors.text.primary,
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '700',
   },
   submitBtn: {
@@ -721,11 +725,11 @@ const s = StyleSheet.create({
   },
   submitBtnText: {
     color: '#FFFFFF',
-    fontSize: 14,
+    fontSize: 16,
     fontWeight: '800',
   },
   feedbackText: {
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '700',
     textAlign: 'center',
   },
@@ -748,18 +752,18 @@ const s = StyleSheet.create({
   },
   foundTitle: {
     color: Colors.text.secondary,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
     letterSpacing: 0.6,
   },
   foundScore: {
     color: Colors.text.copper,
-    fontSize: 14,
+    fontSize: 16,
     fontWeight: '900',
   },
   foundEmpty: {
     color: Colors.text.muted,
-    fontSize: 12,
+    fontSize: 14,
   },
   foundChips: {
     flexDirection: 'row',
@@ -776,7 +780,7 @@ const s = StyleSheet.create({
   },
   foundChipText: {
     color: '#10B981',
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
   },
   phraseBoard: {
@@ -836,7 +840,7 @@ const s = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 11,
     color: Colors.text.primary,
-    fontSize: 14,
+    fontSize: 16,
     fontWeight: '700',
   },
   guessInputDisabled: {
@@ -866,7 +870,7 @@ const s = StyleSheet.create({
   },
   solvedSub: {
     color: Colors.text.secondary,
-    fontSize: 12,
+    fontSize: 14,
   },
   answerRevealBox: {
     backgroundColor: Colors.background.darkSteel,
@@ -879,7 +883,7 @@ const s = StyleSheet.create({
   },
   answerRevealLabel: {
     color: Colors.text.copper,
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '800',
     letterSpacing: 1,
   },
@@ -899,7 +903,7 @@ const s = StyleSheet.create({
   },
   myScoreLabel: {
     color: Colors.text.secondary,
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '800',
   },
   myScoreValue: {
@@ -912,13 +916,13 @@ const s = StyleSheet.create({
   },
   leaderHeader: {
     color: Colors.text.secondary,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
     letterSpacing: 0.7,
   },
   emptyLeader: {
     color: Colors.text.muted,
-    fontSize: 12,
+    fontSize: 14,
   },
   leaderRow: {
     flexDirection: 'row',
@@ -931,19 +935,19 @@ const s = StyleSheet.create({
   },
   leaderRank: {
     color: Colors.text.copper,
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '900',
     width: 28,
   },
   leaderName: {
     flex: 1,
     color: Colors.text.primary,
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '700',
   },
   leaderScore: {
     color: Colors.text.primary,
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '800',
   },
 });

@@ -23,6 +23,11 @@ import {
   X,
 } from 'lucide-react-native';
 import { BorderRadius, Colors, Spacing } from '@/constants/theme';
+import {
+  HostRecapHighlight,
+  HostRoundRecapCard,
+  HostRoundRecapData,
+} from '@/src/components/HostRoundRecapCard';
 import { NormalizedDrawingCanvas } from '@/src/components/games/NormalizedDrawingCanvas';
 import { normalizeGuessComparison } from '@/src/data/telestrationsBank';
 import {
@@ -206,6 +211,78 @@ export function TelestrationsRevealView({
     return Array.from(scores.values()).sort((a, b) => b.points - a.points);
   }, [awardSummary, entries, session.scoring_mode, session.player_roster, session.chain_matches, sortedChains]);
 
+  const hostRecap = useMemo<HostRoundRecapData | null>(() => {
+    if (!isHost || session.status !== 'completed') return null;
+
+    const highlights: HostRecapHighlight[] = [];
+    const matchedCount = sortedChains.filter((c) => isChainMatched(c)).length;
+
+    const derailedChains = sortedChains
+      .filter((c) => !isChainMatched(c))
+      .map((c) => ({
+        chain: c,
+        finalGuess: getFinalGuessText(c),
+        ownerName: getPlayerName(c.owner_user_id),
+      }));
+
+    if (derailedChains.length > 0) {
+      const wildest = [...derailedChains].sort(
+        (a, b) => b.finalGuess.length - a.finalGuess.length
+      )[0];
+      highlights.push({
+        label: 'Wildest Telephone Drift',
+        headline: `${wildest.ownerName}'s book: "${wildest.chain.seed_prompt}" → "${wildest.finalGuess}"`,
+        detail: `${matchedCount} of ${sortedChains.length} books stayed on target`,
+        accent: 'crimson',
+      });
+    } else if (sortedChains.length > 0) {
+      highlights.push({
+        label: 'Telepathic Room!',
+        headline: `All ${sortedChains.length} of ${sortedChains.length} sketchbooks matched their prompt!`,
+        accent: 'emerald',
+      });
+    }
+
+    const topWinner = competitiveLeaderboard[0];
+    if (session.scoring_mode === 'competitive' && topWinner && topWinner.points > 0) {
+      highlights.push({
+        label: 'Top Scorer',
+        headline: `${topWinner.displayName} — ${topWinner.points} pt${topWinner.points === 1 ? '' : 's'}`,
+        detail: topWinner.reasons.length > 0 ? topWinner.reasons.join(' • ') : undefined,
+        accent: 'gold',
+      });
+    }
+
+    const votedAwards = awardSummary.filter((a) => a.topCount > 0 && a.primaryEntry);
+    if (votedAwards.length > 0) {
+      const topAward = [...votedAwards].sort((a, b) => b.topCount - a.topCount)[0];
+      const winners = Array.from(
+        new Set(topAward.winningEntries.map((e) => getPlayerName(e.author_user_id)))
+      ).join(' & ');
+      highlights.push({
+        label: `Crowd Favorite (${topAward.meta.label})`,
+        headline: `${winners} (${topAward.topCount} vote${topAward.topCount === 1 ? '' : 's'})`,
+        detail:
+          topAward.primaryEntry?.entry_type === 'guess' && topAward.primaryEntry.guess_text
+            ? `Winning guess: "${topAward.primaryEntry.guess_text}"`
+            : 'Voted best piece on the canvas!',
+        accent: 'copper',
+      });
+    }
+
+    const micOpener =
+      derailedChains.length > 0
+        ? `"That Telestrations round went completely off the rails — ${derailedChains[0].ownerName}'s book started as '${derailedChains[0].chain.seed_prompt}' and turned into '${derailedChains[0].finalGuess}'!"`
+        : `"Telestrations wrap-up! ${matchedCount} out of ${sortedChains.length} sketchbooks survived the telephone chain!"`;
+
+    return {
+      gameTitle: 'Telestrations',
+      roundLabel: `${sortedChains.length} Sketchbook${sortedChains.length === 1 ? '' : 's'}`,
+      micOpener,
+      highlights,
+    };
+  }, [awardSummary, competitiveLeaderboard, isHost, session.scoring_mode, session.status, sortedChains]);
+
   // ==========================================
   // COMPLETED STATE: AWARDS PODIUM + GALLERY
   // ==========================================
@@ -221,6 +298,8 @@ export function TelestrationsRevealView({
 
     return (
       <View style={s.wrap}>
+        {hostRecap ? <HostRoundRecapCard recap={hostRecap} /> : null}
+
         {/* Awards Podium */}
         <View style={s.card}>
           <View style={s.badgeRow}>
@@ -767,7 +846,7 @@ const s = StyleSheet.create({
   },
   eyebrow: {
     color: Colors.text.copper,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
     letterSpacing: 0.7,
   },
@@ -791,7 +870,7 @@ const s = StyleSheet.create({
   },
   pageCountText: {
     color: Colors.text.primary,
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '800',
   },
   dotsRow: {
@@ -821,7 +900,7 @@ const s = StyleSheet.create({
   },
   seedHeroEyebrow: {
     color: Colors.text.copper,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
     letterSpacing: 0.8,
   },
@@ -834,7 +913,7 @@ const s = StyleSheet.create({
   },
   attributionText: {
     color: Colors.text.secondary,
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '700',
   },
   entryShowcase: {
@@ -852,7 +931,7 @@ const s = StyleSheet.create({
   },
   attributionBannerText: {
     color: Colors.text.primary,
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '800',
     letterSpacing: 0.4,
     flex: 1,
@@ -870,7 +949,7 @@ const s = StyleSheet.create({
   },
   replayChipText: {
     color: Colors.text.primary,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
   },
   guessShowcaseCard: {
@@ -896,7 +975,7 @@ const s = StyleSheet.create({
   },
   reactionPrompt: {
     color: Colors.text.secondary,
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '800',
     letterSpacing: 0.6,
     textAlign: 'center',
@@ -920,7 +999,7 @@ const s = StyleSheet.create({
   },
   reactionText: {
     color: Colors.text.primary,
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '800',
   },
   finaleWrap: {
@@ -928,7 +1007,7 @@ const s = StyleSheet.create({
   },
   finaleHeading: {
     color: Colors.text.copper,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '900',
     letterSpacing: 0.7,
     textAlign: 'center',
@@ -952,7 +1031,7 @@ const s = StyleSheet.create({
   },
   comparisonLabel: {
     color: Colors.text.muted,
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '800',
     letterSpacing: 0.6,
   },
@@ -968,7 +1047,7 @@ const s = StyleSheet.create({
   },
   finaleThumbLabel: {
     color: Colors.text.secondary,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
   },
   finaleThumbCanvas: {
@@ -994,7 +1073,7 @@ const s = StyleSheet.create({
     backgroundColor: Colors.accent.crimson,
   },
   matchBadgeText: {
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '900',
   },
   matchToggleRow: {
@@ -1023,7 +1102,7 @@ const s = StyleSheet.create({
   },
   matchToggleText: {
     color: '#FFFFFF',
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '800',
   },
   hostControlsWrap: {
@@ -1055,12 +1134,12 @@ const s = StyleSheet.create({
   },
   navBtnText: {
     color: Colors.text.primary,
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '800',
   },
   navBtnPrimaryText: {
     color: '#FFFFFF',
-    fontSize: 14,
+    fontSize: 16,
     fontWeight: '900',
   },
   btnDisabled: {
@@ -1083,7 +1162,7 @@ const s = StyleSheet.create({
   },
   bookTabText: {
     color: Colors.text.secondary,
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '700',
   },
   bookTabTextActive: {
@@ -1101,7 +1180,7 @@ const s = StyleSheet.create({
   },
   syncBannerText: {
     color: Colors.text.secondary,
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '700',
   },
   awardsStack: {
@@ -1120,13 +1199,13 @@ const s = StyleSheet.create({
     justifyContent: 'space-between',
   },
   awardTitle: {
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '900',
     letterSpacing: 0.5,
   },
   awardVotes: {
     color: Colors.text.secondary,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '700',
   },
   awardBody: {
@@ -1134,7 +1213,7 @@ const s = StyleSheet.create({
   },
   awardWinnerName: {
     color: Colors.text.primary,
-    fontSize: 14,
+    fontSize: 16,
     fontWeight: '800',
   },
   miniAwardCanvas: {
@@ -1155,7 +1234,7 @@ const s = StyleSheet.create({
   },
   noVotesText: {
     color: Colors.text.muted,
-    fontSize: 12,
+    fontSize: 14,
     fontStyle: 'italic',
   },
   leaderRow: {
@@ -1169,22 +1248,22 @@ const s = StyleSheet.create({
   },
   leaderRank: {
     color: Colors.accent.copper,
-    fontSize: 14,
+    fontSize: 16,
     fontWeight: '900',
     width: 26,
   },
   leaderName: {
     color: Colors.text.primary,
-    fontSize: 14,
+    fontSize: 16,
     fontWeight: '800',
   },
   leaderReasons: {
     color: Colors.text.secondary,
-    fontSize: 11,
+    fontSize: 13,
   },
   leaderPts: {
     color: Colors.accent.emerald,
-    fontSize: 14,
+    fontSize: 16,
     fontWeight: '900',
   },
   comicSeedCard: {
@@ -1197,7 +1276,7 @@ const s = StyleSheet.create({
   },
   comicEyebrow: {
     color: Colors.text.copper,
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '800',
     letterSpacing: 0.5,
   },
@@ -1219,7 +1298,7 @@ const s = StyleSheet.create({
   },
   comicStepLabel: {
     color: Colors.text.secondary,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
   },
   guessDisplayBox: {

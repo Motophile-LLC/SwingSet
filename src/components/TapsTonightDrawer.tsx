@@ -365,7 +365,7 @@ const styles = StyleSheet.create({
   tabText: {
     color: Colors.text.secondary,
     fontWeight: '700',
-    fontSize: 13,
+    fontSize: 15,
   },
   tabTextActive: {
     color: '#FFFFFF',
@@ -380,7 +380,7 @@ const styles = StyleSheet.create({
   },
   errText: {
     color: Colors.accent.crimson,
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '700',
   },
   card: {
@@ -423,7 +423,7 @@ const styles = StyleSheet.create({
   },
   contextText: {
     color: Colors.text.secondary,
-    fontSize: 12,
+    fontSize: 14,
   },
   requestBtn: {
     flexDirection: 'row',
@@ -437,14 +437,14 @@ const styles = StyleSheet.create({
   btnText: {
     color: '#FFFFFF',
     fontWeight: '700',
-    fontSize: 13,
+    fontSize: 15,
   },
   incomingRow: {
     gap: 8,
   },
   incomingLabel: {
     color: Colors.text.copper,
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '700',
   },
   actionBtns: {
@@ -487,12 +487,12 @@ const styles = StyleSheet.create({
   },
   pendingText: {
     color: Colors.text.copper,
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '600',
   },
   declinedText: {
     color: Colors.text.muted,
-    fontSize: 12,
+    fontSize: 14,
     fontStyle: 'italic',
   },
   mutualBadge: {
@@ -502,7 +502,7 @@ const styles = StyleSheet.create({
   },
   mutualBadgeText: {
     color: Colors.accent.emerald,
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '700',
   },
   unlockedBox: {
@@ -515,11 +515,11 @@ const styles = StyleSheet.create({
   },
   fieldLine: {
     color: Colors.text.primary,
-    fontSize: 13,
+    fontSize: 15,
   },
   fieldLink: {
     color: Colors.text.copper,
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '700',
     textDecorationLine: 'underline',
   },

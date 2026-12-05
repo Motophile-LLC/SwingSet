@@ -224,7 +224,7 @@ const s = StyleSheet.create({
   },
   subModeChipText: {
     color: Colors.text.secondary,
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '800',
   },
   subModeChipTextActive: {
