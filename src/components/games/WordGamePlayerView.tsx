@@ -260,7 +260,7 @@ export function WordGamePlayerView({
           {sortedLeaderboard.length === 0 ? (
             <Text style={s.emptyLeader}>No points scored this round.</Text>
           ) : (
-            sortedLeaderboard.slice(0, 6).map((entry, idx) => (
+            sortedLeaderboard.slice(0, 15).map((entry, idx) => (
               <View key={entry.userId} style={s.leaderRow}>
                 <Text style={s.leaderRank}>#{idx + 1}</Text>
                 <Text style={s.leaderName} numberOfLines={1}>

@@ -18,6 +18,7 @@ interface PartyModeModuleProps {
   currentUserId: string | null;
   currentDisplayName: string;
   attendees: EventAttendee[];
+  resyncNonce?: number;
   onRoundActiveChange?: (isActive: boolean) => void;
   onScrollLockChange?: (locked: boolean) => void;
 }
@@ -29,6 +30,7 @@ export function PartyModeModule({
   currentUserId,
   currentDisplayName,
   attendees,
+  resyncNonce = 0,
   onRoundActiveChange,
   onScrollLockChange,
 }: PartyModeModuleProps) {
@@ -125,6 +127,23 @@ export function PartyModeModule({
     };
   }, [currentUserId, eventId, isHost, onScrollLockChange]);
 
+  useEffect(() => {
+    if (resyncNonce <= 0) return;
+    if (isHost) {
+      channelRef.current?.send({
+        type: 'broadcast',
+        event: 'party_submode',
+        payload: { subMode: selectedSubModeRef.current },
+      });
+      return;
+    }
+    channelRef.current?.send({
+      type: 'broadcast',
+      event: 'party_submode_request_sync',
+      payload: { requesterId: currentUserId },
+    });
+  }, [currentUserId, isHost, resyncNonce]);
+
   const handleSelectSubMode = (nextMode: PartyGameSubModeId) => {
     if (!isHost || isSubRoundActive || nextMode === selectedSubMode) return;
     hasReceivedHostBroadcastRef.current = true;
@@ -179,6 +198,7 @@ export function PartyModeModule({
           currentUserId={currentUserId}
           currentDisplayName={currentDisplayName}
           attendees={attendees}
+          resyncNonce={resyncNonce}
           onRoundActiveChange={handleSubRoundActiveChange}
           onScrollLockChange={onScrollLockChange}
         />
@@ -190,6 +210,7 @@ export function PartyModeModule({
           currentUserId={currentUserId}
           currentDisplayName={currentDisplayName}
           attendees={attendees}
+          resyncNonce={resyncNonce}
           onRoundActiveChange={handleSubRoundActiveChange}
         />
       )}

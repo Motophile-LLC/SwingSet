@@ -36,6 +36,7 @@ import { TelestrationsPlayerView } from '@/src/components/games/TelestrationsPla
 import { PARTY_GAME_SUB_MODES } from '@/src/config/gameCategories';
 import {
   computeChainPlan,
+  getAssignedChainIndex,
   getAuthorIndex,
   getAvailableTelestrationsDecks,
   pickUniqueSeedPrompts,
@@ -66,6 +67,7 @@ interface TelestrationsModuleProps {
   currentUserId: string | null;
   currentDisplayName: string;
   attendees: EventAttendee[];
+  resyncNonce?: number;
   onRoundActiveChange?: (isActive: boolean) => void;
   onScrollLockChange?: (locked: boolean) => void;
 }
@@ -80,12 +82,13 @@ interface LobbyConfigSnapshot {
 interface FullStatePayload {
   session: TelestrationsSession | null;
   chains: TelestrationsChain[];
-  entries: TelestrationsEntry[];
-  reactions: TelestrationsReaction[];
+  entries?: TelestrationsEntry[];
+  reactions?: TelestrationsReaction[];
+  sentAtMs?: number;
 }
 
 const WAKE_LOCK_TAG = 'ludivic-telestrations';
-const STEP_GRACE_MS = 1500;
+const STEP_GRACE_MS = 3000;
 
 function generateUuid(): string {
   if (typeof globalThis !== 'undefined' && globalThis.crypto?.randomUUID) {
@@ -112,6 +115,7 @@ export function TelestrationsModule({
   currentUserId,
   currentDisplayName,
   attendees,
+  resyncNonce = 0,
   onRoundActiveChange,
   onScrollLockChange,
 }: TelestrationsModuleProps) {
@@ -159,6 +163,7 @@ export function TelestrationsModule({
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [modNowMs, setModNowMs] = useState<number>(() => Date.now());
+  const [clockOffsetMs, setClockOffsetMs] = useState<number>(0);
 
   const { playTick, playPass, isMuted, toggleMute } = usePartySoundEffects();
 
@@ -172,6 +177,8 @@ export function TelestrationsModule({
   entriesRef.current = entries;
   const reactionsRef = useRef(reactions);
   reactionsRef.current = reactions;
+  const clockOffsetMsRef = useRef(0);
+  clockOffsetMsRef.current = clockOffsetMs;
   const usedPromptTextsRef = useRef<string[]>([]);
   const advancingStepRef = useRef<string | null>(null);
   const lastWarningTickSecRef = useRef<number | null>(null);
@@ -381,12 +388,25 @@ export function TelestrationsModule({
   const lobbySummaryRef = useRef(lobbySummary);
   lobbySummaryRef.current = lobbySummary;
 
-  // Broadcast helpers
+  // Broadcast helpers (never broadcast full drawing_data arrays over Realtime)
   const broadcastFullState = useCallback((payload: FullStatePayload) => {
+    const slimPayload: FullStatePayload = payload.session
+      ? {
+          session: payload.session,
+          chains: payload.chains,
+          sentAtMs: Date.now(),
+        }
+      : {
+          session: null,
+          chains: [],
+          entries: [],
+          reactions: [],
+          sentAtMs: Date.now(),
+        };
     channelRef.current?.send({
       type: 'broadcast',
       event: 'telestrations_full_state',
-      payload,
+      payload: slimPayload,
     });
   }, []);
 
@@ -417,7 +437,7 @@ export function TelestrationsModule({
     timerPreset,
   ]);
 
-  // Merge helper for entries (dedupes by chain_id + step_number and keeps entriesRef synced immediately)
+  // Merge helper for entries (dedupes by chain_id + step_number and preserves non-empty drawing_data)
   const upsertLocalEntry = useCallback((entry: TelestrationsEntry) => {
     const prev = entriesRef.current;
     const idx = prev.findIndex(
@@ -425,13 +445,126 @@ export function TelestrationsModule({
         e.chain_id === entry.chain_id &&
         e.step_number === entry.step_number
     );
+    let mergedEntry = entry;
+    if (idx >= 0) {
+      const existing = prev[idx];
+      const existingHasStrokes =
+        Array.isArray(existing.drawing_data) && existing.drawing_data.length > 0;
+      const incomingHasStrokes =
+        Array.isArray(entry.drawing_data) && entry.drawing_data.length > 0;
+      if (existingHasStrokes && !incomingHasStrokes && entry.entry_type === 'draw') {
+        mergedEntry = {
+          ...entry,
+          drawing_data: existing.drawing_data,
+        };
+      }
+    }
     const next =
       idx >= 0
-        ? prev.map((e, i) => (i === idx ? entry : e))
-        : [...prev, entry];
+        ? prev.map((e, i) => (i === idx ? mergedEntry : e))
+        : [...prev, mergedEntry];
     entriesRef.current = next;
     setEntries(next);
   }, []);
+
+  const fetchEntriesForSession = useCallback(
+    async (
+      targetSession: TelestrationsSession,
+      targetChains: TelestrationsChain[] = chainsRef.current
+    ) => {
+      try {
+        if (targetSession.status === 'active_step') {
+          const prevStep = targetSession.current_step - 1;
+          let prevChainId: string | null = null;
+          if (prevStep >= 1 && currentUserId) {
+            const myIdx = (targetSession.player_order || []).indexOf(currentUserId);
+            if (myIdx >= 0) {
+              const chainIdx = getAssignedChainIndex(
+                myIdx,
+                targetSession.current_step,
+                targetSession.player_order.length,
+                targetSession.ring_start_offset
+              );
+              prevChainId =
+                targetChains.find((c) => c.chain_index === chainIdx)?.id || null;
+            }
+          }
+
+          const prevStepPromise =
+            prevStep >= 1
+              ? prevChainId
+                ? supabase
+                    .from('telestrations_entries')
+                    .select('*')
+                    .eq('session_id', targetSession.id)
+                    .eq('chain_id', prevChainId)
+                    .eq('step_number', prevStep)
+                : supabase
+                    .from('telestrations_entries')
+                    .select('*')
+                    .eq('session_id', targetSession.id)
+                    .eq('step_number', prevStep)
+              : Promise.resolve({ data: null as TelestrationsEntry[] | null });
+
+          const curMetaPromise = supabase
+            .from('telestrations_entries')
+            .select(
+              'id, event_id, session_id, chain_id, step_number, author_user_id, entry_type, guess_text, submitted_at'
+            )
+            .eq('session_id', targetSession.id)
+            .eq('step_number', targetSession.current_step);
+
+          const [prevRes, curRes] = await Promise.all([prevStepPromise, curMetaPromise]);
+          if (sessionRef.current?.id !== targetSession.id) return;
+
+          if (Array.isArray(prevRes.data)) {
+            prevRes.data.forEach((row) =>
+              upsertLocalEntry(row as TelestrationsEntry)
+            );
+          }
+          if (Array.isArray(curRes.data)) {
+            curRes.data.forEach((row: any) =>
+              upsertLocalEntry({
+                ...row,
+                drawing_data: null,
+              } as TelestrationsEntry)
+            );
+          }
+          return;
+        }
+
+        if (
+          targetSession.status === 'reveal' ||
+          targetSession.status === 'completed'
+        ) {
+          const [entriesRes, reactionsRes] = await Promise.all([
+            supabase
+              .from('telestrations_entries')
+              .select('*')
+              .eq('session_id', targetSession.id),
+            supabase
+              .from('telestrations_reactions')
+              .select('*')
+              .eq('session_id', targetSession.id),
+          ]);
+          if (sessionRef.current?.id !== targetSession.id) return;
+          if (Array.isArray(entriesRes.data)) {
+            const incoming = entriesRes.data as TelestrationsEntry[];
+            entriesRef.current = incoming;
+            setEntries(incoming);
+          }
+          if (Array.isArray(reactionsRes.data)) {
+            const incomingReactions = reactionsRes.data as TelestrationsReaction[];
+            reactionsRef.current = incomingReactions;
+            setReactions(incomingReactions);
+          }
+        }
+      } catch {
+        // Non-blocking fallback
+      }
+    },
+    [currentUserId, upsertLocalEntry]
+  );
 
   const applyLocalReactionToggle = useCallback(
     (action: 'add' | 'remove', reaction: TelestrationsReaction) => {
@@ -534,7 +667,17 @@ export function TelestrationsModule({
       };
     }
 
-    // 3. Apply locally + broadcast immediately
+    // 3. Persist step advancement to Postgres BEFORE broadcasting so guests can fetch step_number = current_step - 1 cleanly
+    try {
+      await supabase.rpc('advance_telestrations_step', {
+        p_session_id: cur.id,
+        p_expected_step: cur.current_step,
+      });
+    } catch {
+      // Non-blocking: live Broadcast session continues smoothly
+    }
+
+    // 4. Apply locally + broadcast lightweight state immediately
     sessionRef.current = nextSession;
     entriesRef.current = filledEntries;
     setSession(nextSession);
@@ -549,19 +692,7 @@ export function TelestrationsModule({
     broadcastFullState({
       session: nextSession,
       chains: curChains,
-      entries: filledEntries,
-      reactions: reactionsRef.current,
     });
-
-    // 4. Non-blocking DB RPC call
-    try {
-      await supabase.rpc('advance_telestrations_step', {
-        p_session_id: cur.id,
-        p_expected_step: cur.current_step,
-      });
-    } catch {
-      // Non-blocking: live Broadcast session continues smoothly
-    }
   }, [broadcastFullState, isHost, playPass]);
 
   const advanceCurrentStepRef = useRef(advanceCurrentStep);
@@ -625,6 +756,7 @@ export function TelestrationsModule({
     broadcastLobbyConfig,
     upsertLocalEntry,
     applyLocalReactionToggle,
+    fetchEntriesForSession,
     playPass,
   });
   realtimeHandlersRef.current = {
@@ -632,6 +764,7 @@ export function TelestrationsModule({
     broadcastLobbyConfig,
     upsertLocalEntry,
     applyLocalReactionToggle,
+    fetchEntriesForSession,
     playPass,
   };
 
@@ -650,24 +783,52 @@ export function TelestrationsModule({
       { event: 'telestrations_full_state' },
       ({ payload }: { payload: FullStatePayload }) => {
         if (isHost || !payload) return;
+        const prevSessionId = sessionRef.current?.id;
         const prevStep = sessionRef.current?.current_step;
         const prevStatus = sessionRef.current?.status;
+
+        if (!payload.session) {
+          sessionRef.current = null;
+          chainsRef.current = [];
+          entriesRef.current = [];
+          reactionsRef.current = [];
+          setSession(null);
+          setChains([]);
+          setEntries([]);
+          setReactions([]);
+          return;
+        }
+
+        if (typeof payload.sentAtMs === 'number') {
+          const offset = payload.sentAtMs - Date.now();
+          clockOffsetMsRef.current = offset;
+          setClockOffsetMs(offset);
+        }
+
+        if (payload.session.id !== prevSessionId) {
+          entriesRef.current = [];
+          reactionsRef.current = [];
+          setEntries([]);
+          setReactions([]);
+        }
+
+        const nextChains = payload.chains || [];
         sessionRef.current = payload.session;
-        chainsRef.current = payload.chains || [];
-        entriesRef.current = payload.entries || [];
-        reactionsRef.current = payload.reactions || [];
+        chainsRef.current = nextChains;
         setSession(payload.session);
-        setChains(payload.chains || []);
-        setEntries(payload.entries || []);
-        setReactions(payload.reactions || []);
+        setChains(nextChains);
 
         if (
-          payload.session &&
-          (payload.session.current_step !== prevStep ||
-            payload.session.status !== prevStatus)
+          payload.session.current_step !== prevStep ||
+          payload.session.status !== prevStatus
         ) {
           realtimeHandlersRef.current.playPass(true);
         }
+
+        void realtimeHandlersRef.current.fetchEntriesForSession(
+          payload.session,
+          nextChains
+        );
       }
     )
       .on(
@@ -686,10 +847,16 @@ export function TelestrationsModule({
           if (!isHost || !payload?.entry) return;
           if (payload.entry.session_id !== sessionRef.current?.id) return;
           realtimeHandlersRef.current.upsertLocalEntry(payload.entry);
+          // Rebroadcast lightweight ready-check metadata without vector strokes
           ch.send({
             type: 'broadcast',
             event: 'telestrations_entry_added',
-            payload: { entry: payload.entry },
+            payload: {
+              entry: {
+                ...payload.entry,
+                drawing_data: null,
+              },
+            },
           });
         }
       )
@@ -792,8 +959,6 @@ export function TelestrationsModule({
           realtimeHandlersRef.current.broadcastFullState({
             session: sessionRef.current,
             chains: chainsRef.current,
-            entries: entriesRef.current,
-            reactions: reactionsRef.current,
           });
         }
       })
@@ -899,6 +1064,37 @@ export function TelestrationsModule({
     };
   }, [currentUserId, eventId, isHost]);
 
+  useEffect(() => {
+    if (resyncNonce <= 0) return;
+    if (isHost) {
+      if (sessionRef.current) {
+        broadcastFullState({
+          session: sessionRef.current,
+          chains: chainsRef.current,
+        });
+      } else {
+        broadcastLobbyConfig(lobbySummaryRef.current);
+      }
+      return;
+    }
+
+    channelRef.current?.send({
+      type: 'broadcast',
+      event: 'telestrations_request_sync',
+      payload: { requesterId: currentUserId },
+    });
+    if (sessionRef.current) {
+      void fetchEntriesForSession(sessionRef.current, chainsRef.current);
+    }
+  }, [
+    broadcastFullState,
+    broadcastLobbyConfig,
+    currentUserId,
+    fetchEntriesForSession,
+    isHost,
+    resyncNonce,
+  ]);
+
   // ==========================================
   // PLAYER & HOST GAMEPLAY ACTIONS
   // ==========================================
@@ -930,20 +1126,6 @@ export function TelestrationsModule({
         // Safe no-op
       }
 
-      if (isHost) {
-        channelRef.current?.send({
-          type: 'broadcast',
-          event: 'telestrations_entry_added',
-          payload: { entry: newEntry },
-        });
-      } else {
-        channelRef.current?.send({
-          type: 'broadcast',
-          event: 'telestrations_entry_submit',
-          payload: { entry: newEntry },
-        });
-      }
-
       try {
         await supabase.from('telestrations_entries').upsert(newEntry, {
           onConflict: 'chain_id,step_number',
@@ -952,6 +1134,25 @@ export function TelestrationsModule({
         // Non-blocking DB persistence
       } finally {
         setSubmitting(false);
+      }
+
+      if (isHost) {
+        channelRef.current?.send({
+          type: 'broadcast',
+          event: 'telestrations_entry_added',
+          payload: {
+            entry: {
+              ...newEntry,
+              drawing_data: null,
+            },
+          },
+        });
+      } else {
+        channelRef.current?.send({
+          type: 'broadcast',
+          event: 'telestrations_entry_submit',
+          payload: { entry: newEntry },
+        });
       }
     },
     [currentUserId, eventId, isHost, upsertLocalEntry]
@@ -991,6 +1192,16 @@ export function TelestrationsModule({
         // Safe no-op
       }
 
+      try {
+        await supabase.from('telestrations_entries').upsert(newEntry, {
+          onConflict: 'chain_id,step_number',
+        });
+      } catch {
+        // Non-blocking DB persistence
+      } finally {
+        setSubmitting(false);
+      }
+
       if (isHost) {
         channelRef.current?.send({
           type: 'broadcast',
@@ -1003,16 +1214,6 @@ export function TelestrationsModule({
           event: 'telestrations_entry_submit',
           payload: { entry: newEntry },
         });
-      }
-
-      try {
-        await supabase.from('telestrations_entries').upsert(newEntry, {
-          onConflict: 'chain_id,step_number',
-        });
-      } catch {
-        // Non-blocking DB persistence
-      } finally {
-        setSubmitting(false);
       }
     },
     [currentUserId, eventId, isHost, upsertLocalEntry]
@@ -1369,6 +1570,13 @@ export function TelestrationsModule({
       created_at: nowIso,
     }));
 
+    try {
+      await supabase.from('telestrations_sessions').insert(newSession);
+      await supabase.from('telestrations_chains').insert(newChains);
+    } catch {
+      // Non-blocking: live Broadcast session runs cleanly
+    }
+
     sessionRef.current = newSession;
     chainsRef.current = newChains;
     entriesRef.current = [];
@@ -1383,16 +1591,7 @@ export function TelestrationsModule({
     broadcastFullState({
       session: newSession,
       chains: newChains,
-      entries: [],
-      reactions: [],
     });
-
-    try {
-      await supabase.from('telestrations_sessions').insert(newSession);
-      await supabase.from('telestrations_chains').insert(newChains);
-    } catch {
-      // Non-blocking: live Broadcast session runs cleanly
-    }
   };
 
   // ==========================================
@@ -1409,6 +1608,7 @@ export function TelestrationsModule({
         isHost={false}
         lobbySummary={lobbySummary}
         isMuted={isMuted}
+        clockOffsetMs={clockOffsetMs}
         submitting={submitting}
         errorMsg={errorMsg}
         onToggleMute={toggleMute}
@@ -1482,6 +1682,7 @@ export function TelestrationsModule({
             isHost={true}
             lobbySummary={lobbySummary}
             isMuted={isMuted}
+            clockOffsetMs={0}
             submitting={submitting}
             errorMsg={errorMsg}
             onToggleMute={toggleMute}
@@ -1615,6 +1816,7 @@ export function TelestrationsModule({
           isHost={true}
           lobbySummary={lobbySummary}
           isMuted={isMuted}
+          clockOffsetMs={0}
           submitting={submitting}
           errorMsg={errorMsg}
           onToggleMute={toggleMute}

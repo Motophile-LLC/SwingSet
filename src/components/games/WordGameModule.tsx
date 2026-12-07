@@ -42,6 +42,7 @@ interface WordGameModuleProps {
   isHost: boolean;
   currentUserId: string | null;
   currentDisplayName: string;
+  resyncNonce?: number;
   onRoundActiveChange?: (isActive: boolean) => void;
 }
 
@@ -50,6 +51,7 @@ export function WordGameModule({
   isHost,
   currentUserId,
   currentDisplayName,
+  resyncNonce = 0,
   onRoundActiveChange,
 }: WordGameModuleProps) {
   const [state, setState] = useState<WordGameLiveState>({
@@ -76,6 +78,9 @@ export function WordGameModule({
   const stateRef = useRef(state);
   stateRef.current = state;
   const clockOffsetMsRef = useRef(0);
+  const scoreBroadcastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingScoreBroadcastRef = useRef<WordGamePlayerScore | null>(null);
+  const wrongGuessSentCountRef = useRef(0);
 
   const isRoundActive = state.phase === 'playing';
 
@@ -85,9 +90,35 @@ export function WordGameModule({
 
   useEffect(() => {
     return () => {
+      if (scoreBroadcastTimerRef.current) {
+        clearTimeout(scoreBroadcastTimerRef.current);
+        scoreBroadcastTimerRef.current = null;
+      }
       onRoundActiveChange?.(false);
     };
   }, [onRoundActiveChange]);
+
+  useEffect(() => {
+    wrongGuessSentCountRef.current = 0;
+    pendingScoreBroadcastRef.current = null;
+    if (scoreBroadcastTimerRef.current) {
+      clearTimeout(scoreBroadcastTimerRef.current);
+      scoreBroadcastTimerRef.current = null;
+    }
+  }, [state.roundNumber, state.subMode]);
+
+  useEffect(() => {
+    if (resyncNonce <= 0) return;
+    if (isHost) {
+      broadcastStateRef.current(stateRef.current);
+      return;
+    }
+    channelRef.current?.send({
+      type: 'broadcast',
+      event: 'word_game_request_sync',
+      payload: { requesterId: currentUserId },
+    });
+  }, [currentUserId, isHost, resyncNonce]);
 
   const broadcastState = useCallback((next: WordGameLiveState) => {
     stateRef.current = next;
@@ -337,11 +368,21 @@ export function WordGameModule({
     stateRef.current = nextState;
     setState(nextState);
 
-    channelRef.current?.send({
-      type: 'broadcast',
-      event: 'word_game_score',
-      payload: updatedEntry,
-    });
+    pendingScoreBroadcastRef.current = updatedEntry;
+    if (!scoreBroadcastTimerRef.current) {
+      scoreBroadcastTimerRef.current = setTimeout(() => {
+        scoreBroadcastTimerRef.current = null;
+        const latest = pendingScoreBroadcastRef.current;
+        if (latest) {
+          pendingScoreBroadcastRef.current = null;
+          channelRef.current?.send({
+            type: 'broadcast',
+            event: 'word_game_score',
+            payload: latest,
+          });
+        }
+      }, 1000);
+    }
   };
 
   const handleVowelPhraseSolved = (points: number, elapsedMs: number) => {
@@ -373,6 +414,8 @@ export function WordGameModule({
   const handleWrongGuess = useCallback(
     (guess: string) => {
       if (!currentUserId || !guess.trim()) return;
+      if (wrongGuessSentCountRef.current >= 3) return;
+      wrongGuessSentCountRef.current += 1;
       channelRef.current?.send({
         type: 'broadcast',
         event: 'word_wrong_guess',
@@ -640,7 +683,7 @@ export function WordGameModule({
           {sortedLeaderboard.length === 0 ? (
             <Text style={s.emptyText}>No player submissions yet...</Text>
           ) : (
-            sortedLeaderboard.slice(0, 8).map((entry, idx) => (
+            sortedLeaderboard.slice(0, 15).map((entry, idx) => (
               <View key={entry.userId} style={s.scoreRow}>
                 <Text style={s.scoreRank}>#{idx + 1}</Text>
                 <Text style={s.scoreName} numberOfLines={1}>

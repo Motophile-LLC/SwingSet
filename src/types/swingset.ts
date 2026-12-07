@@ -151,6 +151,7 @@ export type GamePhase = 'scramble' | 'mingle' | 'spectator';
 
 export interface PlayerRoundAssignment {
   attendee_id: string;
+  display_name?: string;
   ephemeral_ble_id: string; // Rotating BLE beacon token
   short_code_3: string; // 3-char fallback code (e.g. "K7M")
   is_catalyst: boolean;
@@ -173,6 +174,7 @@ export interface LiveRoundBroadcast {
   is_paused: boolean;
   phase_started_at: number; // Server epoch ms
   phase_ends_at: number; // Server epoch ms (randomized for scramble)
+  sent_at_ms?: number;
   promo_reward_text?: string;
   assignments: Record<string, PlayerRoundAssignment>; // Keyed by attendee_id
 }

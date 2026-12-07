@@ -14,6 +14,7 @@ import { Check, KeyRound, Lock, QrCode } from 'lucide-react-native';
 import { BorderRadius, Colors, Spacing } from '@/constants/theme';
 import { useUser } from '@/context/UserContext';
 import { QrScannerModal } from '@/src/components/QrScannerModal';
+import { setPendingInviteCode } from '@/src/lib/inviteLinks';
 import { parseScannedLudivicQr } from '@/src/lib/qrPayloads';
 import { supabase } from '@/src/lib/supabase';
 import { EventCheckinInfo, GenderType, InterestedInType } from '@/src/types/swingset';
@@ -77,6 +78,19 @@ export default function EventCheckinScreen() {
 
     const loadEventInfo = async () => {
       setCheckingAccess(true);
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      if (!active) return;
+
+      if (!session?.user) {
+        if (inviteCode || initialDoorPin) {
+          await setPendingInviteCode(inviteCode || initialDoorPin);
+        }
+        router.replace('/(auth)/login' as any);
+        return;
+      }
+
       const profileRow = await refreshProfileFromSupabase();
       if (!active) return;
 
@@ -142,7 +156,7 @@ export default function EventCheckinScreen() {
     return () => {
       active = false;
     };
-  }, [eventId, inviteCode, refreshProfileFromSupabase, router]);
+  }, [eventId, initialDoorPin, inviteCode, refreshProfileFromSupabase, router]);
 
   const toggleInterestedIn = (item: InterestedInType) => {
     if (item === 'everyone') {

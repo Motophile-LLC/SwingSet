@@ -125,6 +125,7 @@ interface TriviaModuleProps {
   attendees?: EventAttendee[];
   hostUserId?: string;
   venueName?: string;
+  resyncNonce?: number;
   onRoundActiveChange?: (isActive: boolean) => void;
 }
 
@@ -139,6 +140,7 @@ export function TriviaModule({
   attendees = [],
   hostUserId,
   venueName = '',
+  resyncNonce = 0,
   onRoundActiveChange,
 }: TriviaModuleProps) {
   const [state, setState] = useState<TriviaLiveState>({
@@ -177,6 +179,7 @@ export function TriviaModule({
   const clockOffsetMsRef = useRef(0);
   const questionStartedAtRef = useRef<number | null>(null);
   const roundQuestionLogsRef = useRef<TriviaQuestionLog[]>([]);
+  const answerBroadcastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const isRoundActive = state.phase === 'question' || state.phase === 'revealed';
 
@@ -211,6 +214,10 @@ export function TriviaModule({
   const broadcastState = useCallback(
     (next: TriviaLiveState) => {
       if (!isHost) return;
+      if (answerBroadcastTimerRef.current) {
+        clearTimeout(answerBroadcastTimerRef.current);
+        answerBroadcastTimerRef.current = null;
+      }
       const withTs: TriviaLiveState = { ...next, sentAtMs: Date.now() };
       stateRef.current = withTs;
       setState(withTs);
@@ -392,9 +399,21 @@ export function TriviaModule({
         ({ payload }: { payload: TriviaAnswerPayload }) => {
           if (!isHost || !payload?.userId) return;
           const next = realtimeHandlersRef.current.applyAnswerAction(stateRef.current, payload);
-          if (next) {
-            realtimeHandlersRef.current.broadcastState(next);
+          if (!next) return;
+          stateRef.current = next;
+          setState(next);
+
+          if (next.playMode === 'solo') {
+            return;
           }
+
+          if (answerBroadcastTimerRef.current) {
+            clearTimeout(answerBroadcastTimerRef.current);
+          }
+          answerBroadcastTimerRef.current = setTimeout(() => {
+            answerBroadcastTimerRef.current = null;
+            realtimeHandlersRef.current.broadcastState(stateRef.current);
+          }, 250);
         }
       )
       .subscribe((status) => {
@@ -409,10 +428,27 @@ export function TriviaModule({
 
     channelRef.current = ch;
     return () => {
+      if (answerBroadcastTimerRef.current) {
+        clearTimeout(answerBroadcastTimerRef.current);
+        answerBroadcastTimerRef.current = null;
+      }
       supabase.removeChannel(ch);
       channelRef.current = null;
     };
   }, [currentUserId, eventId, isHost]);
+
+  useEffect(() => {
+    if (resyncNonce <= 0) return;
+    if (isHost) {
+      broadcastState(stateRef.current);
+      return;
+    }
+    channelRef.current?.send({
+      type: 'broadcast',
+      event: 'trivia_request_sync',
+      payload: { requesterId: currentUserId },
+    });
+  }, [broadcastState, currentUserId, isHost, resyncNonce]);
 
   useEffect(() => {
     if (!isHost) return;

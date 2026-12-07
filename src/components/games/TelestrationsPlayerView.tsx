@@ -66,6 +66,7 @@ interface TelestrationsPlayerViewProps {
     roster: TelestrationsPlayer[];
   };
   isMuted: boolean;
+  clockOffsetMs?: number;
   submitting: boolean;
   errorMsg: string | null;
   onToggleMute: () => void;
@@ -95,6 +96,7 @@ export function TelestrationsPlayerView({
   isHost,
   lobbySummary,
   isMuted,
+  clockOffsetMs = 0,
   submitting,
   errorMsg,
   onToggleMute,
@@ -189,9 +191,10 @@ export function TelestrationsPlayerView({
   const deadlineMs = session?.step_deadline
     ? new Date(session.step_deadline).getTime()
     : null;
+  const syncedNowMs = nowMs + clockOffsetMs;
   const secondsLeft =
     deadlineMs !== null
-      ? Math.max(0, Math.ceil((deadlineMs - nowMs) / 1000))
+      ? Math.max(0, Math.ceil((deadlineMs - syncedNowMs) / 1000))
       : 0;
 
   // Auto-submit draft on timer expiry so partial work is never lost
@@ -207,7 +210,7 @@ export function TelestrationsPlayerView({
       return;
     }
     const stepKey = `${session.id}:${session.current_step}`;
-    if (nowMs >= deadlineMs && autoSubmittedStepRef.current !== stepKey) {
+    if (syncedNowMs >= deadlineMs && autoSubmittedStepRef.current !== stepKey) {
       autoSubmittedStepRef.current = stepKey;
       if (session.step_type === 'draw') {
         onSubmitDrawing(assignedChain.id, strokesRef.current);
@@ -220,7 +223,7 @@ export function TelestrationsPlayerView({
     assignedChain,
     deadlineMs,
     mySubmittedEntry,
-    nowMs,
+    syncedNowMs,
     onSubmitDrawing,
     onSubmitGuess,
     session,

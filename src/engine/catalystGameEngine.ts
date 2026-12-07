@@ -171,6 +171,20 @@ export class CatalystGameEngine {
     return this.state;
   }
 
+  public requestSync(): void {
+    if (this.isHost && this.state) {
+      void this.broadcastState();
+      return;
+    }
+    if (!this.isHost && this.channel) {
+      void this.channel.send({
+        type: 'broadcast',
+        event: 'request_round_sync',
+        payload: {},
+      });
+    }
+  }
+
   /**
    * HOST ACTION: Initialize and start Phase 1 (The Scramble)
    */
@@ -253,6 +267,7 @@ export class CatalystGameEngine {
 
       assignments[player.id] = {
         attendee_id: player.id,
+        display_name: player.display_name,
         ephemeral_ble_id: generateEphemeralBleId(),
         short_code_3: uniqueCode(),
         is_catalyst: false,
@@ -271,6 +286,7 @@ export class CatalystGameEngine {
       const targetToken = catalystPool[cIdx % catalystPool.length];
       assignments[player.id] = {
         attendee_id: player.id,
+        display_name: player.display_name,
         ephemeral_ble_id: generateEphemeralBleId(),
         short_code_3: uniqueCode(),
         is_catalyst: true,
@@ -288,6 +304,7 @@ export class CatalystGameEngine {
     spectators.forEach((spec) => {
       assignments[spec.id] = {
         attendee_id: spec.id,
+        display_name: spec.display_name,
         ephemeral_ble_id: generateEphemeralBleId(),
         short_code_3: uniqueCode(),
         is_catalyst: false,
@@ -724,14 +741,19 @@ export class CatalystGameEngine {
 
   private async broadcastState(): Promise<void> {
     if (!this.state) return;
+    const payload: LiveRoundBroadcast = {
+      ...this.state,
+      sent_at_ms: Date.now(),
+    };
+    this.state = payload;
     if (this.isHost) {
-      this.onStateUpdate?.({ ...this.state });
+      this.onStateUpdate?.({ ...payload });
     }
     if (!this.channel) return;
     await this.channel.send({
       type: 'broadcast',
       event: 'round_state',
-      payload: this.state,
+      payload,
     });
   }
 

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, BackHandler, Modal, Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, AppState, BackHandler, Modal, Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import {
   AlertTriangle,
@@ -29,6 +30,7 @@ import {
   Plus,
   QrCode,
   Radio,
+  RefreshCw,
   Share2,
   Shield,
   Sliders,
@@ -227,12 +229,19 @@ export default function EventDetailRoomScreen() {
   const [lastSocialRecap, setLastSocialRecap] = useState<HostRoundRecapData | null>(null);
   const [showGuestHowToPlay, setShowGuestHowToPlay] = useState(false);
   const [socialNowMs, setSocialNowMs] = useState(() => Date.now());
+  const [resyncNonce, setResyncNonce] = useState(0);
+  const [syncing, setSyncing] = useState(false);
   const attendeesRef = React.useRef<EventAttendee[]>([]);
   attendeesRef.current = attendees;
   const modeChannelRef = React.useRef<any>(null);
+  const engineRef = React.useRef<CatalystGameEngine | null>(null);
   const hostScrollRef = React.useRef<any>(null);
   const guestScrollRef = React.useRef<any>(null);
   const lockBannerTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const attendeeRefreshTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const socialClockOffsetRef = React.useRef(0);
+  const resyncInFlightRef = React.useRef(false);
+  const appStateRef = React.useRef<string>(AppState.currentState || 'active');
   const allowExitRef = React.useRef(false);
 
   const isLifestyleEvent = Boolean(
@@ -317,12 +326,93 @@ export default function EventDetailRoomScreen() {
   }, [isLockedInGame, showLockFeedback]);
 
   useEffect(() => {
+    const keepScreenAwake = isHost || isLockedInGame;
+    if (keepScreenAwake) {
+      activateKeepAwakeAsync('ludivic-event-room').catch(() => {});
+    } else {
+      deactivateKeepAwake('ludivic-event-room').catch(() => {});
+    }
+    return () => {
+      deactivateKeepAwake('ludivic-event-room').catch(() => {});
+    };
+  }, [isHost, isLockedInGame]);
+
+  const handleResyncRoom = React.useCallback(async () => {
+    if (!eventId || !currentUserId || resyncInFlightRef.current) return;
+    resyncInFlightRef.current = true;
+    setSyncing(true);
+    try {
+      const [evRes, blksRes, attsRes] = await Promise.all([
+        supabase
+          .from('events')
+          .select('active_mode')
+          .eq('id', eventId)
+          .maybeSingle(),
+        supabase
+          .from('timeline_blocks')
+          .select('*')
+          .eq('event_id', eventId)
+          .order('sort_order', { ascending: true }),
+        supabase
+          .from('event_attendees')
+          .select('*')
+          .eq('event_id', eventId)
+          .eq('is_removed', false),
+      ]);
+
+      const nextMode = evRes.data?.active_mode;
+      if (
+        nextMode === 'social' ||
+        nextMode === 'trivia' ||
+        nextMode === 'photos' ||
+        nextMode === 'word_games' ||
+        nextMode === 'party'
+      ) {
+        setRoomMode(nextMode);
+      }
+      if (blksRes.data) {
+        setBlocks(blksRes.data);
+      }
+      if (attsRes.data) {
+        setAttendees(attsRes.data);
+        if (!isHost && !attsRes.data.some((a: any) => a.user_id === currentUserId)) {
+          allowExitRef.current = true;
+          router.replace('/(tabs)' as any);
+          return;
+        }
+      }
+      engineRef.current?.requestSync();
+      setResyncNonce((n) => n + 1);
+    } catch {
+      // Non-blocking resync
+    } finally {
+      resyncInFlightRef.current = false;
+      setSyncing(false);
+    }
+  }, [currentUserId, eventId, isHost, router]);
+
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    const sub = AppState.addEventListener('change', (nextState) => {
+      const prevState = appStateRef.current;
+      appStateRef.current = nextState;
+      if (
+        (prevState === 'background' || prevState === 'inactive') &&
+        nextState === 'active'
+      ) {
+        void handleResyncRoom();
+      }
+    });
+    return () => sub.remove();
+  }, [handleResyncRoom]);
+
+  useEffect(() => {
     if (isHost || roomMode !== 'social' || !liveRound || liveRound.is_paused) {
       return;
     }
-    setSocialNowMs(Date.now());
+    setSocialNowMs(Date.now() + socialClockOffsetRef.current);
     const timer = setInterval(() => {
-      setSocialNowMs(Date.now());
+      setSocialNowMs(Date.now() + socialClockOffsetRef.current);
     }, 1000);
     return () => clearInterval(timer);
   }, [isHost, roomMode, liveRound]);
@@ -419,7 +509,14 @@ export default function EventDetailRoomScreen() {
       eng = new CatalystGameEngine(
         supabase,
         (updated) => {
-          if (!cancelled) setLiveRound(updated);
+          if (!cancelled) {
+            if (!hostFlag && typeof updated?.sent_at_ms === 'number') {
+              socialClockOffsetRef.current = updated.sent_at_ms - Date.now();
+            } else if (!updated) {
+              socialClockOffsetRef.current = 0;
+            }
+            setLiveRound(updated);
+          }
         },
         (endedBlockId, summary) => {
           if (!cancelled) {
@@ -433,6 +530,7 @@ export default function EventDetailRoomScreen() {
         }
       );
       eng.connectToEventChannel(eventId, hostFlag);
+      engineRef.current = eng;
       setEngine(eng);
 
       // Subscribe to live attendee check-ins, removals, and block updates
@@ -441,19 +539,25 @@ export default function EventDetailRoomScreen() {
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'event_attendees', filter: `event_id=eq.${eventId}` },
-          async () => {
-            const { data: freshAtts } = await supabase
-              .from('event_attendees')
-              .select('*')
-              .eq('event_id', eventId)
-              .eq('is_removed', false);
-            if (!cancelled && freshAtts) {
-              setAttendees(freshAtts);
-              if (!hostFlag && !freshAtts.some((a) => a.user_id === uid)) {
-                allowExitRef.current = true;
-                router.replace('/(tabs)' as any);
-              }
+          () => {
+            if (attendeeRefreshTimerRef.current) {
+              clearTimeout(attendeeRefreshTimerRef.current);
             }
+            attendeeRefreshTimerRef.current = setTimeout(async () => {
+              attendeeRefreshTimerRef.current = null;
+              const { data: freshAtts } = await supabase
+                .from('event_attendees')
+                .select('*')
+                .eq('event_id', eventId)
+                .eq('is_removed', false);
+              if (!cancelled && freshAtts) {
+                setAttendees(freshAtts);
+                if (!hostFlag && !freshAtts.some((a) => a.user_id === uid)) {
+                  allowExitRef.current = true;
+                  router.replace('/(tabs)' as any);
+                }
+              }
+            }, 500);
           }
         )
         .on(
@@ -498,7 +602,12 @@ export default function EventDetailRoomScreen() {
 
     return () => {
       cancelled = true;
+      if (attendeeRefreshTimerRef.current) {
+        clearTimeout(attendeeRefreshTimerRef.current);
+        attendeeRefreshTimerRef.current = null;
+      }
       if (eng) eng.disconnect();
+      engineRef.current = null;
       if (dbChannel) supabase.removeChannel(dbChannel);
       modeChannelRef.current = null;
     };
@@ -683,6 +792,23 @@ export default function EventDetailRoomScreen() {
   const handleVerifyTapCode = async () => {
     const code = tapCodeInput.trim().toUpperCase();
     if (code.length !== 3 || !myAttendee) return;
+
+    if (liveRound && liveRound.phase === 'scramble' && engine) {
+      const targetAssignment = Object.values(liveRound.assignments || {}).find(
+        (a) => a.attendee_id !== myAttendee.id && a.short_code_3?.toUpperCase() === code
+      );
+      if (!targetAssignment) {
+        setTapStatus('No active guest matches that 3-character code.');
+        return;
+      }
+      await engine.submitTap(myAttendee.id, targetAssignment.attendee_id, 'ble_code');
+      setTapCodeInput('');
+      setTapStatus(
+        `Tap submitted for ${targetAssignment.display_name || 'your match'}! Checking match...`
+      );
+      return;
+    }
+
     const partner = attendees.find((a) => {
       if (a.is_removed || a.id === myAttendee.id) return false;
       const roundCode = liveRound?.assignments?.[a.id]?.short_code_3?.toUpperCase();
@@ -690,13 +816,6 @@ export default function EventDetailRoomScreen() {
     });
     if (!partner) {
       setTapStatus('No checked-in guest matches that 3-character code.');
-      return;
-    }
-
-    if (liveRound && liveRound.phase === 'scramble' && engine) {
-      await engine.submitTap(myAttendee.id, partner.id, 'ble_code');
-      setTapCodeInput('');
-      setTapStatus(`Tap submitted for ${partner.display_name}! Checking match...`);
       return;
     }
 
@@ -816,6 +935,14 @@ export default function EventDetailRoomScreen() {
                 <Text style={s.hostHeaderCode}>{eventData.checkin_pin_6}</Text>
               </Text>
             </View>
+            <TouchableOpacity
+              style={[s.syncHeaderBtn, syncing && { opacity: 0.6 }]}
+              onPress={() => void handleResyncRoom()}
+              disabled={syncing}
+              accessibilityLabel="Sync room"
+            >
+              <RefreshCw size={15} color={Colors.text.copper} />
+            </TouchableOpacity>
             <TouchableOpacity style={s.qrHeaderBtn} onPress={() => setShareModalVisible(true)}>
               <QrCode size={16} color={Colors.text.copper} />
               <Text style={s.qrHeaderBtnText}>QR Codes</Text>
@@ -890,6 +1017,7 @@ export default function EventDetailRoomScreen() {
                 attendees={attendees}
                 hostUserId={eventData.owner_id}
                 venueName={eventData.venue_name || ''}
+                resyncNonce={resyncNonce}
                 onRoundActiveChange={setIsTriviaRoundActive}
               />
             </View>
@@ -900,6 +1028,7 @@ export default function EventDetailRoomScreen() {
                 isHost={true}
                 currentUserId={currentUserId}
                 currentDisplayName="Host"
+                resyncNonce={resyncNonce}
                 onRoundActiveChange={setIsWordGameRoundActive}
               />
             </View>
@@ -912,6 +1041,7 @@ export default function EventDetailRoomScreen() {
                 currentUserId={currentUserId}
                 currentDisplayName={profile.identity.displayName || 'Host'}
                 attendees={attendees}
+                resyncNonce={resyncNonce}
                 onRoundActiveChange={setIsPartyRoundActive}
                 onScrollLockChange={setIsCanvasScrollLocked}
               />
@@ -923,6 +1053,7 @@ export default function EventDetailRoomScreen() {
                 isHost={true}
                 currentUserId={currentUserId}
                 currentDisplayName="Host"
+                resyncNonce={resyncNonce}
                 onReelStart={() => hostScrollRef.current?.scrollTo({ y: 0, animated: true })}
                 onRoundActiveChange={setIsPhotoReelActive}
               />
@@ -1163,6 +1294,15 @@ export default function EventDetailRoomScreen() {
               </Text>
               <Text style={s.headerSub}>Invite: {eventData.invite_code}</Text>
             </View>
+            <TouchableOpacity
+              style={[s.syncHeaderBtn, syncing && { opacity: 0.6 }]}
+              onPress={() => void handleResyncRoom()}
+              disabled={syncing}
+              accessibilityLabel="Sync room"
+            >
+              <RefreshCw size={15} color={Colors.text.copper} />
+              <Text style={s.syncHeaderBtnText}>{syncing ? '...' : 'Sync'}</Text>
+            </TouchableOpacity>
             <View style={s.tapCodePill}>
               <Text style={s.tapCodeLabel}>TAP CODE</Text>
               <Text style={s.tapCodeVal}>{myAttendee?.short_code_3 || '---'}</Text>
@@ -1180,6 +1320,7 @@ export default function EventDetailRoomScreen() {
             attendees={attendees}
             hostUserId={eventData.owner_id}
             venueName={eventData.venue_name || ''}
+            resyncNonce={resyncNonce}
             onRoundActiveChange={setIsTriviaRoundActive}
           />
         ) : roomMode === 'word_games' ? (
@@ -1188,6 +1329,7 @@ export default function EventDetailRoomScreen() {
             isHost={false}
             currentUserId={currentUserId}
             currentDisplayName={myAttendee?.display_name || 'Guest'}
+            resyncNonce={resyncNonce}
             onRoundActiveChange={setIsWordGameRoundActive}
           />
         ) : roomMode === 'party' ? (
@@ -1198,6 +1340,7 @@ export default function EventDetailRoomScreen() {
             currentUserId={currentUserId}
             currentDisplayName={myAttendee?.display_name || 'Guest'}
             attendees={attendees}
+            resyncNonce={resyncNonce}
             onRoundActiveChange={setIsPartyRoundActive}
             onScrollLockChange={setIsCanvasScrollLocked}
           />
@@ -1207,6 +1350,7 @@ export default function EventDetailRoomScreen() {
             isHost={false}
             currentUserId={currentUserId}
             currentDisplayName={myAttendee?.display_name || 'Guest'}
+            resyncNonce={resyncNonce}
             onReelStart={() => guestScrollRef.current?.scrollTo({ y: 0, animated: true })}
             onRoundActiveChange={setIsPhotoReelActive}
           />
@@ -1218,7 +1362,11 @@ export default function EventDetailRoomScreen() {
           const remSec = secLeft % 60;
           const clockText = `${mins}:${String(remSec).padStart(2, '0')}`;
           const matchedNames = (myAssignment.paired_with_ids || [])
-            .map((pid) => attendees.find((a) => a.id === pid)?.display_name)
+            .map(
+              (pid) =>
+                liveRound.assignments?.[pid]?.display_name ||
+                attendees.find((a) => a.id === pid)?.display_name
+            )
             .filter((n): n is string => Boolean(n));
 
           return (
@@ -1495,6 +1643,18 @@ const s = StyleSheet.create({
     paddingVertical: 8,
     borderRadius: BorderRadius.md,
   },
+  syncHeaderBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: Colors.background.card,
+    borderWidth: 1,
+    borderColor: Colors.border.steelGray,
+    paddingHorizontal: 9,
+    paddingVertical: 8,
+    borderRadius: BorderRadius.md,
+  },
+  syncHeaderBtnText: { color: Colors.text.copper, fontWeight: '800', fontSize: 13 },
   qrHeaderBtnText: { color: Colors.text.copper, fontWeight: '800', fontSize: 14 },
   shareBtnText: { color: '#FFF', fontWeight: '800', fontSize: 14 },
   qrHelperText: {

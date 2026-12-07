@@ -108,6 +108,7 @@ interface PhotoMadLibModuleProps {
   isHost: boolean;
   currentUserId: string | null;
   currentDisplayName: string;
+  resyncNonce?: number;
   onReelStart?: () => void;
   onRoundActiveChange?: (isActive: boolean) => void;
 }
@@ -117,6 +118,7 @@ export function PhotoMadLibModule({
   isHost,
   currentUserId,
   currentDisplayName,
+  resyncNonce = 0,
   onReelStart,
   onRoundActiveChange,
 }: PhotoMadLibModuleProps) {
@@ -134,6 +136,7 @@ export function PhotoMadLibModule({
   const [attendeeTab, setAttendeeTab] = useState<'prompts' | 'reel'>('prompts');
   const [showRecap, setShowRecap] = useState(false);
   const channelRef = useRef<any>(null);
+  const photoReloadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     onRoundActiveChange?.(state.screensaverActive);
@@ -246,7 +249,13 @@ export function PhotoMadLibModule({
           filter: `event_id=eq.${eventId}`,
         },
         () => {
-          void loadSavedPhotos();
+          if (photoReloadTimerRef.current) {
+            clearTimeout(photoReloadTimerRef.current);
+          }
+          photoReloadTimerRef.current = setTimeout(() => {
+            photoReloadTimerRef.current = null;
+            void loadSavedPhotos();
+          }, 400);
         }
       )
       .subscribe((status) => {
@@ -261,10 +270,28 @@ export function PhotoMadLibModule({
 
     channelRef.current = ch;
     return () => {
+      if (photoReloadTimerRef.current) {
+        clearTimeout(photoReloadTimerRef.current);
+        photoReloadTimerRef.current = null;
+      }
       supabase.removeChannel(ch);
       channelRef.current = null;
     };
   }, [currentUserId, eventId, isHost, loadSavedPhotos]);
+
+  useEffect(() => {
+    if (resyncNonce <= 0) return;
+    void loadSavedPhotos();
+    if (isHost) {
+      broadcastConfig(configRef.current);
+      return;
+    }
+    channelRef.current?.send({
+      type: 'broadcast',
+      event: 'photo_request_sync',
+      payload: { requesterId: currentUserId },
+    });
+  }, [broadcastConfig, currentUserId, isHost, loadSavedPhotos, resyncNonce]);
 
   const approvedForStory = useMemo(
     () =>
@@ -409,11 +436,6 @@ export function PhotoMadLibModule({
         return;
       }
 
-      channelRef.current?.send({
-        type: 'broadcast',
-        event: 'photo_refresh',
-        payload: { storyId: activeStory.id },
-      });
       await loadSavedPhotos();
 
       showNotice(
@@ -448,11 +470,6 @@ export function PhotoMadLibModule({
         showNotice('Moderation Failed', error.message || 'Could not update photo status.');
         return;
       }
-      channelRef.current?.send({
-        type: 'broadcast',
-        event: 'photo_refresh',
-        payload: { storyId: activeStory.id },
-      });
       await loadSavedPhotos();
     } catch (err: any) {
       setState((prev) => ({ ...prev, submissions: previousSubmissions }));

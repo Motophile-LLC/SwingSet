@@ -59,6 +59,7 @@ interface CatchPhraseModuleProps {
   currentUserId: string | null;
   currentDisplayName: string;
   attendees: EventAttendee[];
+  resyncNonce?: number;
   onRoundActiveChange?: (isActive: boolean) => void;
 }
 
@@ -132,6 +133,7 @@ export function CatchPhraseModule({
   currentUserId,
   currentDisplayName,
   attendees,
+  resyncNonce = 0,
   onRoundActiveChange,
 }: CatchPhraseModuleProps) {
   const [state, setState] = useState<CatchPhraseLiveState>(createInitialState);
@@ -490,9 +492,9 @@ export function CatchPhraseModule({
     return Array.from(map.values());
   }, [attendees, hostJoinsGame, currentUserId, currentDisplayName]);
 
-  // Keep Host lobby roster synced with eligible players while preserving manual swaps & benching
+  // Keep Host lobby/between-round roster synced with eligible players while preserving manual swaps & benching
   useEffect(() => {
-    if (!isHost || state.phase !== 'lobby') return;
+    if (!isHost || (state.phase !== 'lobby' && state.phase !== 'round_over')) return;
 
     const benchSet = new Set(benchedUserIds);
     const existingMap = new Map(
@@ -721,7 +723,7 @@ export function CatchPhraseModule({
       intensity === 'urgent' ? 360 : intensity === 'medium' ? 750 : 1400;
     const nextDelay = Math.max(60, Math.min(baseDelay, remainingMs));
 
-    emitFx({ type: 'tick', intensity });
+    triggerLocalFx({ type: 'tick', intensity });
 
     if (stateRef.current.tickIntensity !== intensity) {
       broadcastState({
@@ -1295,6 +1297,19 @@ export function CatchPhraseModule({
       channelRef.current = null;
     };
   }, [eventId, isHost, currentUserId]);
+
+  useEffect(() => {
+    if (resyncNonce <= 0) return;
+    if (isHost) {
+      broadcastState(stateRef.current);
+      return;
+    }
+    channelRef.current?.send({
+      type: 'broadcast',
+      event: 'party_request_sync',
+      payload: { requesterId: currentUserId },
+    });
+  }, [broadcastState, currentUserId, isHost, resyncNonce]);
 
   // ==========================================
   // PLAYER ACTION DISPATCHERS (HOST OR GUEST)
