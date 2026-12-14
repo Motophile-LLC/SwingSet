@@ -109,6 +109,7 @@ interface PhotoMadLibModuleProps {
   currentUserId: string | null;
   currentDisplayName: string;
   resyncNonce?: number;
+  hostJoinsGame?: boolean;
   onReelStart?: () => void;
   onRoundActiveChange?: (isActive: boolean) => void;
 }
@@ -119,6 +120,7 @@ export function PhotoMadLibModule({
   currentUserId,
   currentDisplayName,
   resyncNonce = 0,
+  hostJoinsGame,
   onReelStart,
   onRoundActiveChange,
 }: PhotoMadLibModuleProps) {
@@ -132,8 +134,14 @@ export function PhotoMadLibModule({
   const [localReelPlaying, setLocalReelPlaying] = useState(false);
   const [storyScope, setStoryScope] = useState<'mine' | 'room'>(isHost ? 'room' : 'mine');
   const [capturingSlot, setCapturingSlot] = useState<number | null>(null);
-  const [showHostCapture, setShowHostCapture] = useState(false);
+  const [showHostCapture, setShowHostCapture] = useState(Boolean(hostJoinsGame ?? false));
   const [attendeeTab, setAttendeeTab] = useState<'prompts' | 'reel'>('prompts');
+
+  useEffect(() => {
+    if (isHost && hostJoinsGame !== undefined) {
+      setShowHostCapture(hostJoinsGame);
+    }
+  }, [hostJoinsGame, isHost]);
   const [showRecap, setShowRecap] = useState(false);
   const channelRef = useRef<any>(null);
   const photoReloadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -413,7 +421,8 @@ export function PhotoMadLibModule({
       }
 
       const caption = slot.storyTemplate.replace('{name}', currentDisplayName || 'A guest');
-      const initialStatus: 'approved' | 'pending' = state.autoApprove ? 'approved' : 'pending';
+      const initialStatus: 'approved' | 'pending' =
+        isHost || state.autoApprove ? 'approved' : 'pending';
 
       const { error: insertErr } = await supabase
         .from('event_photo_submissions')
@@ -887,7 +896,7 @@ export function PhotoMadLibModule({
           </View>
 
           <View style={s.rowGap}>
-            {!isHost ? (
+            {!isHost || myDoneCount > 0 ? (
               <TouchableOpacity
                 style={[s.toggleBtn, storyScope === 'mine' && s.toggleBtnActive]}
                 onPress={() => setStoryScope('mine')}

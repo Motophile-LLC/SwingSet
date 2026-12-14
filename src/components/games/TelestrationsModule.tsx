@@ -68,6 +68,8 @@ interface TelestrationsModuleProps {
   currentDisplayName: string;
   attendees: EventAttendee[];
   resyncNonce?: number;
+  hostJoinsGame?: boolean;
+  onToggleHostJoinsGame?: (value: boolean) => void;
   onRoundActiveChange?: (isActive: boolean) => void;
   onScrollLockChange?: (locked: boolean) => void;
 }
@@ -116,6 +118,8 @@ export function TelestrationsModule({
   currentDisplayName,
   attendees,
   resyncNonce = 0,
+  hostJoinsGame: hostJoinsGameProp,
+  onToggleHostJoinsGame,
   onRoundActiveChange,
   onScrollLockChange,
 }: TelestrationsModuleProps) {
@@ -140,7 +144,10 @@ export function TelestrationsModule({
   const [timerPreset, setTimerPreset] =
     useState<TelestrationsTimerPreset>('classic');
   const [lengthMode, setLengthMode] = useState<'auto' | 'full'>('auto');
-  const [hostJoinsGame, setHostJoinsGame] = useState<boolean>(true);
+  const [localHostJoinsGame, setLocalHostJoinsGame] = useState<boolean>(true);
+  const hostJoinsGame =
+    hostJoinsGameProp !== undefined ? hostJoinsGameProp : localHostJoinsGame;
+  const setHostJoinsGame = onToggleHostJoinsGame || setLocalHostJoinsGame;
   const [benchedUserIds, setBenchedUserIds] = useState<string[]>([]);
   const [shuffledOrderIds, setShuffledOrderIds] = useState<string[]>([]);
 
@@ -325,7 +332,12 @@ export function TelestrationsModule({
   const eligiblePlayers = useMemo(() => {
     const map = new Map<string, TelestrationsPlayer>();
     attendees
-      .filter((a) => !a.is_removed && a.is_checked_in)
+      .filter(
+        (a) =>
+          !a.is_removed &&
+          a.is_checked_in &&
+          (hostJoinsGame || !currentUserId || a.user_id !== currentUserId)
+      )
       .forEach((a) => {
         map.set(a.user_id, {
           userId: a.user_id,

@@ -19,6 +19,8 @@ interface PartyModeModuleProps {
   currentDisplayName: string;
   attendees: EventAttendee[];
   resyncNonce?: number;
+  hostJoinsGame?: boolean;
+  onToggleHostJoinsGame?: (value: boolean) => void;
   onRoundActiveChange?: (isActive: boolean) => void;
   onScrollLockChange?: (locked: boolean) => void;
 }
@@ -31,6 +33,8 @@ export function PartyModeModule({
   currentDisplayName,
   attendees,
   resyncNonce = 0,
+  hostJoinsGame,
+  onToggleHostJoinsGame,
   onRoundActiveChange,
   onScrollLockChange,
 }: PartyModeModuleProps) {
@@ -199,6 +203,8 @@ export function PartyModeModule({
           currentDisplayName={currentDisplayName}
           attendees={attendees}
           resyncNonce={resyncNonce}
+          hostJoinsGame={hostJoinsGame}
+          onToggleHostJoinsGame={onToggleHostJoinsGame}
           onRoundActiveChange={handleSubRoundActiveChange}
           onScrollLockChange={onScrollLockChange}
         />
@@ -211,6 +217,8 @@ export function PartyModeModule({
           currentDisplayName={currentDisplayName}
           attendees={attendees}
           resyncNonce={resyncNonce}
+          hostJoinsGame={hostJoinsGame}
+          onToggleHostJoinsGame={onToggleHostJoinsGame}
           onRoundActiveChange={handleSubRoundActiveChange}
         />
       )}

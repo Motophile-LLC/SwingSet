@@ -43,6 +43,8 @@ interface WordGameModuleProps {
   currentUserId: string | null;
   currentDisplayName: string;
   resyncNonce?: number;
+  hostJoinsGame?: boolean;
+  onToggleHostJoinsGame?: (value: boolean) => void;
   onRoundActiveChange?: (isActive: boolean) => void;
 }
 
@@ -52,8 +54,11 @@ export function WordGameModule({
   currentUserId,
   currentDisplayName,
   resyncNonce = 0,
+  hostJoinsGame,
+  onToggleHostJoinsGame: _onToggleHostJoinsGame,
   onRoundActiveChange,
 }: WordGameModuleProps) {
+  const effectiveHostJoinsGame = hostJoinsGame !== undefined ? hostJoinsGame : true;
   const [state, setState] = useState<WordGameLiveState>({
     subMode: 'WORD_ANAGRAM_BLITZ',
     phase: 'lobby',
@@ -229,6 +234,11 @@ export function WordGameModule({
   // Host auto-completes round when timer reaches 0
   useEffect(() => {
     if (isHost && state.phase === 'playing' && state.roundEndsAt && secondsLeft <= 0) {
+      if (scoreBroadcastTimerRef.current) {
+        clearTimeout(scoreBroadcastTimerRef.current);
+        scoreBroadcastTimerRef.current = null;
+      }
+      pendingScoreBroadcastRef.current = null;
       broadcastState({
         ...stateRef.current,
         phase: 'round_complete',
@@ -319,6 +329,11 @@ export function WordGameModule({
 
   const handleHostEndRound = () => {
     if (!isHost) return;
+    if (scoreBroadcastTimerRef.current) {
+      clearTimeout(scoreBroadcastTimerRef.current);
+      scoreBroadcastTimerRef.current = null;
+    }
+    pendingScoreBroadcastRef.current = null;
     broadcastState({
       ...stateRef.current,
       phase: 'round_complete',
@@ -416,17 +431,25 @@ export function WordGameModule({
       if (!currentUserId || !guess.trim()) return;
       if (wrongGuessSentCountRef.current >= 3) return;
       wrongGuessSentCountRef.current += 1;
+      const payload = {
+        userId: currentUserId,
+        displayName: currentDisplayName,
+        guess: guess.trim().toUpperCase(),
+      };
+      if (isHost) {
+        setWrongGuesses((prev) => {
+          if (prev.length >= 40) return prev;
+          return [...prev, payload];
+        });
+        return;
+      }
       channelRef.current?.send({
         type: 'broadcast',
         event: 'word_wrong_guess',
-        payload: {
-          userId: currentUserId,
-          displayName: currentDisplayName,
-          guess: guess.trim().toUpperCase(),
-        },
+        payload,
       });
     },
-    [currentDisplayName, currentUserId]
+    [currentDisplayName, currentUserId, isHost]
   );
 
   const sortedLeaderboard = useMemo(
@@ -576,6 +599,61 @@ export function WordGameModule({
 
   const subModeDef = WORD_GAME_SUB_MODES[state.subMode];
 
+  if (isHost && effectiveHostJoinsGame && state.phase === 'playing') {
+    return (
+      <View style={s.hostWrap}>
+        <HostActiveRoundBar
+          gameLabel={subModeDef.shortLabel}
+          statusText={`Round ${state.roundNumber} • ${secondsLeft}s left`}
+          onStopRound={handleHostEndRound}
+        />
+
+        <WordGamePlayerView
+          state={state}
+          currentUserId={currentUserId}
+          secondsLeft={secondsLeft}
+          clockOffsetMs={0}
+          onAnagramWordFound={handleAnagramWordFound}
+          onVowelPhraseSolved={handleVowelPhraseSolved}
+          onWrongGuess={handleWrongGuess}
+        />
+
+        <View style={s.hostCard}>
+          <View style={s.badgeRow}>
+            <Trophy size={15} color={Colors.accent.copper} />
+            <Text style={s.eyebrow}>LIVE WORD GAME SCOREBOARD</Text>
+          </View>
+          {sortedLeaderboard.length === 0 ? (
+            <Text style={s.emptyText}>No player submissions yet...</Text>
+          ) : (
+            sortedLeaderboard.slice(0, 15).map((entry, idx) => (
+              <View key={entry.userId} style={s.scoreRow}>
+                <Text style={s.scoreRank}>#{idx + 1}</Text>
+                <Text style={s.scoreName} numberOfLines={1}>
+                  {entry.displayName}
+                </Text>
+                <Text style={s.scoreMeta}>
+                  {entry.wordsFound
+                    ? `${entry.wordsFound.length} words`
+                    : entry.solvedAtMs
+                    ? `${(entry.solvedAtMs / 1000).toFixed(1)}s`
+                    : ''}
+                </Text>
+                <Text style={s.scorePts}>{entry.score} pts</Text>
+              </View>
+            ))
+          )}
+        </View>
+      </View>
+    );
+  }
+
+  const hostAnswerText =
+    state.subMode === 'WORD_ANAGRAM_BLITZ'
+      ? state.anagramPrompt?.bonusWord
+      : state.vowelPrompt?.phrase;
+  const hostScoreEntry = currentUserId ? state.scores[currentUserId] : undefined;
+
   return (
     <View style={s.hostWrap}>
       <View style={s.hostCard}>
@@ -637,6 +715,25 @@ export function WordGameModule({
         ) : null}
 
         {hostRecap ? <HostRoundRecapCard recap={hostRecap} /> : null}
+
+        {state.phase === 'round_complete' && effectiveHostJoinsGame ? (
+          <View style={s.hostAnswerWrap}>
+            {hostAnswerText ? (
+              <View style={s.hostAnswerBox}>
+                <Text style={s.hostAnswerLabel}>
+                  {state.subMode === 'WORD_ANAGRAM_BLITZ'
+                    ? 'MASTER BONUS WORD'
+                    : 'THE PHRASE WAS'}
+                </Text>
+                <Text style={s.hostAnswerValue}>{hostAnswerText}</Text>
+              </View>
+            ) : null}
+            <View style={s.hostMyScoreRow}>
+              <Text style={s.hostMyScoreLabel}>YOUR SCORE</Text>
+              <Text style={s.hostMyScoreVal}>{hostScoreEntry?.score || 0} pts</Text>
+            </View>
+          </View>
+        ) : null}
 
         {state.phase === 'lobby' ? (
           <TouchableOpacity
@@ -876,5 +973,49 @@ const s = StyleSheet.create({
     color: Colors.text.primary,
     fontSize: 15,
     fontWeight: '800',
+  },
+  hostAnswerWrap: {
+    gap: 8,
+  },
+  hostAnswerBox: {
+    backgroundColor: Colors.background.darkSteel,
+    borderWidth: 1,
+    borderColor: Colors.accent.copper,
+    borderRadius: BorderRadius.md,
+    padding: 12,
+    alignItems: 'center',
+    gap: 4,
+  },
+  hostAnswerLabel: {
+    color: Colors.text.copper,
+    fontSize: 12,
+    fontWeight: '800',
+    letterSpacing: 0.7,
+  },
+  hostAnswerValue: {
+    color: Colors.text.primary,
+    fontSize: 20,
+    fontWeight: '900',
+    letterSpacing: 1,
+  },
+  hostMyScoreRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: Colors.background.darkSteel,
+    borderRadius: BorderRadius.md,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  hostMyScoreLabel: {
+    color: Colors.text.secondary,
+    fontSize: 13,
+    fontWeight: '800',
+    letterSpacing: 0.6,
+  },
+  hostMyScoreVal: {
+    color: Colors.accent.emerald,
+    fontSize: 17,
+    fontWeight: '900',
   },
 });

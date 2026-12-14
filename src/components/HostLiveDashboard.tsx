@@ -36,6 +36,8 @@ interface HostLiveDashboardProps {
   blocks: TimelineBlock[];
   attendees: EventAttendee[];
   liveRound: LiveRoundBroadcast | null;
+  currentUserId?: string | null;
+  activePlayerCard?: React.ReactNode;
   lastSocialRecap?: HostRoundRecapData | null;
   onDismissRecap?: () => void;
   onStopActiveRound?: () => Promise<void>;
@@ -51,6 +53,8 @@ export const HostLiveDashboard: React.FC<HostLiveDashboardProps> = ({
   blocks,
   attendees,
   liveRound,
+  currentUserId,
+  activePlayerCard,
   lastSocialRecap,
   onDismissRecap,
   onStopActiveRound,
@@ -144,6 +148,8 @@ export const HostLiveDashboard: React.FC<HostLiveDashboardProps> = ({
           }
         />
       ) : null}
+
+      {activePlayerCard}
 
       {!liveRound && lastSocialRecap ? (
         <HostRoundRecapCard recap={lastSocialRecap} onDismiss={onDismissRecap} />
@@ -260,21 +266,28 @@ export const HostLiveDashboard: React.FC<HostLiveDashboardProps> = ({
         ) : (
           activeAttendees.map((att) => {
             const armed = confirmRemoveStep1Id === att.id;
+            const isSelfHost = Boolean(currentUserId && att.user_id === currentUserId);
             return (
               <View key={att.id} style={styles.rosterRow}>
                 <View>
                   <Text style={styles.rosterName}>{att.display_name}</Text>
                   <Text style={styles.rosterSub}>{att.bucket_type.toUpperCase()}</Text>
                 </View>
-                <Pressable
-                  style={[styles.removeBtn, armed && styles.removeBtnArmed]}
-                  onPress={() => handleEmergencyRemovePress(att)}
-                >
-                  <UserX color={armed ? '#FFFFFF' : Colors.accent.crimson} size={16} />
-                  <Text style={[styles.removeText, armed && { color: '#FFFFFF' }]}>
-                    {armed ? 'Tap Again to Confirm' : 'Remove'}
-                  </Text>
-                </Pressable>
+                {isSelfHost ? (
+                  <View style={styles.hostBadgePill}>
+                    <Text style={styles.hostBadgeText}>HOST</Text>
+                  </View>
+                ) : (
+                  <Pressable
+                    style={[styles.removeBtn, armed && styles.removeBtnArmed]}
+                    onPress={() => handleEmergencyRemovePress(att)}
+                  >
+                    <UserX color={armed ? '#FFFFFF' : Colors.accent.crimson} size={16} />
+                    <Text style={[styles.removeText, armed && { color: '#FFFFFF' }]}>
+                      {armed ? 'Tap Again to Confirm' : 'Remove'}
+                    </Text>
+                  </Pressable>
+                )}
               </View>
             );
           })
@@ -452,5 +465,19 @@ const styles = StyleSheet.create({
     color: Colors.accent.crimson,
     fontWeight: '700',
     fontSize: 14,
+  },
+  hostBadgePill: {
+    backgroundColor: 'rgba(90, 107, 255, 0.16)',
+    borderWidth: 1,
+    borderColor: Colors.accent.copper,
+    borderRadius: BorderRadius.sm,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  hostBadgeText: {
+    color: Colors.text.copper,
+    fontWeight: '800',
+    fontSize: 12,
+    letterSpacing: 0.6,
   },
 });

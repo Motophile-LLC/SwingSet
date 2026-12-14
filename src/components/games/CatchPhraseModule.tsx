@@ -60,6 +60,8 @@ interface CatchPhraseModuleProps {
   currentDisplayName: string;
   attendees: EventAttendee[];
   resyncNonce?: number;
+  hostJoinsGame?: boolean;
+  onToggleHostJoinsGame?: (value: boolean) => void;
   onRoundActiveChange?: (isActive: boolean) => void;
 }
 
@@ -134,13 +136,18 @@ export function CatchPhraseModule({
   currentDisplayName,
   attendees,
   resyncNonce = 0,
+  hostJoinsGame: hostJoinsGameProp,
+  onToggleHostJoinsGame,
   onRoundActiveChange,
 }: CatchPhraseModuleProps) {
   const [state, setState] = useState<CatchPhraseLiveState>(createInitialState);
   const [cardBank, setCardBank] = useState<CatchPhraseCard[]>(() =>
     CATCHPHRASE_CARDS.filter((c) => isLifestyleEvent || !c.isLifestyleOnly)
   );
-  const [hostJoinsGame, setHostJoinsGame] = useState<boolean>(true);
+  const [localHostJoinsGame, setLocalHostJoinsGame] = useState<boolean>(true);
+  const hostJoinsGame =
+    hostJoinsGameProp !== undefined ? hostJoinsGameProp : localHostJoinsGame;
+  const setHostJoinsGame = onToggleHostJoinsGame || setLocalHostJoinsGame;
   const [benchedUserIds, setBenchedUserIds] = useState<string[]>([]);
   const [showSettings, setShowSettings] = useState(false);
   const [codePassError, setCodePassError] = useState<string | null>(null);
@@ -473,7 +480,12 @@ export function CatchPhraseModule({
     >();
 
     attendees
-      .filter((a) => !a.is_removed && a.is_checked_in)
+      .filter(
+        (a) =>
+          !a.is_removed &&
+          a.is_checked_in &&
+          (hostJoinsGame || !currentUserId || a.user_id !== currentUserId)
+      )
       .forEach((a) => {
         map.set(a.user_id, {
           userId: a.user_id,

@@ -8,6 +8,7 @@ import {
   TextInput,
   StyleSheet,
   ScrollView,
+  Switch,
 } from 'react-native';
 import {
   Trophy,
@@ -83,6 +84,8 @@ interface TriviaLiveState {
   teamSuggestions: Record<string, Record<string, TeamMemberPick>>;
   // Final locked answer keyed by teamId (in teams mode) or userId (in solo mode)
   lockedAnswers: Record<string, { optionIndex: number; label: string; answeredAtMs?: number }>;
+  hostPlaying?: boolean;
+  hostPlayer?: { userId: string; displayName: string } | null;
   sentAtMs?: number;
 }
 
@@ -126,6 +129,8 @@ interface TriviaModuleProps {
   hostUserId?: string;
   venueName?: string;
   resyncNonce?: number;
+  hostJoinsGame?: boolean;
+  onToggleHostJoinsGame?: (value: boolean) => void;
   onRoundActiveChange?: (isActive: boolean) => void;
 }
 
@@ -141,9 +146,16 @@ export function TriviaModule({
   hostUserId,
   venueName = '',
   resyncNonce = 0,
+  hostJoinsGame,
+  onToggleHostJoinsGame,
   onRoundActiveChange,
 }: TriviaModuleProps) {
-  const [state, setState] = useState<TriviaLiveState>({
+  const [localHostJoinsGame, setLocalHostJoinsGame] = useState<boolean>(true);
+  const effectiveHostJoinsGame =
+    hostJoinsGame !== undefined ? hostJoinsGame : localHostJoinsGame;
+  const setEffectiveHostJoinsGame = onToggleHostJoinsGame || setLocalHostJoinsGame;
+
+  const [state, setState] = useState<TriviaLiveState>(() => ({
     playMode: 'teams',
     genre: 'Random Mix',
     phase: 'lobby',
@@ -158,7 +170,12 @@ export function TriviaModule({
     soloScores: {},
     teamSuggestions: {},
     lockedAnswers: {},
-  });
+    hostPlaying: isHost ? effectiveHostJoinsGame : false,
+    hostPlayer:
+      isHost && effectiveHostJoinsGame && currentUserId
+        ? { userId: currentUserId, displayName: currentDisplayName }
+        : null,
+  }));
 
   const [customBank, setCustomBank] = useState<TriviaQuestion[]>([]);
   const [remoteBank, setRemoteBank] = useState<TriviaQuestion[]>([]);
@@ -493,10 +510,57 @@ export function TriviaModule({
   );
 
   const isCaptain = Boolean(myTeam && currentUserId && myTeam.captainUserId === currentUserId);
+  const canParticipate = !isHost || effectiveHostJoinsGame;
 
-  // Team actions (attendees send granular events to Host arbiter)
+  // Keep hostPlaying & hostPlayer synced in lobby / between rounds (and strip host from teams if toggled off)
+  useEffect(() => {
+    if (!isHost) return;
+    if (state.phase !== 'lobby' && state.phase !== 'round_complete') return;
+
+    const cur = stateRef.current;
+    const nextHostPlayer =
+      effectiveHostJoinsGame && currentUserId
+        ? { userId: currentUserId, displayName: currentDisplayName }
+        : null;
+
+    let nextTeams = cur.teams;
+    if (!effectiveHostJoinsGame && currentUserId) {
+      nextTeams = cur.teams
+        .map((t) => {
+          const withoutHost = t.members.filter((m) => m.userId !== currentUserId);
+          if (withoutHost.length === 0) return null;
+          if (t.captainUserId === currentUserId) {
+            return {
+              ...t,
+              captainUserId: withoutHost[0].userId,
+              captainName: withoutHost[0].displayName,
+              members: withoutHost,
+            };
+          }
+          return { ...t, members: withoutHost };
+        })
+        .filter((t): t is TriviaTeam => t !== null);
+    }
+
+    const hostChanged =
+      Boolean(cur.hostPlaying) !== effectiveHostJoinsGame ||
+      (cur.hostPlayer?.userId || null) !== (nextHostPlayer?.userId || null) ||
+      (cur.hostPlayer?.displayName || null) !== (nextHostPlayer?.displayName || null);
+    const teamsChanged = nextTeams !== cur.teams && JSON.stringify(nextTeams) !== JSON.stringify(cur.teams);
+
+    if (hostChanged || teamsChanged) {
+      broadcastState({
+        ...cur,
+        teams: nextTeams,
+        hostPlaying: effectiveHostJoinsGame,
+        hostPlayer: nextHostPlayer,
+      });
+    }
+  }, [broadcastState, currentDisplayName, currentUserId, effectiveHostJoinsGame, isHost, state.phase]);
+
+  // Team actions (attendees send granular events to Host arbiter; playing Host applies directly)
   const handleCreateTeam = () => {
-    if (isHost || !currentUserId || !teamNameInput.trim()) return;
+    if (!canParticipate || !currentUserId || !teamNameInput.trim()) return;
     const payload: TriviaTeamActionPayload = {
       action: 'create',
       userId: currentUserId,
@@ -504,6 +568,10 @@ export function TriviaModule({
       teamName: teamNameInput.trim(),
     };
     setTeamNameInput('');
+    if (isHost) {
+      broadcastState(applyTeamAction(stateRef.current, payload));
+      return;
+    }
     setState((prev) => applyTeamAction(prev, payload));
     channelRef.current?.send({
       type: 'broadcast',
@@ -513,13 +581,17 @@ export function TriviaModule({
   };
 
   const handleJoinTeam = (teamId: string) => {
-    if (isHost || !currentUserId) return;
+    if (!canParticipate || !currentUserId) return;
     const payload: TriviaTeamActionPayload = {
       action: 'join',
       userId: currentUserId,
       displayName: currentDisplayName,
       teamId,
     };
+    if (isHost) {
+      broadcastState(applyTeamAction(stateRef.current, payload));
+      return;
+    }
     setState((prev) => applyTeamAction(prev, payload));
     channelRef.current?.send({
       type: 'broadcast',
@@ -795,9 +867,9 @@ export function TriviaModule({
     setShowCustomForm(false);
   };
 
-  // Player / Captain Answer actions (send granular events to Host arbiter)
+  // Player / Captain Answer actions (attendees send granular events to Host arbiter; playing Host applies directly)
   const handleSuggestAnswer = (optionIndex: number) => {
-    if (isHost || !currentUserId || state.phase !== 'question' || isTimeUp) return;
+    if (!canParticipate || !currentUserId || state.phase !== 'question' || isTimeUp) return;
 
     if (state.playMode === 'solo') {
       const payload: TriviaAnswerPayload = {
@@ -807,6 +879,14 @@ export function TriviaModule({
         optionIndex,
         questionId: state.activeQuestion?.id,
       };
+      if (isHost) {
+        const next = applyAnswerAction(stateRef.current, payload);
+        if (next) {
+          stateRef.current = next;
+          setState(next);
+        }
+        return;
+      }
       setState((prev) => applyAnswerAction(prev, payload) || prev);
       channelRef.current?.send({
         type: 'broadcast',
@@ -825,6 +905,11 @@ export function TriviaModule({
       optionIndex,
       questionId: state.activeQuestion?.id,
     };
+    if (isHost) {
+      const next = applyAnswerAction(stateRef.current, payload);
+      if (next) broadcastState(next);
+      return;
+    }
     setState((prev) => applyAnswerAction(prev, payload) || prev);
     channelRef.current?.send({
       type: 'broadcast',
@@ -834,7 +919,7 @@ export function TriviaModule({
   };
 
   const handleCaptainLockAnswer = (optionIndex: number) => {
-    if (!myTeam || !isCaptain || state.phase !== 'question' || isTimeUp || !currentUserId) return;
+    if (!canParticipate || !myTeam || !isCaptain || state.phase !== 'question' || isTimeUp || !currentUserId) return;
     const payload: TriviaAnswerPayload = {
       mode: 'captain_lock',
       userId: currentUserId,
@@ -843,6 +928,11 @@ export function TriviaModule({
       optionIndex,
       questionId: state.activeQuestion?.id,
     };
+    if (isHost) {
+      const next = applyAnswerAction(stateRef.current, payload);
+      if (next) broadcastState(next);
+      return;
+    }
     setState((prev) => applyAnswerAction(prev, payload) || prev);
     channelRef.current?.send({
       type: 'broadcast',
@@ -859,34 +949,45 @@ export function TriviaModule({
     }
 
     const merged = new Map<string, { id: string; name: string; score: number; sub: string }>();
+    const includeHostId = state.hostPlaying ? state.hostPlayer?.userId || hostUserId : null;
+    const excludeHostId = state.hostPlaying ? null : hostUserId;
 
-    // Seed all checked-in attendees at 0 pts (excluding the host)
+    // Seed all checked-in attendees at 0 pts (excluding host only when not playing)
     attendees
-      .filter((a) => !a.is_removed && a.user_id !== hostUserId)
+      .filter((a) => !a.is_removed && a.user_id !== excludeHostId)
       .forEach((a) => {
         merged.set(a.user_id, {
           id: a.user_id,
           name: a.display_name,
           score: 0,
-          sub: 'Checked In',
+          sub: a.user_id === includeHostId ? 'Host (Playing)' : 'Checked In',
         });
       });
 
-    // Overlay earned solo scores (excluding host)
+    if (state.hostPlaying && state.hostPlayer && !merged.has(state.hostPlayer.userId)) {
+      merged.set(state.hostPlayer.userId, {
+        id: state.hostPlayer.userId,
+        name: state.hostPlayer.displayName,
+        score: 0,
+        sub: 'Host (Playing)',
+      });
+    }
+
+    // Overlay earned solo scores
     Object.entries(state.soloScores).forEach(([uid, val]) => {
-      if (uid === hostUserId) return;
+      if (uid === excludeHostId) return;
       merged.set(uid, {
         id: uid,
         name: val.name,
         score: val.score,
-        sub: 'Solo Player',
+        sub: uid === includeHostId ? 'Host (Playing)' : 'Solo Player',
       });
     });
 
     return Array.from(merged.values()).sort(
       (a, b) => b.score - a.score || a.name.localeCompare(b.name)
     );
-  }, [state.playMode, state.teams, state.soloScores, attendees, hostUserId]);
+  }, [state.playMode, state.teams, state.soloScores, state.hostPlaying, state.hostPlayer, attendees, hostUserId]);
 
   const hostRecap = useMemo<HostRoundRecapData | null>(() => {
     if (!isHost || state.phase !== 'round_complete') return null;
@@ -1192,6 +1293,25 @@ export function TriviaModule({
                   );
                 })}
               </View>
+
+              <View style={s.hostToggleRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.hostToggleTitle}>Host Joins Game</Text>
+                  <Text style={s.hostToggleSub}>
+                    Play solo or join a team while running rounds
+                  </Text>
+                </View>
+                <Switch
+                  value={effectiveHostJoinsGame}
+                  disabled={state.phase === 'question'}
+                  onValueChange={setEffectiveHostJoinsGame}
+                  trackColor={{
+                    false: Colors.border.steelGray,
+                    true: Colors.accent.copper,
+                  }}
+                  thumbColor="#FFFFFF"
+                />
+              </View>
             </View>
           ) : null}
 
@@ -1280,8 +1400,8 @@ export function TriviaModule({
         </View>
       ) : null}
 
-      {/* Team Setup (attendees only — host does not compete) */}
-      {!isHost && state.playMode === 'teams' ? (
+      {/* Team Setup (attendees + playing host) */}
+      {canParticipate && state.playMode === 'teams' ? (
         <View style={s.card}>
           <Text style={s.sectionLabel}>
             {myTeam ? `YOUR TEAM: ${myTeam.name}` : 'JOIN OR CREATE A TEAM'}
@@ -1404,7 +1524,7 @@ export function TriviaModule({
             return (
               <TouchableOpacity
                 key={idx}
-                disabled={isHost || state.phase !== 'question' || isTimeUp}
+                disabled={!canParticipate || state.phase !== 'question' || isTimeUp}
                 style={[
                   s.optionBtn,
                   myPick && s.optionBtnSelected,
@@ -1422,6 +1542,12 @@ export function TriviaModule({
             );
           })}
 
+          {isHost && effectiveHostJoinsGame && state.playMode === 'teams' && !myTeam && state.phase === 'question' ? (
+            <Text style={s.hostTeamHint}>
+              Join or create a team above to submit answers in Team Mode.
+            </Text>
+          ) : null}
+
           {state.phase === 'question' && isTimeUp && !isHost ? (
             <View style={s.resultBanner}>
               <Text style={[s.resultBannerTitle, { color: Colors.text.copper }]}>
@@ -1437,7 +1563,7 @@ export function TriviaModule({
             const correctLetter = OPTION_LETTERS[correctIdx];
             const correctOptText = state.activeQuestion.options[correctIdx];
 
-            if (isHost) {
+            if (isHost && !effectiveHostJoinsGame) {
               return (
                 <View style={[s.resultBanner, s.resultBannerWin]}>
                   <Text style={[s.resultBannerTitle, { color: Colors.accent.emerald }]}>
@@ -1470,7 +1596,7 @@ export function TriviaModule({
                     ? `WRONG! (+0 pts)`
                     : `TIME'S UP! No answer locked (+0 pts)`}
                 </Text>
-                {!gotItRight ? (
+                {!gotItRight || isHost ? (
                   <Text style={s.resultBannerSub}>
                     Correct Answer: {correctLetter}. {correctOptText}
                   </Text>
@@ -1971,6 +2097,32 @@ const s = StyleSheet.create({
   roundCompleteSub: {
     fontSize: 14,
     color: Colors.text.secondary,
+    textAlign: 'center',
+  },
+  hostToggleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: Colors.background.card,
+    borderRadius: BorderRadius.sm,
+    borderWidth: 1,
+    borderColor: Colors.border.steelGray,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  hostToggleTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: Colors.text.primary,
+  },
+  hostToggleSub: {
+    fontSize: 12,
+    color: Colors.text.secondary,
+  },
+  hostTeamHint: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: Colors.text.copper,
     textAlign: 'center',
   },
 });

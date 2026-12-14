@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, AppState, BackHandler, Modal, Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, AppState, BackHandler, Modal, Platform, Pressable, ScrollView, Share, StyleSheet, Switch, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
@@ -40,6 +40,7 @@ import {
   Trash2,
   Trophy,
   Type,
+  UserCheck,
   Users,
   Wine,
   X,
@@ -203,9 +204,12 @@ export default function EventDetailRoomScreen() {
   const [liveRound, setLiveRound] = useState<LiveRoundBroadcast | null>(null);
   const [engine, setEngine] = useState<CatalystGameEngine | null>(null);
 
-  // Host game-builder state
+  // Host game-builder & participation state
   const [selectedSkin, setSelectedSkin] = useState<GameSkinId>('fuse_spark');
   const [addingBlock, setAddingBlock] = useState(false);
+  const [hostJoinsGame, setHostJoinsGame] = useState<boolean>(true);
+  const hostCheckinInFlightRef = React.useRef(false);
+  const hostCheckinAttemptedRef = React.useRef(false);
 
   // Attendee tap & mission state
   const [tapCodeInput, setTapCodeInput] = useState('');
@@ -248,6 +252,10 @@ export default function EventDetailRoomScreen() {
     eventData?.is_lifestyle || eventData?.category === 'Lifestyle'
   );
   const canUseConnections = Boolean(isLifestyleEvent && profile.swingsetOptedIn);
+  const hostDisplayName =
+    profile.identity.displayName?.trim() ||
+    profile.identity.ssoFullName?.trim() ||
+    'Host';
 
   const isSocialRoundActive =
     roomMode === 'social' &&
@@ -407,15 +415,101 @@ export default function EventDetailRoomScreen() {
   }, [handleResyncRoom]);
 
   useEffect(() => {
-    if (isHost || roomMode !== 'social' || !liveRound || liveRound.is_paused) {
+    if ((isHost && !hostJoinsGame) || roomMode !== 'social' || !liveRound || liveRound.is_paused) {
       return;
     }
-    setSocialNowMs(Date.now() + socialClockOffsetRef.current);
+    const offset = isHost ? 0 : socialClockOffsetRef.current;
+    setSocialNowMs(Date.now() + offset);
     const timer = setInterval(() => {
-      setSocialNowMs(Date.now() + socialClockOffsetRef.current);
+      setSocialNowMs(Date.now() + (isHost ? 0 : socialClockOffsetRef.current));
     }, 1000);
     return () => clearInterval(timer);
-  }, [isHost, roomMode, liveRound]);
+  }, [hostJoinsGame, isHost, roomMode, liveRound]);
+
+  useEffect(() => {
+    setTapStatus('');
+    setTapCodeInput('');
+  }, [liveRound?.block_id, liveRound?.phase]);
+
+  const ensureHostAttendee = React.useCallback(async (): Promise<EventAttendee[]> => {
+    if (!eventId || !currentUserId || !eventData) {
+      return attendeesRef.current;
+    }
+    if (attendeesRef.current.some((a) => a.user_id === currentUserId && !a.is_removed)) {
+      return attendeesRef.current;
+    }
+    if (hostCheckinInFlightRef.current) {
+      return attendeesRef.current;
+    }
+    hostCheckinInFlightRef.current = true;
+    try {
+      const { error } = await supabase.rpc('checkin_to_event', {
+        p_event_id: eventId,
+        p_door_pin: String(eventData.checkin_pin_6 || ''),
+        p_display_name: hostDisplayName,
+        p_bucket_type: profile.identity.whoYouAre || 'single',
+        p_gender: profile.identity.gender || 'man',
+        p_interested_in: profile.identity.interestedIn?.length
+          ? profile.identity.interestedIn
+          : ['everyone'],
+        p_invite_code: eventData.invite_code || null,
+      });
+      if (error) {
+        return attendeesRef.current;
+      }
+      const { data: freshAtts } = await supabase
+        .from('event_attendees')
+        .select('*')
+        .eq('event_id', eventId)
+        .eq('is_removed', false);
+      if (freshAtts) {
+        attendeesRef.current = freshAtts;
+        setAttendees(freshAtts);
+        return freshAtts;
+      }
+      return attendeesRef.current;
+    } catch {
+      return attendeesRef.current;
+    } finally {
+      hostCheckinInFlightRef.current = false;
+    }
+  }, [
+    currentUserId,
+    eventData,
+    eventId,
+    hostDisplayName,
+    profile.identity.gender,
+    profile.identity.interestedIn,
+    profile.identity.whoYouAre,
+  ]);
+
+  useEffect(() => {
+    hostCheckinAttemptedRef.current = false;
+  }, [eventId, hostJoinsGame]);
+
+  useEffect(() => {
+    if (
+      isHost &&
+      !loading &&
+      roomMode === 'social' &&
+      hostJoinsGame &&
+      eventData &&
+      currentUserId &&
+      !attendees.some((a) => a.user_id === currentUserId && !a.is_removed) &&
+      !hostCheckinAttemptedRef.current
+    ) {
+      hostCheckinAttemptedRef.current = true;
+      void ensureHostAttendee();
+    }
+  }, [attendees, currentUserId, ensureHostAttendee, eventData, hostJoinsGame, isHost, loading, roomMode]);
+
+  const handleToggleHostJoinsGame = React.useCallback(
+    (next: boolean) => {
+      if (isLockedInGame) return;
+      setHostJoinsGame(next);
+    },
+    [isLockedInGame]
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -736,10 +830,13 @@ export default function EventDetailRoomScreen() {
 
     if (nextState === 'active') {
       setLastSocialRecap(null);
+      const roundAttendees = hostJoinsGame
+        ? await ensureHostAttendee()
+        : attendeesRef.current.filter((a) => a.user_id !== currentUserId);
       await engine.startRound({
         eventId,
         blockId: block.id,
-        attendees,
+        attendees: roundAttendees,
         targetBucket: block.target_bucket,
         config: block.config,
       });
@@ -912,9 +1009,185 @@ export default function EventDetailRoomScreen() {
   const myAssignment =
     myAttendee && liveRound?.assignments ? liveRound.assignments[myAttendee.id] : null;
 
-  if (isHost) {
+  const renderSocialPlayerCard = () => {
+    if (!myAssignment || !liveRound) return null;
+    const secLeft = liveRound.phase_ends_at
+      ? Math.max(0, Math.ceil((liveRound.phase_ends_at - socialNowMs) / 1000))
+      : 0;
+    const mins = Math.floor(secLeft / 60);
+    const remSec = secLeft % 60;
+    const clockText = `${mins}:${String(remSec).padStart(2, '0')}`;
+    const matchedNames = (myAssignment.paired_with_ids || [])
+      .map(
+        (pid) =>
+          liveRound.assignments?.[pid]?.display_name ||
+          attendees.find((a) => a.id === pid)?.display_name
+      )
+      .filter((n): n is string => Boolean(n));
+
     return (
-      <SafeAreaView style={s.container} edges={['left', 'right', 'bottom']}>
+      <View
+        style={[
+          s.liveCard,
+          { borderColor: 'rgba(255,255,255,0.35)', backgroundColor: 'rgba(10,10,16,0.78)' },
+        ]}
+      >
+        <View style={s.liveCardTopRow}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+            <Zap size={16} color="#FFFFFF" />
+            <Text style={[s.liveBadge, { color: '#FFFFFF' }]}>
+              {GAME_SKINS[liveRound.skin_id]?.name.toUpperCase()} • {liveRound.phase.toUpperCase()}
+            </Text>
+          </View>
+          <View style={s.socialTimerPill}>
+            <Clock size={12} color="#FFFFFF" />
+            <Text style={s.socialTimerText}>{clockText}</Text>
+          </View>
+        </View>
+
+        {liveRound.is_paused ? (
+          <View style={s.pausedBanner}>
+            <Pause size={14} color="#FDE68A" />
+            <Text style={s.pausedBannerText}>PAUSED BY HOST</Text>
+          </View>
+        ) : null}
+
+        {liveRound.phase === 'mingle' ? (
+          <>
+            {myAssignment.won_promo_reward && liveRound.promo_reward_text ? (
+              <View style={s.promoBanner}>
+                <Sparkles size={16} color="#FDE68A" />
+                <Text style={s.promoBannerText}>
+                  ROUND BONUS: {liveRound.promo_reward_text}
+                </Text>
+              </View>
+            ) : null}
+
+            <View style={s.mingleMatchCard}>
+              <Text style={s.mingleLabel}>
+                {matchedNames.length > 0 ? 'YOUR MINGLE MATCH' : 'MINGLE & CHAT'}
+              </Text>
+              <Text style={s.minglePartners}>
+                {matchedNames.length > 0
+                  ? matchedNames.join(' & ')
+                  : myAssignment.target_label}
+              </Text>
+              {myAssignment.mingle_prompt ? (
+                <View style={s.minglePromptBox}>
+                  <Text style={s.minglePromptLabel}>CONVERSATION STARTER</Text>
+                  <Text style={s.minglePromptText}>
+                    "{myAssignment.mingle_prompt}"
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+          </>
+        ) : (
+          <>
+            {/* Large Visual Role Badge */}
+            <View style={s.visualRoleWrap}>
+              <View
+                style={[
+                  s.visualIconCircle,
+                  { backgroundColor: myAssignment.role_color_hex || Colors.accent.copper },
+                ]}
+              >
+                {renderGameTokenIcon(myAssignment.role_icon, 52, '#FFFFFF')}
+              </View>
+              <Text style={s.visualRoleLabel}>YOU HAVE</Text>
+              <Text style={s.roleText}>{myAssignment.role_label}</Text>
+            </View>
+
+            {/* Simple Find: [Icon] [Target] */}
+            <View style={s.findTargetBox}>
+              <View style={s.findTargetIconCircle}>
+                {renderGameTokenIcon(myAssignment.target_icon, 32, '#FFFFFF')}
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={s.findLabel}>FIND & TAP</Text>
+                <Text style={s.targetText}>{myAssignment.target_label}</Text>
+              </View>
+            </View>
+
+            <View style={s.codeBox}>
+              <Text style={s.codeLabel}>YOUR 3-CHAR TAP CODE</Text>
+              <Text style={s.codeText}>
+                {myAssignment.short_code_3 || myAttendee?.short_code_3}
+              </Text>
+            </View>
+
+            <View style={s.tapRow}>
+              <TextInput
+                style={s.tapInput}
+                value={tapCodeInput}
+                onChangeText={(t) => setTapCodeInput(t.toUpperCase())}
+                placeholder="Enter partner's 3-char code"
+                placeholderTextColor={Colors.text.muted}
+                maxLength={3}
+                autoCapitalize="characters"
+              />
+              <TouchableOpacity style={s.tapBtn} onPress={handleVerifyTapCode}>
+                <Text style={s.tapBtnText}>Verify Tap</Text>
+              </TouchableOpacity>
+            </View>
+            {tapStatus ? <Text style={s.tapFeedback}>{tapStatus}</Text> : null}
+          </>
+        )}
+
+        {GAME_SKINS[liveRound.skin_id] ? (
+          <View style={s.guestHowToBox}>
+            <TouchableOpacity
+              style={s.guestHowToHeader}
+              onPress={() => setShowGuestHowToPlay((prev) => !prev)}
+              activeOpacity={0.8}
+            >
+              <HelpCircle size={15} color={Colors.accent.copper} />
+              <Text style={s.guestHowToTitle}>
+                How to Play: {GAME_SKINS[liveRound.skin_id].name}
+              </Text>
+              {showGuestHowToPlay ? (
+                <ChevronUp size={16} color={Colors.text.secondary} />
+              ) : (
+                <ChevronDown size={16} color={Colors.text.secondary} />
+              )}
+            </TouchableOpacity>
+            {showGuestHowToPlay ? (
+              <View style={{ gap: 4 }}>
+                {GAME_SKINS[liveRound.skin_id].hostIntro.howToPlay.map((step, i) => (
+                  <Text key={i} style={s.guestHowToStep}>
+                    {i + 1}. {step}
+                  </Text>
+                ))}
+              </View>
+            ) : null}
+          </View>
+        ) : null}
+      </View>
+    );
+  };
+
+  if (isHost) {
+    const isHostSocialFullScreen = Boolean(
+      roomMode === 'social' &&
+        hostJoinsGame &&
+        myAssignment &&
+        liveRound &&
+        liveRound.phase === 'scramble'
+    );
+    const hideSocialBuilderForActivePlay = Boolean(
+      liveRound && hostJoinsGame && myAssignment
+    );
+
+    return (
+      <SafeAreaView
+        style={[
+          s.container,
+          isHostSocialFullScreen && myAssignment?.role_color_hex
+            ? { backgroundColor: myAssignment.role_color_hex }
+            : null,
+        ]}
+        edges={['left', 'right', 'bottom']}
+      >
         {lockBannerVisible ? (
           <View style={s.lockBanner}>
             <Lock size={14} color="#FFFFFF" />
@@ -1006,6 +1279,32 @@ export default function EventDetailRoomScreen() {
             </TouchableOpacity>
           </ScrollView>
 
+          {!isLockedInGame ? (
+            <View style={s.hostPlayBar}>
+              <UserCheck
+                size={16}
+                color={hostJoinsGame ? Colors.accent.copper : Colors.text.muted}
+              />
+              <View style={s.hostPlayBarLeft}>
+                <Text style={s.hostPlayBarTitle}>Play as Host</Text>
+                <Text style={s.hostPlayBarSub} numberOfLines={1}>
+                  {hostJoinsGame
+                    ? `Playing as ${hostDisplayName}`
+                    : 'Moderator only (watching)'}
+                </Text>
+              </View>
+              <Switch
+                value={hostJoinsGame}
+                onValueChange={handleToggleHostJoinsGame}
+                trackColor={{
+                  false: Colors.border.steelGray,
+                  true: Colors.accent.copper,
+                }}
+                thumbColor="#FFFFFF"
+              />
+            </View>
+          ) : null}
+
           {roomMode === 'trivia' ? (
             <View style={{ paddingHorizontal: Spacing.md }}>
               <TriviaModule
@@ -1013,11 +1312,13 @@ export default function EventDetailRoomScreen() {
                 isHost={true}
                 isTier2Pro={eventData.host_tier === 'tier_2'}
                 currentUserId={currentUserId}
-                currentDisplayName="Host"
+                currentDisplayName={hostDisplayName}
                 attendees={attendees}
                 hostUserId={eventData.owner_id}
                 venueName={eventData.venue_name || ''}
                 resyncNonce={resyncNonce}
+                hostJoinsGame={hostJoinsGame}
+                onToggleHostJoinsGame={handleToggleHostJoinsGame}
                 onRoundActiveChange={setIsTriviaRoundActive}
               />
             </View>
@@ -1027,8 +1328,10 @@ export default function EventDetailRoomScreen() {
                 eventId={eventId}
                 isHost={true}
                 currentUserId={currentUserId}
-                currentDisplayName="Host"
+                currentDisplayName={hostDisplayName}
                 resyncNonce={resyncNonce}
+                hostJoinsGame={hostJoinsGame}
+                onToggleHostJoinsGame={handleToggleHostJoinsGame}
                 onRoundActiveChange={setIsWordGameRoundActive}
               />
             </View>
@@ -1039,9 +1342,11 @@ export default function EventDetailRoomScreen() {
                 isHost={true}
                 isLifestyleEvent={isLifestyleEvent}
                 currentUserId={currentUserId}
-                currentDisplayName={profile.identity.displayName || 'Host'}
+                currentDisplayName={hostDisplayName}
                 attendees={attendees}
                 resyncNonce={resyncNonce}
+                hostJoinsGame={hostJoinsGame}
+                onToggleHostJoinsGame={handleToggleHostJoinsGame}
                 onRoundActiveChange={setIsPartyRoundActive}
                 onScrollLockChange={setIsCanvasScrollLocked}
               />
@@ -1052,59 +1357,90 @@ export default function EventDetailRoomScreen() {
                 eventId={eventId}
                 isHost={true}
                 currentUserId={currentUserId}
-                currentDisplayName="Host"
+                currentDisplayName={hostDisplayName}
                 resyncNonce={resyncNonce}
+                hostJoinsGame={hostJoinsGame}
                 onReelStart={() => hostScrollRef.current?.scrollTo({ y: 0, animated: true })}
                 onRoundActiveChange={setIsPhotoReelActive}
               />
             </View>
           ) : (
             <>
+              {hostJoinsGame && myAttendee && !liveRound ? (
+                <View style={s.hostSocialPillBar}>
+                  <View style={s.tapCodePill}>
+                    <Text style={s.tapCodeLabel}>HOST TAP CODE</Text>
+                    <Text style={s.tapCodeVal}>
+                      {myAttendee.short_code_3 || '---'}
+                    </Text>
+                  </View>
+                  {canUseConnections ? (
+                    <TouchableOpacity
+                      style={[s.tapsBtn, { flex: 1, paddingVertical: 11 }]}
+                      onPress={() => setTapsDrawerOpen(true)}
+                    >
+                      <Users size={16} color="#FFF" />
+                      <Text style={[s.tapsBtnText, { fontSize: 14 }]}>
+                        Taps Tonight & Connections
+                      </Text>
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
+              ) : null}
+
               {/* Add Any of the 5 Social Games */}
-              <View style={s.builderCard}>
-                <Text style={s.builderTitle}>ADD SOCIAL GAME ROUND</Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-                  {SKIN_LIST.map((skinId) => {
-                    const skin = GAME_SKINS[skinId];
-                    const active = selectedSkin === skinId;
-                    return (
-                      <Pressable
-                        key={skinId}
-                        onPress={() => setSelectedSkin(skinId)}
-                        style={[s.skinChip, active && s.skinChipActive]}
-                      >
-                        <Text style={[s.skinChipText, active && s.skinChipTextActive]}>
-                          {skin.name}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </ScrollView>
-                <Text style={s.skinTagline}>{GAME_SKINS[selectedSkin].tagline}</Text>
-                <HostIntroBox
-                  gameTitle={GAME_SKINS[selectedSkin].name}
-                  readAloudScript={GAME_SKINS[selectedSkin].hostIntro.readAloudScript}
-                  howToPlay={GAME_SKINS[selectedSkin].hostIntro.howToPlay}
-                  defaultExpanded={false}
-                  isRoundActive={Boolean(liveRound)}
-                />
-                <TouchableOpacity
-                  style={s.addRoundBtn}
-                  onPress={handleAddGameBlock}
-                  disabled={addingBlock}
-                >
-                  <Plus size={16} color="#FFF" />
-                  <Text style={s.addRoundText}>
-                    {addingBlock ? 'Adding...' : `Add ${GAME_SKINS[selectedSkin].name} to Timeline`}
-                  </Text>
-                </TouchableOpacity>
-              </View>
+              {!hideSocialBuilderForActivePlay ? (
+                <View style={s.builderCard}>
+                  <Text style={s.builderTitle}>ADD SOCIAL GAME ROUND</Text>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+                    {SKIN_LIST.map((skinId) => {
+                      const skin = GAME_SKINS[skinId];
+                      const active = selectedSkin === skinId;
+                      return (
+                        <Pressable
+                          key={skinId}
+                          onPress={() => setSelectedSkin(skinId)}
+                          style={[s.skinChip, active && s.skinChipActive]}
+                        >
+                          <Text style={[s.skinChipText, active && s.skinChipTextActive]}>
+                            {skin.name}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+                  <Text style={s.skinTagline}>{GAME_SKINS[selectedSkin].tagline}</Text>
+                  <HostIntroBox
+                    gameTitle={GAME_SKINS[selectedSkin].name}
+                    readAloudScript={GAME_SKINS[selectedSkin].hostIntro.readAloudScript}
+                    howToPlay={GAME_SKINS[selectedSkin].hostIntro.howToPlay}
+                    defaultExpanded={false}
+                    isRoundActive={Boolean(liveRound)}
+                  />
+                  <TouchableOpacity
+                    style={s.addRoundBtn}
+                    onPress={handleAddGameBlock}
+                    disabled={addingBlock}
+                  >
+                    <Plus size={16} color="#FFF" />
+                    <Text style={s.addRoundText}>
+                      {addingBlock ? 'Adding...' : `Add ${GAME_SKINS[selectedSkin].name} to Timeline`}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              ) : null}
 
               <HostLiveDashboard
                 eventTitle={eventData.title}
                 blocks={blocks}
                 attendees={attendees}
                 liveRound={liveRound}
+                currentUserId={currentUserId}
+                activePlayerCard={
+                  hostJoinsGame && myAssignment && liveRound
+                    ? renderSocialPlayerCard()
+                    : null
+                }
                 lastSocialRecap={lastSocialRecap}
                 onDismissRecap={() => setLastSocialRecap(null)}
                 onStopActiveRound={handleStopActiveSocialRound}
@@ -1259,6 +1595,16 @@ export default function EventDetailRoomScreen() {
             ) : null}
           </SafeAreaView>
         </Modal>
+
+        {canUseConnections && myAttendee && currentUserId ? (
+          <TapsTonightDrawer
+            visible={tapsDrawerOpen}
+            eventId={eventId}
+            userId={currentUserId}
+            exchangeService={exchangeService}
+            onClose={() => setTapsDrawerOpen(false)}
+          />
+        ) : null}
       </SafeAreaView>
     );
   }
@@ -1354,149 +1700,9 @@ export default function EventDetailRoomScreen() {
             onReelStart={() => guestScrollRef.current?.scrollTo({ y: 0, animated: true })}
             onRoundActiveChange={setIsPhotoReelActive}
           />
-        ) : myAssignment && liveRound ? (() => {
-          const secLeft = liveRound.phase_ends_at
-            ? Math.max(0, Math.ceil((liveRound.phase_ends_at - socialNowMs) / 1000))
-            : 0;
-          const mins = Math.floor(secLeft / 60);
-          const remSec = secLeft % 60;
-          const clockText = `${mins}:${String(remSec).padStart(2, '0')}`;
-          const matchedNames = (myAssignment.paired_with_ids || [])
-            .map(
-              (pid) =>
-                liveRound.assignments?.[pid]?.display_name ||
-                attendees.find((a) => a.id === pid)?.display_name
-            )
-            .filter((n): n is string => Boolean(n));
-
-          return (
-            <View style={[s.liveCard, { borderColor: 'rgba(255,255,255,0.35)', backgroundColor: 'rgba(10,10,16,0.78)' }]}>
-              <View style={s.liveCardTopRow}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
-                  <Zap size={16} color="#FFFFFF" />
-                  <Text style={[s.liveBadge, { color: '#FFFFFF' }]}>
-                    {GAME_SKINS[liveRound.skin_id]?.name.toUpperCase()} • {liveRound.phase.toUpperCase()}
-                  </Text>
-                </View>
-                <View style={s.socialTimerPill}>
-                  <Clock size={12} color="#FFFFFF" />
-                  <Text style={s.socialTimerText}>{clockText}</Text>
-                </View>
-              </View>
-
-              {liveRound.is_paused ? (
-                <View style={s.pausedBanner}>
-                  <Pause size={14} color="#FDE68A" />
-                  <Text style={s.pausedBannerText}>PAUSED BY HOST</Text>
-                </View>
-              ) : null}
-
-              {liveRound.phase === 'mingle' ? (
-                <>
-                  {myAssignment.won_promo_reward && liveRound.promo_reward_text ? (
-                    <View style={s.promoBanner}>
-                      <Sparkles size={16} color="#FDE68A" />
-                      <Text style={s.promoBannerText}>
-                        ROUND BONUS: {liveRound.promo_reward_text}
-                      </Text>
-                    </View>
-                  ) : null}
-
-                  <View style={s.mingleMatchCard}>
-                    <Text style={s.mingleLabel}>
-                      {matchedNames.length > 0 ? 'YOUR MINGLE MATCH' : 'MINGLE & CHAT'}
-                    </Text>
-                    <Text style={s.minglePartners}>
-                      {matchedNames.length > 0
-                        ? matchedNames.join(' & ')
-                        : myAssignment.target_label}
-                    </Text>
-                    {myAssignment.mingle_prompt ? (
-                      <View style={s.minglePromptBox}>
-                        <Text style={s.minglePromptLabel}>CONVERSATION STARTER</Text>
-                        <Text style={s.minglePromptText}>
-                          "{myAssignment.mingle_prompt}"
-                        </Text>
-                      </View>
-                    ) : null}
-                  </View>
-                </>
-              ) : (
-                <>
-                  {/* Large Visual Role Badge */}
-                  <View style={s.visualRoleWrap}>
-                    <View style={[s.visualIconCircle, { backgroundColor: myAssignment.role_color_hex || Colors.accent.copper }]}>
-                      {renderGameTokenIcon(myAssignment.role_icon, 52, '#FFFFFF')}
-                    </View>
-                    <Text style={s.visualRoleLabel}>YOU HAVE</Text>
-                    <Text style={s.roleText}>{myAssignment.role_label}</Text>
-                  </View>
-
-                  {/* Simple Find: [Icon] [Target] */}
-                  <View style={s.findTargetBox}>
-                    <View style={s.findTargetIconCircle}>
-                      {renderGameTokenIcon(myAssignment.target_icon, 32, '#FFFFFF')}
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={s.findLabel}>FIND & TAP</Text>
-                      <Text style={s.targetText}>{myAssignment.target_label}</Text>
-                    </View>
-                  </View>
-
-                  <View style={s.codeBox}>
-                    <Text style={s.codeLabel}>YOUR 3-CHAR TAP CODE</Text>
-                    <Text style={s.codeText}>{myAssignment.short_code_3 || myAttendee?.short_code_3}</Text>
-                  </View>
-
-                  <View style={s.tapRow}>
-                    <TextInput
-                      style={s.tapInput}
-                      value={tapCodeInput}
-                      onChangeText={(t) => setTapCodeInput(t.toUpperCase())}
-                      placeholder="Enter partner's 3-char code"
-                      placeholderTextColor={Colors.text.muted}
-                      maxLength={3}
-                      autoCapitalize="characters"
-                    />
-                    <TouchableOpacity style={s.tapBtn} onPress={handleVerifyTapCode}>
-                      <Text style={s.tapBtnText}>Verify Tap</Text>
-                    </TouchableOpacity>
-                  </View>
-                  {tapStatus ? <Text style={s.tapFeedback}>{tapStatus}</Text> : null}
-                </>
-              )}
-
-              {GAME_SKINS[liveRound.skin_id] ? (
-                <View style={s.guestHowToBox}>
-                  <TouchableOpacity
-                    style={s.guestHowToHeader}
-                    onPress={() => setShowGuestHowToPlay((prev) => !prev)}
-                    activeOpacity={0.8}
-                  >
-                    <HelpCircle size={15} color={Colors.accent.copper} />
-                    <Text style={s.guestHowToTitle}>
-                      How to Play: {GAME_SKINS[liveRound.skin_id].name}
-                    </Text>
-                    {showGuestHowToPlay ? (
-                      <ChevronUp size={16} color={Colors.text.secondary} />
-                    ) : (
-                      <ChevronDown size={16} color={Colors.text.secondary} />
-                    )}
-                  </TouchableOpacity>
-                  {showGuestHowToPlay ? (
-                    <View style={{ gap: 4 }}>
-                      {GAME_SKINS[liveRound.skin_id].hostIntro.howToPlay.map((step, i) => (
-                        <Text key={i} style={s.guestHowToStep}>
-                          {i + 1}. {step}
-                        </Text>
-                      ))}
-                    </View>
-                  ) : null}
-                </View>
-              ) : null}
-            </View>
-          );
-        })() : (
+        ) : myAssignment && liveRound ? (
+          renderSocialPlayerCard()
+        ) : (
           <View style={s.emptyCard}>
             <Sparkles size={24} color={Colors.accent.copper} />
             <Text style={s.emptyTitle}>Checked In & Mingling</Text>
@@ -2124,5 +2330,39 @@ const s = StyleSheet.create({
     color: Colors.text.secondary,
     fontSize: 15,
     fontWeight: '700',
+  },
+  hostPlayBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginHorizontal: Spacing.md,
+    marginBottom: Spacing.sm,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    backgroundColor: Colors.background.darkSteel,
+    borderWidth: 1,
+    borderColor: Colors.border.steelGray,
+    borderRadius: BorderRadius.md,
+  },
+  hostPlayBarLeft: {
+    flex: 1,
+    gap: 1,
+  },
+  hostPlayBarTitle: {
+    color: Colors.text.primary,
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  hostPlayBarSub: {
+    color: Colors.text.secondary,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  hostSocialPillBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginHorizontal: Spacing.md,
+    marginTop: Spacing.xs,
   },
 });
