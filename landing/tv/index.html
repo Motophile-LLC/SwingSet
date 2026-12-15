@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <meta name="color-scheme" content="dark" />
+    <meta
+      name="description"
+      content="Ludivic Big Screen TV Companion — Enter your room code to display live Murder Mystery rounds on any TV, laptop, Vizio, Roku DeX, or venue screen."
+    />
+    <title>Ludivic Big Screen TV — Live Party Display</title>
+    <link rel="icon" type="image/png" href="/ludivic-logo.png" />
+    <link rel="stylesheet" href="/tv/tv.css" />
+    <script type="module" src="/tv/tv.js"></script>
+  </head>
+  <body>
+    <!-- Room Entry View (Jackbox-style 1-step room code launcher) -->
+    <main id="entry-view" class="entry-shell">
+      <div class="entry-card">
+        <header class="entry-head">
+          <img
+            src="/ludivic-logo.png"
+            alt="Ludivic Logo"
+            width="52"
+            height="52"
+            class="entry-logo"
+          />
+          <div>
+            <p class="eyebrow">ZERO-LOGIN BIG SCREEN COMPANION</p>
+            <h1>Ludivic Big Screen TV</h1>
+          </div>
+        </header>
+
+        <p class="entry-lead">
+          Each event location has its own live room code. Enter any active host’s
+          room code below to connect this TV, projector, or laptop without logging in.
+        </p>
+
+        <form id="code-form" class="code-form" novalidate>
+          <label for="room-code-input" class="code-label">Event Room Code</label>
+          <div class="code-row">
+            <input
+              id="room-code-input"
+              name="code"
+              type="text"
+              maxlength="12"
+              autocomplete="off"
+              autocapitalize="characters"
+              spellcheck="false"
+              placeholder="4KRMYZ"
+              aria-describedby="entry-error"
+              required
+            />
+            <button id="launch-btn" type="submit" class="btn-primary">
+              Launch Big Screen
+            </button>
+          </div>
+          <div id="entry-error" class="entry-error" role="alert" hidden></div>
+        </form>
+
+        <section id="recent-rooms-wrap" class="recent-wrap" hidden>
+          <h2 class="recent-title">Recent Locations</h2>
+          <div id="recent-rooms" class="recent-chips"></div>
+        </section>
+
+        <section class="tv-tips" aria-label="TV Connection Tips">
+          <h2>Connect on Vizio, Roku, or Laptop</h2>
+          <ul>
+            <li>
+              <strong>Galaxy S24 / Samsung &rarr; Vizio or Roku:</strong>
+              Pull down Quick Settings, tap <strong>DeX (Wireless)</strong>, select your TV,
+              and open Chrome to <code>ludivic.com/tv</code>. Your phone stays private as your Host Console.
+            </li>
+            <li>
+              <strong>Vizio (Chromecast) + Laptop:</strong>
+              Open <code>ludivic.com/tv</code> in Chrome on a laptop &rarr; click Menu &rarr;
+              <strong>Cast tab</strong> &rarr; choose your Vizio TV.
+            </li>
+            <li>
+              <strong>Multiple Simultaneous Venues:</strong>
+              Every host event isolates its own Murder Mystery state by room code.
+            </li>
+          </ul>
+        </section>
+      </div>
+    </main>
+
+    <!-- Live Big Screen TV View -->
+    <section id="tv-view" class="tv-shell" hidden aria-live="polite">
+      <!-- Fullscreen Dramatic Overlays -->
+      <div id="murder-overlay" class="takeover takeover-crimson" hidden role="status">
+        <p class="takeover-tag">BREAKING DISPATCH</p>
+        <h2 id="murder-overlay-title">A MURDER HAS OCCURRED</h2>
+        <p id="murder-overlay-sub"></p>
+      </div>
+
+      <div id="freeze-overlay" class="takeover takeover-gold" hidden role="status">
+        <p class="takeover-tag">PAPARAZZI FLASH</p>
+        <h2>EVERYBODY FREEZE!</h2>
+        <p id="freeze-overlay-sub"></p>
+      </div>
+
+      <!-- Sticky Top Telemetry Header -->
+      <header class="tv-topbar">
+        <div class="topbar-left">
+          <img
+            src="/ludivic-logo.png"
+            alt=""
+            width="36"
+            height="36"
+            class="topbar-logo"
+            aria-hidden="true"
+          />
+          <div class="topbar-titles">
+            <p id="tv-event-tag" class="topbar-event">LUDIVIC LIVE</p>
+            <h1 id="tv-pack-title" class="topbar-pack">Murder Mystery Night</h1>
+          </div>
+        </div>
+
+        <div class="topbar-right">
+          <div id="tv-clock-box" class="clock-pill" hidden>
+            <span id="tv-clock-value" class="clock-value">00:00</span>
+            <span id="tv-clock-status" class="clock-status">LIVE</span>
+          </div>
+          <span id="tv-phase-badge" class="phase-pill">LOBBY</span>
+          <span id="tv-conn-dot" class="conn-pill" title="Realtime connection status">SYNCED</span>
+          <button
+            id="btn-sound"
+            type="button"
+            class="btn-tool"
+            aria-label="Toggle Murder Mystery Sound Effects"
+            aria-pressed="false"
+          >
+            Sound: Off
+          </button>
+          <button
+            id="btn-fullscreen"
+            type="button"
+            class="btn-tool"
+            aria-label="Toggle Fullscreen Display"
+          >
+            Fullscreen
+          </button>
+          <button
+            id="btn-switch-room"
+            type="button"
+            class="btn-tool"
+            aria-label="Switch Event Room Code"
+          >
+            Switch Room
+          </button>
+        </div>
+      </header>
+
+      <!-- Dynamic Responsive Container Stage -->
+      <div id="tv-stage" class="tv-stage"></div>
+    </section>
+  </body>
+</html>

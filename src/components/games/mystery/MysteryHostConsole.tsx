@@ -25,12 +25,13 @@ import {
 import { BorderRadius, Colors, Spacing } from '@/constants/theme';
 import { HostActiveRoundBar } from '@/src/components/HostActiveRoundBar';
 import { MysteryRevealView } from '@/src/components/games/mystery/MysteryRevealView';
+import { MysteryTvModal } from '@/src/components/games/mystery/MysteryTvModal';
 import {
   formatMysteryClock,
   MYSTERY_PHASE_META,
   NoirColors,
 } from '@/src/data/murderMysteryMeta';
-import { buildRuntimeAppUrl } from '@/src/lib/runtimeUrls';
+import { getPublicWebUrl } from '@/src/lib/runtimeUrls';
 import {
   MysteryHostTelemetry,
   MysteryPhase,
@@ -77,12 +78,13 @@ export function MysteryHostConsole({
 }: MysteryHostConsoleProps) {
   const [hostTab, setHostTab] = useState<'console' | 'player'>('console');
   const [busy, setBusy] = useState(false);
+  const [tvModalOpen, setTvModalOpen] = useState(false);
 
   const phaseMeta = MYSTERY_PHASE_META[session.phase];
   const isPaused = session.paused_remaining_sec !== null;
   const showTimer =
     session.phase === 'act1_mingle' || session.phase === 'act2_investigation';
-  const tvUrl = inviteCode ? buildRuntimeAppUrl(`tv/${inviteCode}`) : '';
+  const tvUrl = inviteCode ? getPublicWebUrl(`tv/${inviteCode}`) : '';
 
   const runAction = async (fn: () => Promise<void>) => {
     if (busy) return;
@@ -93,23 +95,6 @@ export function MysteryHostConsole({
       notify('Host Action Failed', e?.message || 'Could not update session.');
     } finally {
       setBusy(false);
-    }
-  };
-
-  const handleShareTv = async () => {
-    if (!tvUrl) return;
-    try {
-      if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard) {
-        await navigator.clipboard.writeText(tvUrl);
-        window.alert(`Big Screen TV URL copied:\n${tvUrl}`);
-        return;
-      }
-      await Share.share({
-        message: `Open Murder Mystery Big Screen TV:\n${tvUrl}`,
-        url: tvUrl,
-      });
-    } catch {
-      Alert.alert('Big Screen TV URL', tvUrl);
     }
   };
 
@@ -261,7 +246,7 @@ export function MysteryHostConsole({
                 <Text style={s.barToolText}>{isMuted ? 'Muted' : 'Audio On'}</Text>
               </TouchableOpacity>
               {tvUrl ? (
-                <TouchableOpacity style={s.barToolBtn} onPress={() => void handleShareTv()}>
+                <TouchableOpacity style={s.barToolBtn} onPress={() => setTvModalOpen(true)}>
                   <Monitor size={14} color={NoirColors.gold} />
                   <Text style={s.barToolText}>TV Link</Text>
                 </TouchableOpacity>
@@ -270,6 +255,12 @@ export function MysteryHostConsole({
           }
         />
       ) : null}
+
+      <MysteryTvModal
+        visible={tvModalOpen}
+        inviteCode={inviteCode}
+        onClose={() => setTvModalOpen(false)}
+      />
 
       {/* Switch between Host Console and Host's own Dossier if participating */}
       {session.host_participates && dossier ? (

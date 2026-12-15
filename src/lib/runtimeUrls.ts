@@ -64,3 +64,19 @@ export function buildRuntimeAppUrl(path: string): string {
 
   return Linking.createURL(cleanPath);
 }
+
+/**
+ * Returns the public HTTPS web URL for features meant for external browsers
+ * (Smart TVs, Samsung DeX, laptop casting) where a custom scheme like
+ * `ludivic://` cannot be opened.
+ */
+export function getPublicWebUrl(path: string): string {
+  const cleanPath = path.replace(/^\/+/, '');
+  const configured = (process.env.EXPO_PUBLIC_WEB_URL || '').trim().replace(/\/+$/, '');
+  const origin =
+    configured ||
+    (Platform.OS === 'web' && typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : 'https://www.ludivic.com');
+  return `${origin}/${cleanPath}`;
+}

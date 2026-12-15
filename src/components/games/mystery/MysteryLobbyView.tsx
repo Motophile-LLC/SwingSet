@@ -21,12 +21,13 @@ import {
   Users,
 } from 'lucide-react-native';
 import { BorderRadius, Colors, Spacing } from '@/constants/theme';
+import { MysteryTvModal } from '@/src/components/games/mystery/MysteryTvModal';
 import {
   ACT1_DURATION_PRESETS,
   ACT2_DURATION_PRESETS,
   NoirColors,
 } from '@/src/data/murderMysteryMeta';
-import { buildRuntimeAppUrl } from '@/src/lib/runtimeUrls';
+import { getPublicWebUrl } from '@/src/lib/runtimeUrls';
 import { MysteryPackSummary } from '@/src/types/murderMystery';
 import { EventAttendee } from '@/src/types/swingset';
 
@@ -68,6 +69,7 @@ export function MysteryLobbyView({
   const [benchedIds, setBenchedIds] = useState<string[]>([]);
   const [starting, setStarting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [tvModalOpen, setTvModalOpen] = useState(false);
 
   const activePack = packs.find((p) => p.id === selectedPackId) || packs[0] || null;
   const effectivePackId = activePack?.id || '';
@@ -94,33 +96,12 @@ export function MysteryLobbyView({
   ];
 
   const playerCount = activePool.length;
-  const tvUrl = inviteCode ? buildRuntimeAppUrl(`tv/${inviteCode}`) : '';
+  const tvUrl = inviteCode ? getPublicWebUrl(`tv/${inviteCode}`) : '';
 
   const toggleBench = (uid: string) => {
     setBenchedIds((prev) =>
       prev.includes(uid) ? prev.filter((id) => id !== uid) : [...prev, uid]
     );
-  };
-
-  const handleShareTvLink = async () => {
-    if (!tvUrl) return;
-    const isWebHttp = /^https?:\/\//i.test(tvUrl);
-    const shareText = isWebHttp
-      ? `Open Ludivic Murder Mystery Big Screen TV in a Smart TV or laptop browser:\n${tvUrl}`
-      : `Open /tv/${inviteCode} on your Ludivic web domain in any Smart TV or laptop browser (or open locally):\n${tvUrl}`;
-    try {
-      if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard) {
-        await navigator.clipboard.writeText(tvUrl);
-        window.alert(`Big Screen TV URL copied:\n${tvUrl}`);
-        return;
-      }
-      await Share.share({
-        message: shareText,
-        url: isWebHttp ? tvUrl : undefined,
-      });
-    } catch {
-      Alert.alert('Big Screen TV Route', `/tv/${inviteCode}\n\n${tvUrl}`);
-    }
   };
 
   const handleStart = async () => {
@@ -257,13 +238,19 @@ export function MysteryLobbyView({
         </View>
 
         {!phoneOnlyMode && tvUrl ? (
-          <TouchableOpacity style={s.tvLinkBtn} onPress={handleShareTvLink}>
+          <TouchableOpacity style={s.tvLinkBtn} onPress={() => setTvModalOpen(true)}>
             <Monitor size={15} color={NoirColors.gold} />
             <Text style={s.tvLinkText} numberOfLines={1}>
-              TV Display URL: /tv/{inviteCode} (Tap to Copy/Share)
+              TV: ludivic.com/tv • Code {inviteCode} (Tap for Options)
             </Text>
           </TouchableOpacity>
         ) : null}
+
+        <MysteryTvModal
+          visible={tvModalOpen}
+          inviteCode={inviteCode}
+          onClose={() => setTvModalOpen(false)}
+        />
 
         <View style={s.switchRow}>
           <View style={{ flex: 1 }}>
