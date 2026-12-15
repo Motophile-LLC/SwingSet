@@ -9,14 +9,14 @@
     <meta name="color-scheme" content="dark" />
     <meta
       name="description"
-      content="Ludivic Big Screen TV Companion — Enter your room code to display live Murder Mystery rounds on any TV, laptop, Vizio, Roku DeX, or venue screen."
+      content="Ludivic Big Screen TV Companion — Live party screen for Trivia, Social Games, Photo Wall, Word Games, Party Mode, Murder Mystery, and Event Leaderboards."
     />
-    <title>Ludivic Big Screen TV — Live Party Display</title>
+    <title>Ludivic Big Screen TV — Live Event Display</title>
     <link rel="icon" type="image/png" href="/ludivic-logo.png" />
     <link rel="stylesheet" href="/tv/tv.css" />
     <script type="module" src="/tv/tv.js"></script>
   </head>
-  <body>
+  <body data-theme="electric" data-font="modern">
     <!-- Room Entry View (Jackbox-style 1-step room code launcher) -->
     <main id="entry-view" class="entry-shell">
       <div class="entry-card">
@@ -35,8 +35,9 @@
         </header>
 
         <p class="entry-lead">
-          Each event location has its own live room code. Enter any active host’s
-          room code below to connect this TV, projector, or laptop without logging in.
+          Enter any active Ludivic event room code to launch the live Big Screen for
+          Trivia, Social Games, Photo Wall, Word Games, Party Mode, Murder Mystery,
+          and Event Leaderboards.
         </p>
 
         <form id="code-form" class="code-form" novalidate>
@@ -80,8 +81,9 @@
               <strong>Cast tab</strong> &rarr; choose your Vizio TV.
             </li>
             <li>
-              <strong>Multiple Simultaneous Venues:</strong>
-              Every host event isolates its own Murder Mystery state by room code.
+              <strong>Custom Branding &amp; Multi-Location Venues:</strong>
+              Tap the <strong>TV</strong> button in any Host room to upload your logo, photos,
+              colors, fonts, ticker, and social links—even switch every screen to the Leaderboard live.
             </li>
           </ul>
         </section>
@@ -107,16 +109,16 @@
       <header class="tv-topbar">
         <div class="topbar-left">
           <img
+            id="tv-host-logo"
             src="/ludivic-logo.png"
-            alt=""
-            width="36"
-            height="36"
+            alt="Event Logo"
+            width="44"
+            height="44"
             class="topbar-logo"
-            aria-hidden="true"
           />
           <div class="topbar-titles">
             <p id="tv-event-tag" class="topbar-event">LUDIVIC LIVE</p>
-            <h1 id="tv-pack-title" class="topbar-pack">Murder Mystery Night</h1>
+            <h1 id="tv-headline" class="topbar-pack">Ludivic Event Room</h1>
           </div>
         </div>
 
@@ -125,13 +127,13 @@
             <span id="tv-clock-value" class="clock-value">00:00</span>
             <span id="tv-clock-status" class="clock-status">LIVE</span>
           </div>
-          <span id="tv-phase-badge" class="phase-pill">LOBBY</span>
-          <span id="tv-conn-dot" class="conn-pill" title="Realtime connection status">SYNCED</span>
+          <span id="tv-phase-badge" class="phase-pill">SOCIAL</span>
+          <span id="tv-conn-dot" class="conn-pill" title="Realtime connection status">LIVE SYNC</span>
           <button
             id="btn-sound"
             type="button"
             class="btn-tool"
-            aria-label="Toggle Murder Mystery Sound Effects"
+            aria-label="Toggle Sound Effects"
             aria-pressed="false"
           >
             Sound: Off
@@ -155,8 +157,28 @@
         </div>
       </header>
 
-      <!-- Dynamic Responsive Container Stage -->
-      <div id="tv-stage" class="tv-stage"></div>
+      <!-- Main Stage + Optional Persistent Join QR Corner -->
+      <div class="tv-workspace">
+        <div id="tv-stage" class="tv-stage"></div>
+
+        <aside id="tv-corner-qr" class="corner-qr-card" hidden aria-label="Join Event QR Code">
+          <p class="corner-tag">SCAN TO JOIN</p>
+          <div class="qr-frame compact">
+            <img id="tv-corner-qr-img" alt="Event Invite QR Code" width="132" height="132" />
+          </div>
+          <p id="tv-corner-code" class="corner-code">------</p>
+        </aside>
+      </div>
+
+      <!-- Optional Social Profile Footer + Scrolling Ticker -->
+      <footer class="tv-footer-wrap">
+        <div id="tv-social-footer" class="social-footer" hidden></div>
+        <div id="tv-ticker-bar" class="ticker-bar" hidden>
+          <div class="ticker-track">
+            <span id="tv-ticker-text" class="ticker-text"></span>
+          </div>
+        </div>
+      </footer>
     </section>
   </body>
 </html>

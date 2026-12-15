@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
   ScrollView,
   StyleSheet,
   Text,
@@ -14,11 +15,15 @@ import {
   Clock,
   Crown,
   FileText,
+  Flame,
   Gavel,
   Shield,
   Skull,
   Sparkles,
+  Trophy,
+  Type,
   Users,
+  Zap,
 } from 'lucide-react-native';
 import { BorderRadius, Colors, Spacing } from '@/constants/theme';
 import { QrCodeSvg } from '@/src/components/QrCodeSvg';
@@ -29,16 +34,28 @@ import {
 } from '@/src/data/murderMysteryMeta';
 import { getEventInviteQrValue } from '@/src/lib/qrPayloads';
 import { supabase } from '@/src/lib/supabase';
-import { MysteryTvState } from '@/src/types/murderMystery';
+import { EventTvState, normalizeEventTvConfig } from '@/src/types/tvStudio';
 
-export default function MysteryBigScreenTvRoute() {
+const THEME_ACCENTS: Record<string, string> = {
+  electric: '#5A6BFF',
+  noir_crimson: '#E11D48',
+  gold_gala: '#F59E0B',
+  emerald_lounge: '#10B981',
+  clean_mono: '#E2E8F0',
+};
+
+export default function UniversalBigScreenTvRoute() {
   const params = useLocalSearchParams<{ inviteCode: string }>();
   const inviteCode = decodeURIComponent(String(params.inviteCode || '')).trim().toUpperCase();
 
   const [loading, setLoading] = useState(true);
-  const [tvState, setTvState] = useState<MysteryTvState | null>(null);
+  const [tvState, setTvState] = useState<EventTvState | null>(null);
+  const [liveTrivia, setLiveTrivia] = useState<any>(null);
+  const [liveWord, setLiveWord] = useState<any>(null);
+  const [liveParty, setLiveParty] = useState<any>(null);
   const [remainingSec, setRemainingSec] = useState(0);
   const [freezeAlert, setFreezeAlert] = useState<string | null>(null);
+  const [photoIdx, setPhotoIdx] = useState(0);
   const freezeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const fetchState = useCallback(async () => {
@@ -47,11 +64,11 @@ export default function MysteryBigScreenTvRoute() {
       return;
     }
     try {
-      const { data, error } = await supabase.rpc('get_mystery_tv_state', {
+      const { data, error } = await supabase.rpc('get_event_tv_state', {
         p_invite_code: inviteCode,
       });
       if (!error) {
-        setTvState((data as MysteryTvState | null) || null);
+        setTvState((data as EventTvState | null) || null);
       }
     } finally {
       setLoading(false);
@@ -60,61 +77,127 @@ export default function MysteryBigScreenTvRoute() {
 
   useEffect(() => {
     void fetchState();
-    const poll = setInterval(() => void fetchState(), 6000);
+    const poll = setInterval(() => void fetchState(), 5000);
     return () => clearInterval(poll);
   }, [fetchState]);
 
-  // Countdown clock
+  // Auto-advance photo slideshow every 7s
   useEffect(() => {
-    const sess = tvState?.session;
+    const t = setInterval(() => setPhotoIdx((i) => i + 1), 7000);
+    return () => clearInterval(t);
+  }, []);
+
+  // Countdown clock for Murder Mystery when active
+  const mysterySess = tvState?.murder_mystery?.session;
+  useEffect(() => {
     const compute = () => {
-      if (!sess) return 0;
-      if (sess.paused_remaining_sec !== null && sess.paused_remaining_sec !== undefined) {
-        return Math.max(0, sess.paused_remaining_sec);
+      if (!mysterySess) return 0;
+      if (mysterySess.paused_remaining_sec !== null && mysterySess.paused_remaining_sec !== undefined) {
+        return Math.max(0, mysterySess.paused_remaining_sec);
       }
-      if (!sess.phase_ends_at) return 0;
-      return Math.max(0, Math.floor((new Date(sess.phase_ends_at).getTime() - Date.now()) / 1000));
+      if (!mysterySess.phase_ends_at) return 0;
+      return Math.max(
+        0,
+        Math.floor((new Date(mysterySess.phase_ends_at).getTime() - Date.now()) / 1000)
+      );
     };
     setRemainingSec(compute());
-    if (!sess?.phase_ends_at || sess.paused_remaining_sec !== null) return;
+    if (!mysterySess?.phase_ends_at || mysterySess.paused_remaining_sec !== null) return;
     const t = setInterval(() => setRemainingSec(compute()), 1000);
     return () => clearInterval(t);
-  }, [tvState?.session?.phase_ends_at, tvState?.session?.paused_remaining_sec, tvState?.session?.phase]);
+  }, [
+    mysterySess?.phase_ends_at,
+    mysterySess?.paused_remaining_sec,
+    mysterySess?.phase,
+  ]);
 
-  // Subscribe to Realtime broadcasts on room:{sessionId}
+  // Subscribe to TV studio, Trivia, Word Games, Party, Photos, and Murder Mystery Realtime channels
+  const eventId = tvState?.event?.id;
+  const mysterySessionId = mysterySess?.id;
+
   useEffect(() => {
-    const sid = tvState?.session?.id;
-    if (!sid) return;
+    if (!eventId) return;
+
+    const studioCh = supabase
+      .channel(`tv_studio:${eventId}`)
+      .on('broadcast', { event: 'tv_config_updated' }, () => void fetchState())
+      .on('broadcast', { event: 'mode_changed' }, () => void fetchState())
+      .subscribe();
+
+    const triviaCh = supabase
+      .channel(`trivia:${eventId}`)
+      .on('broadcast', { event: 'trivia_state' }, ({ payload }: { payload: any }) => {
+        setLiveTrivia(payload);
+      })
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          void triviaCh.send({ type: 'broadcast', event: 'trivia_request_sync', payload: {} });
+        }
+      });
+
+    const wordCh = supabase
+      .channel(`word_game:${eventId}`)
+      .on('broadcast', { event: 'word_game_state' }, ({ payload }: { payload: any }) => {
+        setLiveWord(payload);
+      })
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          void wordCh.send({ type: 'broadcast', event: 'word_game_request_sync', payload: {} });
+        }
+      });
+
+    const partyCh = supabase
+      .channel(`party_mode:${eventId}`)
+      .on('broadcast', { event: 'party_state' }, ({ payload }: { payload: any }) => {
+        setLiveParty(payload);
+      })
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          void partyCh.send({ type: 'broadcast', event: 'party_request_sync', payload: {} });
+        }
+      });
+
+    const photoCh = supabase
+      .channel(`photos:${eventId}`)
+      .on('broadcast', { event: 'photo_refresh' }, () => void fetchState())
+      .on('broadcast', { event: 'photo_config' }, () => void fetchState())
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(studioCh);
+      void supabase.removeChannel(triviaCh);
+      void supabase.removeChannel(wordCh);
+      void supabase.removeChannel(partyCh);
+      void supabase.removeChannel(photoCh);
+    };
+  }, [eventId, fetchState]);
+
+  useEffect(() => {
+    if (!mysterySessionId) return;
 
     const ch = supabase
-      .channel(`room:${sid}`, { config: { broadcast: { self: false } } })
-      .on('broadcast', { event: 'MURDER_TRIGGERED' }, () => {
-        void fetchState();
-      })
+      .channel(`room:${mysterySessionId}`, { config: { broadcast: { self: false } } })
+      .on('broadcast', { event: 'MURDER_TRIGGERED' }, () => void fetchState())
       .on('broadcast', { event: 'BREAKING_NEWS_FREEZE' }, ({ payload }: { payload: any }) => {
-        setFreezeAlert(payload?.actor_name || 'Trixie Labelle');
+        setFreezeAlert(payload?.actor_name || 'Paparazzi Flash');
         if (freezeTimerRef.current) clearTimeout(freezeTimerRef.current);
         freezeTimerRef.current = setTimeout(() => setFreezeAlert(null), 5000);
         void fetchState();
       })
-      .on('broadcast', { event: 'THE_WILL_OPENED' }, () => {
-        void fetchState();
-      })
-      .on('broadcast', { event: 'BALLOT_PROGRESS' }, () => {
-        void fetchState();
-      })
+      .on('broadcast', { event: 'THE_WILL_OPENED' }, () => void fetchState())
+      .on('broadcast', { event: 'BALLOT_PROGRESS' }, () => void fetchState())
       .subscribe();
 
     return () => {
-      supabase.removeChannel(ch);
+      void supabase.removeChannel(ch);
       if (freezeTimerRef.current) clearTimeout(freezeTimerRef.current);
     };
-  }, [fetchState, tvState?.session?.id]);
+  }, [fetchState, mysterySessionId]);
 
   if (loading) {
     return (
       <SafeAreaView style={s.center}>
-        <ActivityIndicator size="large" color={NoirColors.crimson} />
+        <ActivityIndicator size="large" color={Colors.accent.copper} />
         <Text style={s.loadingText}>Connecting Ludivic Big Screen...</Text>
       </SafeAreaView>
     );
@@ -131,260 +214,462 @@ export default function MysteryBigScreenTvRoute() {
     );
   }
 
-  const sess = tvState.session;
-  const phase = sess?.phase || 'lobby';
-  const phaseMeta = MYSTERY_PHASE_META[phase];
-  const progress = tvState.progress;
-  const roster = tvState.cast_roster || [];
-  const publicClues = tvState.public_clues || [];
-  const publicFeed = tvState.public_feed || [];
-  const results = sess?.results_summary;
-  const revealStep = phase === 'completed' ? 4 : Math.max(1, sess?.reveal_step || 1);
+  const ev = tvState.event;
+  const cfg = normalizeEventTvConfig(ev.tv_config);
+  const accentColor = THEME_ACCENTS[cfg.theme_preset] || THEME_ACCENTS.electric;
+  const headline = cfg.headline || ev.title;
+  const activeMode = ev.active_mode || 'social';
+  const effectiveScreen = cfg.screen_mode;
+
+  const allPhotos: Array<{ url: string; caption: string; by: string }> = [
+    ...tvState.photos.map((p) => ({
+      url: p.image_data_url,
+      caption: p.story_caption || p.slot_prompt || 'Event Photo',
+      by: p.display_name,
+    })),
+    ...cfg.sponsor_photos.map((sp) => ({
+      url: sp.url,
+      caption: sp.caption || ev.title,
+      by: 'Host Spotlight',
+    })),
+  ];
+
+  const activePhoto = allPhotos.length > 0 ? allPhotos[photoIdx % allPhotos.length] : null;
+
+  const renderLeaderboardPanel = () => (
+    <View style={[s.panel, { borderColor: accentColor }]}>
+      <View style={s.panelHead}>
+        <Trophy size={22} color={NoirColors.gold} />
+        <Text style={[s.panelTitle, { color: accentColor }]}>EVENT LEADERBOARD</Text>
+      </View>
+      {tvState.leaderboard.length === 0 ? (
+        <Text style={s.subText}>Scores appear live as guests tap, play Trivia, and snap photos!</Text>
+      ) : (
+        <View style={{ gap: 8 }}>
+          {tvState.leaderboard.map((row, idx) => (
+            <View key={row.user_id} style={s.leaderRow}>
+              <Text style={s.leaderRank}>#{idx + 1}</Text>
+              <View style={{ flex: 1 }}>
+                <Text style={s.leaderName}>{row.display_name}</Text>
+                <Text style={s.leaderMeta}>
+                  Trivia {row.trivia_points} • Taps {row.taps_count} • Photos {row.photos_count} • Awards {row.awards_count}
+                </Text>
+              </View>
+              <Text style={s.leaderPts}>{row.total_points} pts</Text>
+            </View>
+          ))}
+        </View>
+      )}
+    </View>
+  );
+
+  const renderMurderMystery = () => {
+    const mm = tvState.murder_mystery;
+    if (!mm) return renderLeaderboardPanel();
+    const sess = mm.session;
+    const phase = sess?.phase || 'lobby';
+    const progress = mm.progress;
+    const roster = mm.cast_roster || [];
+    const publicClues = mm.public_clues || [];
+    const publicFeed = mm.public_feed || [];
+    const results = sess?.results_summary;
+    const revealStep = phase === 'completed' ? 4 : Math.max(1, sess?.reveal_step || 1);
+
+    if (phase === 'lobby') {
+      return (
+        <View style={s.splitRow}>
+          <View style={s.qrPanel}>
+            <Text style={s.panelTitle}>JOIN THE MYSTERY</Text>
+            <QrCodeSvg value={getEventInviteQrValue(ev.invite_code)} size={210} quietZone={14} />
+            <Text style={s.codeBig}>{ev.invite_code}</Text>
+          </View>
+          <View style={s.rosterPanel}>
+            <View style={s.panelHead}>
+              <Users size={22} color={NoirColors.gold} />
+              <Text style={s.panelTitle}>CHECKED-IN GUESTS ({mm.lobby_guests.length})</Text>
+            </View>
+            <View style={s.guestGrid}>
+              {mm.lobby_guests.map((g) => (
+                <View key={g.user_id} style={s.guestChip}>
+                  <Text style={s.guestChipText}>{g.display_name}</Text>
+                </View>
+              ))}
+            </View>
+          </View>
+        </View>
+      );
+    }
+
+    if (phase === 'act1_mingle') {
+      return (
+        <View style={s.act1Box}>
+          <Sparkles size={40} color={NoirColors.gold} />
+          <Text style={s.heroTitle}>
+            WELCOME TO {(mm.pack_title || 'MYSTERY NIGHT').toUpperCase()}
+          </Text>
+          <Text style={s.subText}>
+            Mingle, follow your phone Dossier, and complete your 3 Social Objectives!
+          </Text>
+          {progress ? (
+            <View style={s.progressBox}>
+              <Text style={s.progressText}>
+                ROOM OBJECTIVES: {progress.objectives_completed} / {progress.objectives_total}
+              </Text>
+            </View>
+          ) : null}
+        </View>
+      );
+    }
+
+    if (phase === 'murder_reveal') {
+      return (
+        <View style={s.murderBox}>
+          <Skull size={64} color="#FFFFFF" />
+          <Text style={s.murderTag}>BREAKING NEWS</Text>
+          <Text style={s.murderHeadline}>
+            {(mm.victim_name || 'THE VICTIM').toUpperCase()} IS DEAD!
+          </Text>
+          <Text style={s.murderSub}>{mm.victim_cause_of_death}</Text>
+        </View>
+      );
+    }
+
+    if (phase === 'act2_investigation') {
+      return (
+        <View style={s.splitRow}>
+          <View style={s.rosterPanel}>
+            <Text style={s.panelTitle}>SUSPECT MUGSHOT BOARD ({roster.length})</Text>
+            <View style={s.suspectGrid}>
+              {roster.map((m) => (
+                <View key={m.user_id} style={s.suspectCard}>
+                  <Text style={s.suspectChar}>{m.character_name}</Text>
+                  <Text style={s.suspectPlayer}>{m.display_name}</Text>
+                  <Text style={s.suspectMeta}>{m.archetype}</Text>
+                  <View style={s.badgeLine}>
+                    {m.lipstick_marks > 0 ? (
+                      <View style={[s.tinyBadge, { backgroundColor: NoirColors.crimsonGlow }]}>
+                        <Text style={s.tinyBadgeText}>{m.lipstick_marks}/3 MARKS</Text>
+                      </View>
+                    ) : null}
+                    {m.is_off_duty ? (
+                      <View style={s.tinyBadge}>
+                        <Shield size={11} color={NoirColors.emerald} />
+                        <Text style={s.tinyBadgeText}>OFF DUTY</Text>
+                      </View>
+                    ) : null}
+                  </View>
+                </View>
+              ))}
+            </View>
+          </View>
+          <View style={s.evidencePanel}>
+            <View style={s.panelHead}>
+              <FileText size={20} color={NoirColors.gold} />
+              <Text style={s.panelTitle}>FORENSIC EVIDENCE BOARD</Text>
+            </View>
+            {publicClues.map((c) => (
+              <View key={c.id} style={s.clueRow}>
+                <Text style={s.clueBadge}>CLUE #{c.clue_number}</Text>
+                <Text style={s.clueBody}>{c.clue_text}</Text>
+              </View>
+            ))}
+            {publicFeed.map((f) => (
+              <View key={f.id} style={s.feedRow}>
+                <Text style={s.feedBody}>{f.payload?.summary_text || f.power_code}</Text>
+              </View>
+            ))}
+          </View>
+        </View>
+      );
+    }
+
+    if (phase === 'voting') {
+      return (
+        <View style={s.votingBox}>
+          <Gavel size={54} color={NoirColors.gold} />
+          <Text style={s.heroTitle}>POLICE HAVE ARRIVED — SUBMIT YOUR BALLOT</Text>
+          {progress ? (
+            <View style={s.progressBox}>
+              <Text style={s.progressText}>
+                BALLOTS: {progress.ballots_submitted} / {progress.total_voters}
+              </Text>
+            </View>
+          ) : null}
+        </View>
+      );
+    }
+
+    if ((phase === 'solution_reveal' || phase === 'completed') && results) {
+      return (
+        <View style={{ gap: 18 }}>
+          <View style={s.revealRow}>
+            <View style={s.evidencePanel}>
+              <Text style={s.panelTitle}>BEAT 1 • ACCUSATION TALLY</Text>
+              {results.accused_tally.map((t) => (
+                <View key={t.character_id} style={s.tallyRow}>
+                  <Text style={s.tallyName}>{t.character_name}</Text>
+                  <Text style={s.tallyVotes}>{t.votes} votes</Text>
+                </View>
+              ))}
+            </View>
+            {revealStep >= 2 ? (
+              <View style={s.killerRevealBox}>
+                <Skull size={42} color="#FFFFFF" />
+                <Text style={s.murderTag}>THE TRUE KILLER</Text>
+                <Text style={s.murderHeadline}>{results.killer_character_name}</Text>
+                <Text style={s.killerActor}>Played by {results.killer_display_name}</Text>
+                <Text style={s.motiveTv}>{results.true_motive_label}</Text>
+              </View>
+            ) : null}
+          </View>
+          {revealStep >= 4 ? (
+            <View style={s.podiumBox}>
+              <View style={s.panelHead}>
+                <Crown size={24} color={NoirColors.gold} />
+                <Text style={s.panelTitle}>AWARDS PODIUM</Text>
+              </View>
+              <View style={s.podiumGrid}>
+                <View style={s.podiumCard}>
+                  <Award size={20} color={NoirColors.emerald} />
+                  <Text style={s.podiumLabel}>SUPER SLEUTH</Text>
+                  <Text style={s.podiumVal}>
+                    {results.super_sleuths.map((w) => w.display_name).join(', ') || 'None'}
+                  </Text>
+                </View>
+                <View style={s.podiumCard}>
+                  <Award size={20} color={NoirColors.gold} />
+                  <Text style={s.podiumLabel}>BEST ACTOR</Text>
+                  <Text style={s.podiumVal}>
+                    {results.best_actor_winners.map((w) => w.display_name).join(', ') || 'No votes'}
+                  </Text>
+                </View>
+                <View style={s.podiumCard}>
+                  <Award size={20} color={Colors.text.copper} />
+                  <Text style={s.podiumLabel}>BEST DRESSED</Text>
+                  <Text style={s.podiumVal}>
+                    {results.best_dressed_winners.map((w) => w.display_name).join(', ') || 'No votes'}
+                  </Text>
+                </View>
+              </View>
+            </View>
+          ) : null}
+        </View>
+      );
+    }
+
+    return renderLeaderboardPanel();
+  };
+
+  const renderMainBody = () => {
+    if (effectiveScreen === 'leaderboard') {
+      return renderLeaderboardPanel();
+    }
+
+    if (effectiveScreen === 'welcome') {
+      return (
+        <View style={s.splitRow}>
+          <View style={s.qrPanel}>
+            <Text style={[s.panelTitle, { color: accentColor }]}>JOIN THE ROOM</Text>
+            <QrCodeSvg value={getEventInviteQrValue(ev.invite_code)} size={210} quietZone={14} />
+            <Text style={s.codeBig}>{ev.invite_code}</Text>
+            <Text style={s.subText}>{cfg.subtitle || `${tvState.attendees.length} guests checked in`}</Text>
+          </View>
+          {activePhoto ? (
+            <View style={s.rosterPanel}>
+              <Text style={[s.panelTitle, { color: accentColor }]}>SPOTLIGHT</Text>
+              <Image source={{ uri: activePhoto.url }} style={s.heroPhoto} resizeMode="contain" />
+              <Text style={s.subText}>{activePhoto.caption}</Text>
+            </View>
+          ) : (
+            renderLeaderboardPanel()
+          )}
+        </View>
+      );
+    }
+
+    if (effectiveScreen === 'photos' || activeMode === 'photos') {
+      return (
+        <View style={s.splitRow}>
+          <View style={[s.rosterPanel, { borderColor: accentColor }]}>
+            <View style={s.panelHead}>
+              <Camera size={22} color={accentColor} />
+              <Text style={[s.panelTitle, { color: accentColor }]}>LIVE PHOTO WALL</Text>
+            </View>
+            {activePhoto ? (
+              <View style={{ gap: 10, alignItems: 'center' }}>
+                <Image source={{ uri: activePhoto.url }} style={s.heroPhoto} resizeMode="contain" />
+                <Text style={s.clueBody}>{activePhoto.caption}</Text>
+                <Text style={s.suspectMeta}>Shared by {activePhoto.by}</Text>
+              </View>
+            ) : (
+              <Text style={s.subText}>Approved guest &amp; host photos appear here automatically.</Text>
+            )}
+          </View>
+          {cfg.show_leaderboard ? renderLeaderboardPanel() : null}
+        </View>
+      );
+    }
+
+    if (activeMode === 'murder_mystery') {
+      return renderMurderMystery();
+    }
+
+    if (activeMode === 'trivia') {
+      const q = liveTrivia?.activeQuestion;
+      const revealed = liveTrivia?.phase === 'revealed';
+      return (
+        <View style={s.splitRow}>
+          <View style={[s.rosterPanel, { borderColor: accentColor }]}>
+            <View style={s.panelHead}>
+              <Trophy size={22} color={accentColor} />
+              <Text style={[s.panelTitle, { color: accentColor }]}>LIVE TRIVIA</Text>
+            </View>
+            {q ? (
+              <View style={{ gap: 10 }}>
+                <Text style={s.heroTitle}>{q.prompt}</Text>
+                {(q.options || []).map((opt: string, idx: number) => {
+                  const isCorrect = revealed && idx === q.correctIndex;
+                  return (
+                    <View key={idx} style={[s.tallyRow, isCorrect && { borderColor: '#10B981', borderWidth: 2 }]}>
+                      <Text style={s.tallyName}>{String.fromCharCode(65 + idx)}. {opt}</Text>
+                    </View>
+                  );
+                })}
+              </View>
+            ) : (
+              <Text style={s.subText}>Next Trivia question starting on phones shortly!</Text>
+            )}
+          </View>
+          {cfg.show_leaderboard ? renderLeaderboardPanel() : null}
+        </View>
+      );
+    }
+
+    if (activeMode === 'word_games') {
+      const prompt = liveWord?.subMode === 'WORD_ANAGRAM_BLITZ'
+        ? liveWord?.anagramPrompt?.scrambled
+        : liveWord?.vowelPrompt?.masked;
+      return (
+        <View style={s.splitRow}>
+          <View style={[s.rosterPanel, { borderColor: accentColor }]}>
+            <View style={s.panelHead}>
+              <Type size={22} color={accentColor} />
+              <Text style={[s.panelTitle, { color: accentColor }]}>WORD GAMES</Text>
+            </View>
+            <Text style={s.codeBig}>{prompt || 'LOBBY'}</Text>
+            <Text style={s.subText}>Race to unscramble from your phone!</Text>
+          </View>
+          {cfg.show_leaderboard ? renderLeaderboardPanel() : null}
+        </View>
+      );
+    }
+
+    if (activeMode === 'party') {
+      const cp = liveParty || tvState.party.catchphrase;
+      const tele = tvState.party.telestrations;
+      return (
+        <View style={s.splitRow}>
+          <View style={[s.rosterPanel, { borderColor: accentColor }]}>
+            <View style={s.panelHead}>
+              <Flame size={22} color={accentColor} />
+              <Text style={[s.panelTitle, { color: accentColor }]}>PARTY MODE</Text>
+            </View>
+            {cp ? (
+              <View style={{ gap: 10 }}>
+                <Text style={s.heroTitle}>
+                  Team A {cp.teamAScore ?? cp.team_a_score ?? 0} — Team B {cp.teamBScore ?? cp.team_b_score ?? 0}
+                </Text>
+                <Text style={s.subText}>First to {cp.pointsToWin ?? cp.points_to_win ?? 7} wins!</Text>
+              </View>
+            ) : tele ? (
+              <Text style={s.heroTitle}>Telestrations • {tele.status.toUpperCase()}</Text>
+            ) : (
+              <Text style={s.subText}>Waiting for Host to start Catchphrase or Telestrations.</Text>
+            )}
+          </View>
+          {cfg.show_leaderboard ? renderLeaderboardPanel() : null}
+        </View>
+      );
+    }
+
+    // Default: Social Mixer
+    return (
+      <View style={s.splitRow}>
+        <View style={[s.rosterPanel, { borderColor: accentColor }]}>
+          <View style={s.panelHead}>
+            <Zap size={22} color={accentColor} />
+            <Text style={[s.panelTitle, { color: accentColor }]}>SOCIAL MIXER • {tvState.social.total_taps} TAPS</Text>
+          </View>
+          <Text style={s.heroTitle}>
+            {tvState.social.active_block?.title || 'Mingle & Connect via QR or Tap Code'}
+          </Text>
+          <View style={s.guestGrid}>
+            {tvState.attendees.map((g) => (
+              <View key={g.user_id} style={s.guestChip}>
+                <Text style={s.guestChipText}>{g.display_name}</Text>
+              </View>
+            ))}
+          </View>
+        </View>
+        {cfg.show_leaderboard ? renderLeaderboardPanel() : null}
+      </View>
+    );
+  };
 
   return (
     <SafeAreaView style={s.screen}>
-      {/* Paparazzi Full-Screen Freeze Takeover */}
       {freezeAlert ? (
         <View style={s.freezeBanner}>
-          <Camera size={48} color="#14111D" />
+          <Camera size={44} color="#14111D" />
           <Text style={s.freezeTitle}>BREAKING NEWS: PAPARAZZI FREEZE!</Text>
           <Text style={s.freezeSub}>{freezeAlert} snapped a candid photo — FREEZE!</Text>
         </View>
       ) : null}
 
-      {/* Top TV Header */}
-      <View style={s.topBar}>
-        <View style={{ flex: 1 }}>
-          <Text style={s.brandTag}>LUDIVIC • {tvState.event_title.toUpperCase()}</Text>
-          <Text style={s.packTitle}>
-            {tvState.pack_title || 'Murder Mystery Night'}
-          </Text>
+      <View style={[s.topBar, { borderColor: accentColor }]}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 }}>
+          {cfg.logo_url ? (
+            <Image source={{ uri: cfg.logo_url }} style={s.hostLogo} resizeMode="contain" />
+          ) : null}
+          <View style={{ flex: 1 }}>
+            <Text style={[s.brandTag, { color: accentColor }]}>
+              LUDIVIC • CODE {ev.invite_code} • {activeMode.replace('_', ' ').toUpperCase()}
+            </Text>
+            <Text style={s.packTitle} numberOfLines={1}>{headline}</Text>
+          </View>
         </View>
 
         <View style={s.topRight}>
-          {(phase === 'act1_mingle' || phase === 'act2_investigation') ? (
+          {activeMode === 'murder_mystery' &&
+          mysterySess &&
+          (mysterySess.phase === 'act1_mingle' || mysterySess.phase === 'act2_investigation') ? (
             <View style={s.clockBox}>
-              <Clock size={22} color={NoirColors.gold} />
-              <Text style={s.clockText}>
-                {formatMysteryClock(remainingSec)}
-                {sess?.paused_remaining_sec !== null ? ' PAUSED' : ''}
-              </Text>
+              <Clock size={20} color={NoirColors.gold} />
+              <Text style={s.clockText}>{formatMysteryClock(remainingSec)}</Text>
             </View>
           ) : null}
-          <View style={[s.phaseBadge, { backgroundColor: phaseMeta.accent }]}>
-            <Text style={s.phaseBadgeText}>{phaseMeta.label.toUpperCase()}</Text>
-          </View>
+          {activeMode === 'murder_mystery' && mysterySess ? (
+            <View style={[s.phaseBadge, { backgroundColor: MYSTERY_PHASE_META[mysterySess.phase].accent }]}>
+              <Text style={s.phaseBadgeText}>{MYSTERY_PHASE_META[mysterySess.phase].label.toUpperCase()}</Text>
+            </View>
+          ) : null}
         </View>
       </View>
 
-      <ScrollView contentContainerStyle={s.main}>
-        {/* LOBBY */}
-        {phase === 'lobby' ? (
-          <View style={s.splitRow}>
-            <View style={s.qrPanel}>
-              <Text style={s.panelTitle}>JOIN THE MYSTERY</Text>
-              <QrCodeSvg value={getEventInviteQrValue(tvState.invite_code)} size={240} quietZone={16} />
-              <Text style={s.codeBig}>{tvState.invite_code}</Text>
-              <Text style={s.subText}>Scan with your camera or enter code in Ludivic</Text>
-            </View>
-            <View style={s.rosterPanel}>
-              <View style={s.panelHead}>
-                <Users size={22} color={NoirColors.gold} />
-                <Text style={s.panelTitle}>
-                  CHECKED-IN GUESTS ({tvState.lobby_guests.length})
-                </Text>
-              </View>
-              <View style={s.guestGrid}>
-                {tvState.lobby_guests.map((g) => (
-                  <View key={g.user_id} style={s.guestChip}>
-                    <Text style={s.guestChipText}>{g.display_name}</Text>
-                  </View>
-                ))}
-              </View>
-            </View>
-          </View>
-        ) : null}
+      <ScrollView contentContainerStyle={s.main}>{renderMainBody()}</ScrollView>
 
-        {/* ACT 1 MINGLE */}
-        {phase === 'act1_mingle' ? (
-          <View style={s.act1Box}>
-            <Sparkles size={40} color={NoirColors.gold} />
-            <Text style={s.heroTitle}>
-              WELCOME TO {(tvState.pack_title || 'THE VELVET LOUNGE').toUpperCase()}
-            </Text>
-            <Text style={s.subText}>
-              Celebrating the launch of {tvState.victim_name || 'Julian Vane'}’s newest masterpiece.
-              Mingle, use your phone Dossier, and complete your 3 Social Objectives!
-            </Text>
-            {progress ? (
-              <View style={s.progressBox}>
-                <Text style={s.progressText}>
-                  ROOM OBJECTIVES COMPLETED: {progress.objectives_completed} / {progress.objectives_total}
-                </Text>
-              </View>
-            ) : null}
-          </View>
-        ) : null}
-
-        {/* MURDER REVEAL */}
-        {phase === 'murder_reveal' ? (
-          <View style={s.murderBox}>
-            <Skull size={72} color="#FFFFFF" />
-            <Text style={s.murderTag}>BREAKING NEWS</Text>
-            <Text style={s.murderHeadline}>
-              {(tvState.victim_name || 'JULIAN VANE').toUpperCase()} IS DEAD!
-            </Text>
-            <Text style={s.murderSub}>
-              {tvState.victim_cause_of_death || 'Foul play confirmed at the Velvet Lounge.'}
-            </Text>
-          </View>
-        ) : null}
-
-        {/* ACT 2 INVESTIGATION */}
-        {phase === 'act2_investigation' ? (
-          <View style={s.splitRow}>
-            <View style={s.rosterPanel}>
-              <Text style={s.panelTitle}>SUSPECT MUGSHOT BOARD ({roster.length})</Text>
-              <View style={s.suspectGrid}>
-                {roster.map((m) => (
-                  <View key={m.user_id} style={s.suspectCard}>
-                    <Text style={s.suspectChar}>{m.character_name}</Text>
-                    <Text style={s.suspectPlayer}>{m.display_name}</Text>
-                    <Text style={s.suspectMeta}>{m.archetype}</Text>
-                    <View style={s.badgeLine}>
-                      {m.character_name.toLowerCase().includes('rex') ? (
-                        <View style={s.tinyBadge}>
-                          <Shield size={11} color={m.is_off_duty ? NoirColors.emerald : Colors.text.muted} />
-                          <Text style={s.tinyBadgeText}>
-                            {m.is_off_duty ? 'OFF DUTY' : 'ON DUTY'}
-                          </Text>
-                        </View>
-                      ) : null}
-                      {m.lipstick_marks > 0 ? (
-                        <View style={[s.tinyBadge, { backgroundColor: NoirColors.crimsonGlow }]}>
-                          <Text style={s.tinyBadgeText}>💋 {m.lipstick_marks}/3</Text>
-                        </View>
-                      ) : null}
-                    </View>
-                  </View>
-                ))}
-              </View>
-            </View>
-
-            <View style={s.evidencePanel}>
-              <View style={s.panelHead}>
-                <FileText size={20} color={NoirColors.gold} />
-                <Text style={s.panelTitle}>FORENSIC EVIDENCE BOARD</Text>
-              </View>
-
-              {publicClues.length === 0 && publicFeed.length === 0 ? (
-                <Text style={s.subText}>
-                  Public forensic clues, Morgan’s Will, and breaking room alerts will appear here.
-                </Text>
-              ) : (
-                <View style={{ gap: 10 }}>
-                  {publicClues.map((c) => (
-                    <View key={c.id} style={s.clueRow}>
-                      <Text style={s.clueBadge}>CLUE #{c.clue_number}</Text>
-                      <Text style={s.clueBody}>{c.clue_text}</Text>
-                    </View>
-                  ))}
-                  {publicFeed.map((f) => (
-                    <View key={f.id} style={s.feedRow}>
-                      <Text style={s.feedBody}>
-                        {f.payload?.summary_text || f.power_code}
-                      </Text>
-                    </View>
-                  ))}
-                </View>
-              )}
-            </View>
-          </View>
-        ) : null}
-
-        {/* VOTING */}
-        {phase === 'voting' ? (
-          <View style={s.votingBox}>
-            <Gavel size={56} color={NoirColors.gold} />
-            <Text style={s.heroTitle}>POLICE HAVE ARRIVED — SUBMIT YOUR BALLOT</Text>
-            <Text style={s.subText}>
-              Open your phone’s Official Police Report tab to accuse the killer and select the motive.
-            </Text>
-            {progress ? (
-              <View style={s.progressBox}>
-                <Text style={s.progressText}>
-                  BALLOTS SUBMITTED: {progress.ballots_submitted} / {progress.total_voters}
-                </Text>
-              </View>
-            ) : null}
-          </View>
-        ) : null}
-
-        {/* SOLUTION REVEAL & COMPLETED */}
-        {(phase === 'solution_reveal' || phase === 'completed') && results ? (
-          <View style={{ gap: 20 }}>
-            <View style={s.revealRow}>
-              <View style={s.evidencePanel}>
-                <Text style={s.panelTitle}>BEAT 1 • ACCUSATION TALLY</Text>
-                {results.accused_tally.map((t) => (
-                  <View key={t.character_id} style={s.tallyRow}>
-                    <Text style={s.tallyName}>{t.character_name}</Text>
-                    <Text style={s.tallyVotes}>{t.votes} votes</Text>
-                  </View>
-                ))}
-              </View>
-
-              {revealStep >= 2 ? (
-                <View style={s.killerRevealBox}>
-                  <Skull size={42} color="#FFFFFF" />
-                  <Text style={s.murderTag}>THE TRUE KILLER</Text>
-                  <Text style={s.murderHeadline}>{results.killer_character_name}</Text>
-                  <Text style={s.killerActor}>Played by {results.killer_display_name}</Text>
-                  <Text style={s.motiveTv}>{results.true_motive_label}</Text>
-                </View>
-              ) : null}
-            </View>
-
-            {revealStep >= 4 ? (
-              <View style={s.podiumBox}>
-                <View style={s.panelHead}>
-                  <Crown size={24} color={NoirColors.gold} />
-                  <Text style={s.panelTitle}>AWARDS PODIUM</Text>
-                </View>
-                <View style={s.podiumGrid}>
-                  <View style={s.podiumCard}>
-                    <Award size={22} color={NoirColors.emerald} />
-                    <Text style={s.podiumLabel}>SUPER SLEUTH</Text>
-                    <Text style={s.podiumVal}>
-                      {results.super_sleuths.length > 0
-                        ? results.super_sleuths.map((w) => w.display_name).join(', ')
-                        : 'None'}
-                    </Text>
-                  </View>
-                  <View style={s.podiumCard}>
-                    <Award size={22} color={NoirColors.gold} />
-                    <Text style={s.podiumLabel}>BEST ACTOR</Text>
-                    <Text style={s.podiumVal}>
-                      {results.best_actor_winners.length > 0
-                        ? results.best_actor_winners.map((w) => w.display_name).join(', ')
-                        : 'No votes'}
-                    </Text>
-                  </View>
-                  <View style={s.podiumCard}>
-                    <Award size={22} color={Colors.text.copper} />
-                    <Text style={s.podiumLabel}>BEST DRESSED</Text>
-                    <Text style={s.podiumVal}>
-                      {results.best_dressed_winners.length > 0
-                        ? results.best_dressed_winners.map((w) => w.display_name).join(', ')
-                        : 'No votes'}
-                    </Text>
-                  </View>
-                </View>
-              </View>
-            ) : null}
-          </View>
-        ) : null}
-      </ScrollView>
+      {cfg.show_ticker && (cfg.ticker_text || cfg.social_links.length > 0) ? (
+        <View style={s.tickerBar}>
+          <Text style={s.tickerText} numberOfLines={1}>
+            {[
+              cfg.ticker_text,
+              ...(cfg.show_socials ? cfg.social_links.map((l) => `${l.platform}: ${l.label}`) : []),
+            ]
+              .filter(Boolean)
+              .join('   •   ')}
+          </Text>
+        </View>
+      ) : null}
     </SafeAreaView>
   );
 }
@@ -400,14 +685,9 @@ const s = StyleSheet.create({
     gap: 12,
   },
   loadingText: { color: Colors.text.secondary, fontSize: 18, fontWeight: '700' },
-  freezeBanner: {
-    backgroundColor: NoirColors.gold,
-    padding: 20,
-    alignItems: 'center',
-    gap: 6,
-  },
-  freezeTitle: { color: '#14111D', fontSize: 28, fontWeight: '900' },
-  freezeSub: { color: '#14111D', fontSize: 18, fontWeight: '800' },
+  freezeBanner: { backgroundColor: NoirColors.gold, padding: 18, alignItems: 'center', gap: 6 },
+  freezeTitle: { color: '#14111D', fontSize: 26, fontWeight: '900' },
+  freezeSub: { color: '#14111D', fontSize: 16, fontWeight: '800' },
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -415,13 +695,13 @@ const s = StyleSheet.create({
     paddingHorizontal: Spacing.xl,
     paddingVertical: Spacing.md,
     backgroundColor: NoirColors.velvet,
-    borderBottomWidth: 1,
-    borderColor: NoirColors.velvetBorder,
+    borderBottomWidth: 2,
     gap: 16,
   },
-  brandTag: { color: NoirColors.gold, fontSize: 13, fontWeight: '900', letterSpacing: 1.5 },
-  packTitle: { color: '#FFFFFF', fontSize: 28, fontWeight: '900', marginTop: 2 },
-  topRight: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  hostLogo: { width: 46, height: 46, borderRadius: 10 },
+  brandTag: { fontSize: 13, fontWeight: '900', letterSpacing: 1.4 },
+  packTitle: { color: '#FFFFFF', fontSize: 26, fontWeight: '900', marginTop: 2 },
+  topRight: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   clockBox: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -433,13 +713,22 @@ const s = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 8,
   },
-  clockText: { color: NoirColors.gold, fontSize: 24, fontWeight: '900' },
-  phaseBadge: { paddingHorizontal: 14, paddingVertical: 10, borderRadius: BorderRadius.md },
-  phaseBadgeText: { color: '#FFFFFF', fontSize: 14, fontWeight: '900', letterSpacing: 0.8 },
+  clockText: { color: NoirColors.gold, fontSize: 22, fontWeight: '900' },
+  phaseBadge: { paddingHorizontal: 14, paddingVertical: 9, borderRadius: BorderRadius.md },
+  phaseBadgeText: { color: '#FFFFFF', fontSize: 13, fontWeight: '900', letterSpacing: 0.8 },
   main: { padding: Spacing.xl, gap: 20 },
   splitRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 20 },
+  panel: {
+    minWidth: 320,
+    flex: 1,
+    backgroundColor: NoirColors.velvetCard,
+    borderWidth: 1.5,
+    borderRadius: BorderRadius.lg,
+    padding: Spacing.xl,
+    gap: 12,
+  },
   qrPanel: {
-    minWidth: 300,
+    minWidth: 290,
     flex: 1,
     backgroundColor: NoirColors.velvetCard,
     borderColor: NoirColors.gold,
@@ -447,7 +736,7 @@ const s = StyleSheet.create({
     borderRadius: BorderRadius.lg,
     padding: Spacing.xl,
     alignItems: 'center',
-    gap: 14,
+    gap: 12,
   },
   rosterPanel: {
     minWidth: 340,
@@ -471,62 +760,75 @@ const s = StyleSheet.create({
   },
   panelHead: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   panelTitle: { color: NoirColors.gold, fontSize: 18, fontWeight: '900', letterSpacing: 1 },
-  codeBig: { color: '#FFFFFF', fontSize: 36, fontWeight: '900', letterSpacing: 4 },
+  codeBig: { color: '#FFFFFF', fontSize: 34, fontWeight: '900', letterSpacing: 4 },
   subText: { color: Colors.text.secondary, fontSize: 16, lineHeight: 24, textAlign: 'center' },
+  heroPhoto: { width: '100%', height: 280, borderRadius: BorderRadius.md },
+  leaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: Colors.background.inputBg,
+    borderRadius: BorderRadius.sm,
+    padding: 10,
+  },
+  leaderRank: { color: NoirColors.gold, fontSize: 16, fontWeight: '900', width: 32 },
+  leaderName: { color: '#FFFFFF', fontSize: 16, fontWeight: '800' },
+  leaderMeta: { color: Colors.text.muted, fontSize: 11 },
+  leaderPts: { color: NoirColors.gold, fontSize: 16, fontWeight: '900' },
   guestGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   guestChip: {
     backgroundColor: Colors.background.inputBg,
     borderColor: Colors.accent.copper,
     borderWidth: 1,
     borderRadius: BorderRadius.full,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
   },
-  guestChipText: { color: '#FFFFFF', fontSize: 16, fontWeight: '800' },
+  guestChipText: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
   act1Box: {
     backgroundColor: NoirColors.velvetCard,
     borderColor: NoirColors.gold,
     borderWidth: 1.5,
     borderRadius: BorderRadius.lg,
-    padding: 40,
+    padding: 36,
     alignItems: 'center',
-    gap: 16,
+    gap: 14,
   },
-  heroTitle: { color: '#FFFFFF', fontSize: 32, fontWeight: '900', textAlign: 'center' },
+  heroTitle: { color: '#FFFFFF', fontSize: 28, fontWeight: '900', textAlign: 'center' },
   progressBox: {
     backgroundColor: NoirColors.goldSoft,
     borderColor: NoirColors.gold,
     borderWidth: 1,
     borderRadius: BorderRadius.md,
-    paddingHorizontal: 24,
-    paddingVertical: 14,
+    paddingHorizontal: 20,
+    paddingVertical: 12,
   },
-  progressText: { color: NoirColors.gold, fontSize: 20, fontWeight: '900' },
+  progressText: { color: NoirColors.gold, fontSize: 18, fontWeight: '900' },
   murderBox: {
     backgroundColor: NoirColors.crimsonDeep,
     borderColor: NoirColors.crimson,
     borderWidth: 3,
     borderRadius: BorderRadius.lg,
-    padding: 48,
+    padding: 40,
     alignItems: 'center',
-    gap: 14,
+    gap: 12,
   },
   murderTag: { color: '#FFD6DE', fontSize: 18, fontWeight: '900', letterSpacing: 2 },
-  murderHeadline: { color: '#FFFFFF', fontSize: 44, fontWeight: '900', textAlign: 'center' },
-  murderSub: { color: '#FEE2E2', fontSize: 20, textAlign: 'center', maxWidth: 760, lineHeight: 28 },
+  murderHeadline: { color: '#FFFFFF', fontSize: 40, fontWeight: '900', textAlign: 'center' },
+  murderSub: { color: '#FEE2E2', fontSize: 19, textAlign: 'center', maxWidth: 740, lineHeight: 27 },
   suspectGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
   suspectCard: {
-    minWidth: 190,
+    minWidth: 185,
     flex: 1,
     backgroundColor: Colors.background.inputBg,
     borderColor: Colors.border.steelGray,
     borderWidth: 1,
     borderRadius: BorderRadius.md,
-    padding: 14,
+    padding: 12,
     gap: 4,
   },
-  suspectChar: { color: '#FFFFFF', fontSize: 17, fontWeight: '900' },
-  suspectPlayer: { color: NoirColors.gold, fontSize: 14, fontWeight: '700' },
+  suspectChar: { color: '#FFFFFF', fontSize: 16, fontWeight: '900' },
+  suspectPlayer: { color: NoirColors.gold, fontSize: 13, fontWeight: '700' },
   suspectMeta: { color: Colors.text.muted, fontSize: 12 },
   badgeLine: { flexDirection: 'row', gap: 6, marginTop: 4, flexWrap: 'wrap' },
   tinyBadge: {
@@ -562,7 +864,7 @@ const s = StyleSheet.create({
     borderColor: NoirColors.crimson,
     borderWidth: 2,
     borderRadius: BorderRadius.lg,
-    padding: 44,
+    padding: 40,
     alignItems: 'center',
     gap: 16,
   },
@@ -599,14 +901,22 @@ const s = StyleSheet.create({
   },
   podiumGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 14 },
   podiumCard: {
-    minWidth: 220,
+    minWidth: 200,
     flex: 1,
     backgroundColor: Colors.background.inputBg,
     borderRadius: BorderRadius.md,
-    padding: 16,
+    padding: 14,
     alignItems: 'center',
     gap: 6,
   },
   podiumLabel: { color: Colors.text.muted, fontSize: 12, fontWeight: '900', letterSpacing: 1 },
-  podiumVal: { color: '#FFFFFF', fontSize: 18, fontWeight: '900', textAlign: 'center' },
+  podiumVal: { color: '#FFFFFF', fontSize: 17, fontWeight: '900', textAlign: 'center' },
+  tickerBar: {
+    backgroundColor: NoirColors.velvet,
+    borderTopWidth: 1,
+    borderColor: NoirColors.velvetBorder,
+    paddingVertical: 10,
+    paddingHorizontal: Spacing.xl,
+  },
+  tickerText: { color: NoirColors.gold, fontSize: 14, fontWeight: '800', textAlign: 'center' },
 });

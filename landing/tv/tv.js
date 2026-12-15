@@ -2,7 +2,17 @@ const SUPABASE_URL = 'https://fpyaipqcesbycyanflsq.supabase.co';
 const SUPABASE_ANON_KEY =
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZweWFpcHFjZXNieWN5YW5mbHNxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ3MDUxNDAsImV4cCI6MjExMDI4MTE0MH0.yK4GcpBWzkiM7lk3qSZFJplzRcrI-lJ_iA9xeN01CRk';
 
-const PHASE_LABELS = {
+const RECENT_STORAGE_KEY = 'ludivic_recent_tv_codes';
+const MODE_LABELS = {
+  social: 'SOCIAL MIXER',
+  trivia: 'LIVE TRIVIA',
+  word_games: 'WORD GAMES',
+  party: 'PARTY MODE',
+  photos: 'PHOTO WALL',
+  murder_mystery: 'MURDER MYSTERY',
+};
+
+const MYSTERY_PHASES = {
   lobby: 'LOBBY • CHECK-IN OPEN',
   act1_mingle: 'ACT 1 • SOCIAL MINGLE',
   murder_reveal: 'BREAKING • MURDER REVEALED',
@@ -11,8 +21,6 @@ const PHASE_LABELS = {
   solution_reveal: 'SOLUTION REVEAL',
   completed: 'CASE ARCHIVED',
 };
-
-const RECENT_STORAGE_KEY = 'ludivic_recent_tv_codes';
 
 const entryView = document.getElementById('entry-view');
 const tvView = document.getElementById('tv-view');
@@ -23,14 +31,22 @@ const entryError = document.getElementById('entry-error');
 const recentWrap = document.getElementById('recent-rooms-wrap');
 const recentRooms = document.getElementById('recent-rooms');
 
+const tvHostLogo = document.getElementById('tv-host-logo');
 const tvEventTag = document.getElementById('tv-event-tag');
-const tvPackTitle = document.getElementById('tv-pack-title');
+const tvHeadline = document.getElementById('tv-headline');
 const tvClockBox = document.getElementById('tv-clock-box');
 const tvClockValue = document.getElementById('tv-clock-value');
 const tvClockStatus = document.getElementById('tv-clock-status');
 const tvPhaseBadge = document.getElementById('tv-phase-badge');
 const tvConnDot = document.getElementById('tv-conn-dot');
 const tvStage = document.getElementById('tv-stage');
+const tvCornerQr = document.getElementById('tv-corner-qr');
+const tvCornerQrImg = document.getElementById('tv-corner-qr-img');
+const tvCornerCode = document.getElementById('tv-corner-code');
+const tvSocialFooter = document.getElementById('tv-social-footer');
+const tvTickerBar = document.getElementById('tv-ticker-bar');
+const tvTickerText = document.getElementById('tv-ticker-text');
+
 const btnSound = document.getElementById('btn-sound');
 const btnFullscreen = document.getElementById('btn-fullscreen');
 const btnSwitchRoom = document.getElementById('btn-switch-room');
@@ -41,24 +57,42 @@ const freezeOverlaySub = document.getElementById('freeze-overlay-sub');
 
 let currentCode = '';
 let tvState = null;
-let lastPhase = null;
+let liveTrivia = null;
+let liveWord = null;
+let liveParty = null;
+let lastMysteryPhase = null;
+let slideIndex = 0;
+
 let pollTimer = null;
 let clockTimer = null;
+let slideTimer = null;
 let freezeTimeout = null;
 let murderTimeout = null;
 let supabaseClient = null;
-let realtimeChannel = null;
-let subscribedSessionId = null;
+let activeChannels = [];
+let subscribedEventId = null;
+let subscribedMysteryId = null;
 let qrModulePromise = null;
 let soundEnabled = false;
 let audioCtx = null;
 let wakeLock = null;
+let lastQrCodeRendered = '';
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
   if (text !== undefined && text !== null) node.textContent = String(text);
   return node;
+}
+
+function isSafeHttpUrl(url) {
+  return typeof url === 'string' && /^https?:\/\//i.test(url.trim());
+}
+
+function isSafePhotoSrc(src) {
+  if (typeof src !== 'string') return false;
+  const trimmed = src.trim();
+  return /^https?:\/\//i.test(trimmed) || /^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(trimmed);
 }
 
 function normalizeCode(raw) {
@@ -94,7 +128,7 @@ function saveRecentCode(code) {
     const next = [code, ...loadRecentCodes().filter((c) => c !== code)].slice(0, 4);
     localStorage.setItem(RECENT_STORAGE_KEY, JSON.stringify(next));
   } catch {
-    // ignore storage errors on locked browsers
+    // ignore storage lock
   }
 }
 
@@ -150,8 +184,7 @@ function playNoirSting() {
   if (!ctx) return;
   try {
     const now = ctx.currentTime;
-    const notes = [73.42, 110, 146.83, 174.61, 207.65];
-    notes.forEach((freq) => {
+    [73.42, 110, 146.83, 174.61, 207.65].forEach((freq) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'sawtooth';
@@ -165,7 +198,7 @@ function playNoirSting() {
       osc.stop(now + 1.45);
     });
   } catch {
-    // ignore audio failures
+    // ignore
   }
 }
 
@@ -188,7 +221,7 @@ function playCameraFlashSound() {
       osc.stop(now + offset + 0.07);
     });
   } catch {
-    // ignore audio failures
+    // ignore
   }
 }
 
@@ -198,7 +231,7 @@ async function acquireWakeLock() {
       wakeLock = await navigator.wakeLock.request('screen');
     }
   } catch {
-    // Wake Lock optional
+    // optional
   }
 }
 
@@ -242,8 +275,8 @@ async function ensureSupabaseClient() {
   }
 }
 
-async function fetchTvState(code) {
-  const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/get_mystery_tv_state`, {
+async function fetchEventTvState(code) {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/get_event_tv_state`, {
     method: 'POST',
     headers: {
       apikey: SUPABASE_ANON_KEY,
@@ -252,415 +285,838 @@ async function fetchTvState(code) {
     },
     body: JSON.stringify({ p_invite_code: code }),
   });
-  if (!res.ok) {
-    throw new Error(`HTTP ${res.status}`);
-  }
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return await res.json();
 }
 
-function updateClockDisplay() {
-  const sess = tvState?.session;
-  const phase = sess?.phase || 'lobby';
-  if (!sess || (phase !== 'act1_mingle' && phase !== 'act2_investigation')) {
-    tvClockBox.hidden = true;
-    return;
-  }
-  tvClockBox.hidden = false;
-  if (sess.paused_remaining_sec !== null && sess.paused_remaining_sec !== undefined) {
-    tvClockValue.textContent = formatClock(sess.paused_remaining_sec);
-    tvClockStatus.textContent = 'PAUSED';
-    return;
-  }
-  const rem = sess.phase_ends_at
-    ? Math.max(0, Math.floor((new Date(sess.phase_ends_at).getTime() - Date.now()) / 1000))
-    : 0;
-  tvClockValue.textContent = formatClock(rem);
-  tvClockStatus.textContent = 'LIVE';
+function getTvConfig() {
+  const raw = tvState?.event?.tv_config || {};
+  return {
+    screen_mode: raw.screen_mode || 'auto',
+    theme_preset: raw.theme_preset || 'electric',
+    font_style: raw.font_style || 'modern',
+    logo_url: isSafeHttpUrl(raw.logo_url) ? raw.logo_url : null,
+    headline: raw.headline || '',
+    subtitle: raw.subtitle || '',
+    ticker_text: raw.ticker_text || '',
+    sponsor_photos: Array.isArray(raw.sponsor_photos)
+      ? raw.sponsor_photos.filter((p) => isSafeHttpUrl(p?.url))
+      : [],
+    social_links: Array.isArray(raw.social_links)
+      ? raw.social_links.filter((l) => l && l.label)
+      : [],
+    show_join_qr: raw.show_join_qr !== false,
+    show_leaderboard: raw.show_leaderboard !== false,
+    show_ticker: raw.show_ticker !== false,
+    show_socials: raw.show_socials !== false,
+  };
 }
 
-function buildLobbyView(data) {
-  const grid = el('div', 'stage-split stage-split-lobby');
-
-  const qrPanel = el('section', 'tv-panel qr-card');
-  qrPanel.appendChild(el('h2', 'panel-heading', 'Scan or Enter Code'));
-  const qrFrame = el('div', 'qr-frame');
-  const qrImg = el('img');
-  qrImg.alt = `QR Invite for room ${data.invite_code}`;
-  qrImg.width = 220;
-  qrImg.height = 220;
-  qrFrame.appendChild(qrImg);
-  qrPanel.appendChild(qrFrame);
-  qrPanel.appendChild(el('p', 'big-code', data.invite_code));
-  qrPanel.appendChild(
-    el('p', 'subtle-copy', 'Open Ludivic on your phone and scan or enter this room code.')
-  );
-
+function renderQrIntoImg(imgEl, text, width) {
   void getQrLib().then((mod) => {
     const QRCode = mod?.default || mod;
     if (!QRCode?.toDataURL) return;
-    QRCode.toDataURL(`ludivic://invite/${data.invite_code}`, {
-      width: 220,
+    QRCode.toDataURL(text, {
+      width,
       margin: 1,
       color: { dark: '#0A0A10', light: '#FFFFFF' },
     })
       .then((url) => {
-        qrImg.src = url;
+        imgEl.src = url;
       })
       .catch(() => {});
   });
-
-  const rosterPanel = el('section', 'tv-panel');
-  const guests = data.lobby_guests || [];
-  rosterPanel.appendChild(el('h2', 'panel-heading', `Checked-In Guests (${guests.length})`));
-
-  if (guests.length === 0) {
-    rosterPanel.appendChild(
-      el('p', 'subtle-copy', 'Waiting for guests to check in from their phones...')
-    );
-  } else {
-    const chips = el('div', 'guest-chips');
-    for (const g of guests) {
-      chips.appendChild(el('span', 'guest-chip', g.display_name || 'Guest'));
-    }
-    rosterPanel.appendChild(chips);
-  }
-
-  rosterPanel.appendChild(
-    el(
-      'p',
-      'subtle-copy',
-      data.session
-        ? 'Roles are being prepared. Watch your phone for your secret Dossier!'
-        : 'Host is configuring the Murder Mystery pack on their phone.'
-    )
-  );
-
-  grid.appendChild(qrPanel);
-  grid.appendChild(rosterPanel);
-  return grid;
 }
 
-function buildCastPanel(roster) {
-  const panel = el('section', 'tv-panel');
-  panel.appendChild(el('h2', 'panel-heading', `Suspect Cast Board (${roster.length})`));
+function applyBrandingChrome() {
+  if (!tvState?.event) return;
+  const ev = tvState.event;
+  const cfg = getTvConfig();
 
-  const grid = el('div', 'cast-grid');
-  for (const m of roster) {
-    const card = el('article', 'cast-card');
-    card.appendChild(el('h3', 'cast-char', m.character_name || 'VIP Guest'));
-    card.appendChild(el('p', 'cast-player', m.display_name || 'Player'));
-    card.appendChild(el('p', 'cast-meta', m.archetype || 'VIP Detective'));
+  document.body.setAttribute('data-theme', cfg.theme_preset);
+  document.body.setAttribute('data-font', cfg.font_style);
 
-    const badges = el('div', 'badge-row');
-    if (m.prop_name) {
-      badges.appendChild(el('span', 'mini-badge', m.prop_name));
-    }
-    if (m.lipstick_marks > 0) {
-      badges.appendChild(
-        el(
-          'span',
-          'mini-badge crimson',
-          m.disqualified_from_innocent
-            ? `${m.lipstick_marks}/3 MARKS • DQ`
-            : `${m.lipstick_marks}/3 MARKS`
-        )
-      );
-    }
-    if (m.is_off_duty) {
-      badges.appendChild(el('span', 'mini-badge emerald', 'OFF DUTY / MASK OFF'));
-    }
-    if (badges.childNodes.length) card.appendChild(badges);
-    grid.appendChild(card);
+  tvHostLogo.src = cfg.logo_url || '/ludivic-logo.png';
+  tvEventTag.textContent = `${ev.venue_name ? ev.venue_name.toUpperCase() + ' • ' : ''}CODE ${ev.invite_code}`;
+  tvHeadline.textContent = cfg.headline || ev.title || 'Ludivic Event';
+
+  const mode = ev.active_mode || 'social';
+  if (cfg.screen_mode !== 'auto') {
+    tvPhaseBadge.textContent = cfg.screen_mode.toUpperCase();
+  } else if (mode === 'murder_mystery' && tvState.murder_mystery?.session) {
+    const p = tvState.murder_mystery.session.phase;
+    tvPhaseBadge.textContent = MYSTERY_PHASES[p] || p.toUpperCase();
+  } else {
+    tvPhaseBadge.textContent = MODE_LABELS[mode] || 'LIVE';
   }
-  panel.appendChild(grid);
+
+  // Persistent corner QR
+  const hideCorner =
+    cfg.screen_mode === 'welcome' ||
+    (cfg.screen_mode === 'auto' && mode === 'murder_mystery' && tvState.murder_mystery?.session?.phase === 'lobby');
+
+  if (cfg.show_join_qr && !hideCorner) {
+    tvCornerQr.hidden = false;
+    tvCornerCode.textContent = ev.invite_code;
+    if (lastQrCodeRendered !== ev.invite_code) {
+      lastQrCodeRendered = ev.invite_code;
+      renderQrIntoImg(tvCornerQrImg, `ludivic://invite/${ev.invite_code}`, 132);
+    }
+  } else {
+    tvCornerQr.hidden = true;
+  }
+
+  // Social Links Footer
+  tvSocialFooter.replaceChildren();
+  if (cfg.show_socials && cfg.social_links.length > 0) {
+    tvSocialFooter.hidden = false;
+    for (const s of cfg.social_links) {
+      const tag = isSafeHttpUrl(s.url) ? 'a' : 'span';
+      const item = el(tag, 'social-pill');
+      if (tag === 'a') {
+        item.href = s.url;
+        item.target = '_blank';
+        item.rel = 'noopener noreferrer';
+      }
+      item.appendChild(el('span', 'social-plat', s.platform || 'SOCIAL'));
+      item.appendChild(el('span', null, s.label));
+      tvSocialFooter.appendChild(item);
+    }
+  } else {
+    tvSocialFooter.hidden = true;
+  }
+
+  // Scrolling Ticker Bar
+  if (cfg.show_ticker && cfg.ticker_text) {
+    tvTickerBar.hidden = false;
+    tvTickerText.textContent = cfg.ticker_text;
+  } else {
+    tvTickerBar.hidden = true;
+    tvTickerText.textContent = '';
+  }
+}
+
+function updateClockDisplay() {
+  const ev = tvState?.event;
+  if (!ev) {
+    tvClockBox.hidden = true;
+    return;
+  }
+
+  const mode = ev.active_mode || 'social';
+
+  // 1. Live Trivia countdown
+  if (mode === 'trivia' && liveTrivia?.phase === 'question' && liveTrivia?.questionEndsAt) {
+    tvClockBox.hidden = false;
+    const rem = Math.max(0, Math.ceil((liveTrivia.questionEndsAt - Date.now()) / 1000));
+    tvClockValue.textContent = formatClock(rem);
+    tvClockStatus.textContent = 'TRIVIA';
+    return;
+  }
+
+  // 2. Live Word Games countdown
+  if (mode === 'word_games' && liveWord?.phase === 'playing' && liveWord?.roundEndsAt) {
+    tvClockBox.hidden = false;
+    const rem = Math.max(0, Math.ceil((liveWord.roundEndsAt - Date.now()) / 1000));
+    tvClockValue.textContent = formatClock(rem);
+    tvClockStatus.textContent = 'WORDS';
+    return;
+  }
+
+  // 3. Murder Mystery countdown
+  const sess = tvState?.murder_mystery?.session;
+  const phase = sess?.phase || 'lobby';
+  if (mode === 'murder_mystery' && sess && (phase === 'act1_mingle' || phase === 'act2_investigation')) {
+    tvClockBox.hidden = false;
+    if (sess.paused_remaining_sec !== null && sess.paused_remaining_sec !== undefined) {
+      tvClockValue.textContent = formatClock(sess.paused_remaining_sec);
+      tvClockStatus.textContent = 'PAUSED';
+    } else {
+      const rem = sess.phase_ends_at
+        ? Math.max(0, Math.floor((new Date(sess.phase_ends_at).getTime() - Date.now()) / 1000))
+        : 0;
+      tvClockValue.textContent = formatClock(rem);
+      tvClockStatus.textContent = 'LIVE';
+    }
+    return;
+  }
+
+  tvClockBox.hidden = true;
+}
+
+function buildLeaderboardPanel(limit) {
+  const panel = el('section', 'tv-panel accent-border');
+  panel.appendChild(el('h2', 'panel-heading', 'Event Leaderboard'));
+
+  const board = (tvState?.leaderboard || []).slice(0, limit || 12);
+  if (!board.length) {
+    panel.appendChild(
+      el('p', 'subtle-copy', 'Points update automatically as guests play Trivia, tap QR/PINs, and share photos.')
+    );
+    return panel;
+  }
+
+  const list = el('div', 'leader-list');
+  board.forEach((row, idx) => {
+    const item = el('article', idx === 0 ? 'leader-row top-1' : 'leader-row');
+    item.appendChild(el('span', 'leader-rank', `#${idx + 1}`));
+    const info = el('div', 'leader-info');
+    info.appendChild(el('p', 'leader-name', row.display_name || 'Guest'));
+    info.appendChild(
+      el(
+        'p',
+        'leader-breakdown',
+        `Trivia ${row.trivia_points || 0} • Taps ${row.taps_count || 0} • Photos ${row.photos_count || 0} • Awards ${row.awards_count || 0}`
+      )
+    );
+    item.appendChild(info);
+    item.appendChild(el('span', 'leader-pts', `${row.total_points || 0} pts`));
+    list.appendChild(item);
+  });
+  panel.appendChild(list);
   return panel;
 }
 
-function buildEvidencePanel(data) {
-  const panel = el('section', 'tv-panel');
-  panel.appendChild(el('h2', 'panel-heading', 'Forensic Evidence & Room Feed'));
+function getAllCombinedPhotos() {
+  const cfg = getTvConfig();
+  const guestPhotos = (tvState?.photos || [])
+    .filter((p) => isSafePhotoSrc(p.image_data_url))
+    .map((p) => ({
+      url: p.image_data_url,
+      caption: p.story_caption || p.slot_prompt || 'Guest Photo',
+      by: p.display_name || 'Guest',
+    }));
+  const sponsorPhotos = cfg.sponsor_photos.map((sp) => ({
+    url: sp.url,
+    caption: sp.caption || cfg.headline || tvState?.event?.title || 'Event Spotlight',
+    by: 'Host Spotlight',
+  }));
+  return [...guestPhotos, ...sponsorPhotos];
+}
 
-  const progress = data.progress;
-  if (progress) {
-    panel.appendChild(
-      el(
-        'div',
-        'progress-banner',
-        `Objectives Completed: ${progress.objectives_completed} / ${progress.objectives_total}`
-      )
-    );
-  }
+function buildPhotoWallPanel(titleText) {
+  const panel = el('section', 'tv-panel accent-border');
+  panel.appendChild(el('h2', 'panel-heading', titleText || 'Live Photo Wall'));
 
-  const clues = data.public_clues || [];
-  const feed = data.public_feed || [];
-
-  if (clues.length === 0 && feed.length === 0) {
+  const all = getAllCombinedPhotos();
+  if (!all.length) {
     panel.appendChild(
       el(
         'p',
         'subtle-copy',
-        'Public clues unlocked by characters, room dispatches, and power flashes will appear live here.'
+        'Upload sponsor photos in TV Studio or approve guest Photo Story submissions to display them here!'
       )
     );
     return panel;
   }
 
-  const list = el('div', 'evidence-list');
-  for (const c of clues) {
-    const item = el('article', 'clue-item');
-    item.appendChild(el('span', 'clue-tag', `PUBLIC CLUE #${c.clue_number}`));
-    item.appendChild(el('p', null, c.clue_text));
-    list.appendChild(item);
-  }
-  for (const f of feed) {
-    const text = f.payload?.summary_text || f.power_code || 'Room Event';
-    list.appendChild(el('article', 'feed-item', text));
-  }
-  panel.appendChild(list);
+  const current = all[slideIndex % all.length];
+  const wrap = el('div', 'spotlight-photo-wrap');
+  const img = el('img', 'spotlight-photo');
+  img.src = current.url;
+  img.alt = current.caption;
+  wrap.appendChild(img);
+  wrap.appendChild(el('p', 'photo-caption', current.caption));
+  wrap.appendChild(el('p', 'cast-meta', `Shared by ${current.by} • ${(slideIndex % all.length) + 1} of ${all.length}`));
+  panel.appendChild(wrap);
   return panel;
 }
 
-function buildRevealView(data) {
-  const wrap = el('div', 'tv-stage');
-  wrap.style.padding = '0';
-  const results = data.session?.results_summary;
-  if (!results) {
-    wrap.appendChild(el('p', 'subtle-copy', 'Tallying final official ballots...'));
-    return wrap;
-  }
+function buildWelcomeView() {
+  const ev = tvState.event;
+  const cfg = getTvConfig();
+  const split = el('div', 'stage-split stage-split-lobby');
 
-  const phase = data.session?.phase;
-  const step = phase === 'completed' ? 4 : Math.max(1, data.session?.reveal_step || 1);
+  const qrPanel = el('section', 'tv-panel qr-card accent-border');
+  qrPanel.appendChild(el('h2', 'panel-heading', 'Join the Event'));
+  const qrFrame = el('div', 'qr-frame');
+  const qrImg = el('img');
+  qrImg.alt = `QR Invite for room ${ev.invite_code}`;
+  qrImg.width = 210;
+  qrImg.height = 210;
+  qrFrame.appendChild(qrImg);
+  qrPanel.appendChild(qrFrame);
+  renderQrIntoImg(qrImg, `ludivic://invite/${ev.invite_code}`, 210);
+  qrPanel.appendChild(el('p', 'big-code', ev.invite_code));
+  qrPanel.appendChild(
+    el('p', 'subtle-copy', cfg.subtitle || `${(tvState.attendees || []).length} guests checked in`)
+  );
 
-  const topGrid = el('div', 'stage-split');
+  const rightNode =
+    cfg.sponsor_photos.length > 0 || (tvState.photos || []).length > 0
+      ? buildPhotoWallPanel('Host & Sponsor Spotlight')
+      : buildLeaderboardPanel(8);
 
-  const tallyPanel = el('section', 'tv-panel');
-  tallyPanel.appendChild(el('h2', 'panel-heading', 'Beat 1 • Police Accusation Tally'));
-  if (results.most_suspicious) {
-    tallyPanel.appendChild(
-      el(
-        'div',
-        'progress-banner',
-        `Most Suspected: ${results.most_suspicious.character_name} (${results.most_suspicious.votes} votes)`
-      )
-    );
-  }
-  const tallies = results.accused_tally || [];
-  if (tallies.length === 0) {
-    tallyPanel.appendChild(el('p', 'subtle-copy', 'No ballots cast yet.'));
-  } else {
-    for (const t of tallies) {
-      const row = el('div', 'tally-row');
-      row.appendChild(el('span', null, t.character_name));
-      row.appendChild(el('span', 'tally-votes', `${t.votes} votes`));
-      tallyPanel.appendChild(row);
-    }
-  }
-  topGrid.appendChild(tallyPanel);
-
-  if (step >= 2) {
-    const killerPanel = el('section', 'tv-panel killer-card');
-    killerPanel.appendChild(el('h2', 'panel-heading', 'Beat 2 • The True Killer'));
-    killerPanel.appendChild(el('p', 'killer-name', results.killer_character_name || 'Unknown'));
-    killerPanel.appendChild(
-      el('p', 'cast-player', `Played by ${results.killer_display_name || 'Guest'}`)
-    );
-    killerPanel.appendChild(
-      el('p', 'subtle-copy', `Motive: ${results.true_motive_label || ''}`)
-    );
-    if (results.reveal_script) {
-      killerPanel.appendChild(el('p', 'subtle-copy', results.reveal_script));
-    }
-    topGrid.appendChild(killerPanel);
-  } else {
-    const waitingPanel = el('section', 'tv-panel');
-    waitingPanel.appendChild(el('h2', 'panel-heading', 'Waiting on Host'));
-    waitingPanel.appendChild(
-      el('p', 'subtle-copy', 'Stand by as the Host prepares Beat 2: Unmasking the Killer...')
-    );
-    topGrid.appendChild(waitingPanel);
-  }
-
-  wrap.appendChild(topGrid);
-
-  if (step >= 4) {
-    const podiumPanel = el('section', 'tv-panel');
-    podiumPanel.appendChild(el('h2', 'panel-heading', 'Beat 4 • Awards Podium'));
-    const pGrid = el('div', 'podium-grid');
-
-    const sleuthCard = el('article', 'podium-card');
-    sleuthCard.appendChild(el('span', 'podium-label', 'SUPER SLEUTHS'));
-    const sleuths = (results.super_sleuths || []).map((w) => w.display_name).join(', ') || 'None';
-    sleuthCard.appendChild(el('p', 'podium-value', sleuths));
-    pGrid.appendChild(sleuthCard);
-
-    const actorCard = el('article', 'podium-card');
-    actorCard.appendChild(el('span', 'podium-label', 'BEST ACTOR'));
-    const actors =
-      (results.best_actor_winners || []).map((w) => w.display_name).join(', ') || 'No votes';
-    actorCard.appendChild(el('p', 'podium-value', actors));
-    pGrid.appendChild(actorCard);
-
-    const dressedCard = el('article', 'podium-card');
-    dressedCard.appendChild(el('span', 'podium-label', 'BEST DRESSED'));
-    const dressed =
-      (results.best_dressed_winners || []).map((w) => w.display_name).join(', ') || 'No votes';
-    dressedCard.appendChild(el('p', 'podium-value', dressed));
-    pGrid.appendChild(dressedCard);
-
-    podiumPanel.appendChild(pGrid);
-    wrap.appendChild(podiumPanel);
-  }
-
-  return wrap;
+  split.appendChild(qrPanel);
+  split.appendChild(rightNode);
+  return [split];
 }
 
-function renderTvState() {
-  if (!tvState) return;
-  const sess = tvState.session;
-  const phase = sess?.phase || 'lobby';
+function buildSocialView() {
+  const cfg = getTvConfig();
+  const social = tvState.social || {};
+  const split = el('div', cfg.show_leaderboard ? 'stage-split' : 'stage-split');
 
-  tvEventTag.textContent = `${tvState.event_title || 'LUDIVIC'} • CODE ${tvState.invite_code}`;
-  tvPackTitle.textContent = tvState.pack_title || 'Murder Mystery Night';
-  tvPhaseBadge.textContent = PHASE_LABELS[phase] || phase.toUpperCase();
-  updateClockDisplay();
+  const mainPanel = el('section', 'tv-panel accent-border');
+  mainPanel.appendChild(el('h2', 'panel-heading', `Social Mixer • ${social.total_taps || 0} Total Taps`));
+  mainPanel.appendChild(
+    el(
+      'h3',
+      'spotlight-title',
+      social.active_block?.title || cfg.subtitle || 'Mingle, Tap & Connect Across the Room'
+    )
+  );
 
-  if (lastPhase && lastPhase !== 'murder_reveal' && phase === 'murder_reveal') {
-    showMurderOverlay(tvState.victim_name);
+  const attendees = tvState.attendees || [];
+  if (attendees.length > 0) {
+    const chips = el('div', 'guest-chips');
+    for (const a of attendees) {
+      chips.appendChild(el('span', 'guest-chip', a.display_name || 'Guest'));
+    }
+    mainPanel.appendChild(chips);
+  } else {
+    mainPanel.appendChild(el('p', 'subtle-copy', 'Scan the QR code to check in and join!'));
   }
-  lastPhase = phase;
 
+  if (cfg.sponsor_photos.length > 0) {
+    split.appendChild(mainPanel);
+    split.appendChild(buildPhotoWallPanel('Event Spotlight'));
+    return [split, ...(cfg.show_leaderboard ? [buildLeaderboardPanel(10)] : [])];
+  }
+
+  split.appendChild(mainPanel);
+  if (cfg.show_leaderboard) split.appendChild(buildLeaderboardPanel(10));
+  return [split];
+}
+
+function buildTriviaView() {
+  const cfg = getTvConfig();
+  const q = liveTrivia?.activeQuestion;
+  const revealed = liveTrivia?.phase === 'revealed';
+  const split = el('div', 'stage-split');
+
+  const qPanel = el('section', 'tv-panel accent-border');
+  qPanel.appendChild(
+    el(
+      'h2',
+      'panel-heading',
+      liveTrivia ? `Live Trivia • Round ${liveTrivia.roundNumber || 1}` : 'Live Trivia'
+    )
+  );
+
+  if (q) {
+    qPanel.appendChild(el('p', 'trivia-question', q.prompt));
+    const opts = el('div', 'options-grid');
+    (q.options || []).forEach((opt, idx) => {
+      const isCorrect = revealed && idx === q.correctIndex;
+      opts.appendChild(
+        el(
+          'div',
+          isCorrect ? 'option-card correct' : 'option-card',
+          `${String.fromCharCode(65 + idx)}. ${opt}`
+        )
+      );
+    });
+    qPanel.appendChild(opts);
+  } else {
+    qPanel.appendChild(el('h3', 'spotlight-title', 'Trivia Night Is Live'));
+    qPanel.appendChild(
+      el('p', 'subtle-copy', 'Teams & solo players answer from their phones when the Host launches a question.')
+    );
+  }
+
+  // Team vs Solo Standings
+  const rightCol = el('div', 'evidence-list');
+  const teams = liveTrivia?.teams || tvState.trivia?.teams || [];
+  if (teams.length > 0) {
+    const teamPanel = el('section', 'tv-panel accent-border');
+    teamPanel.appendChild(el('h2', 'panel-heading', 'Team Standings'));
+    const sorted = [...teams].sort((a, b) => (b.score || 0) - (a.score || 0));
+    for (const t of sorted.slice(0, 8)) {
+      const row = el('div', 'tally-row');
+      row.appendChild(el('span', null, t.name || 'Team'));
+      row.appendChild(el('span', 'tally-votes', `${t.score || 0} pts`));
+      teamPanel.appendChild(row);
+    }
+    rightCol.appendChild(teamPanel);
+  }
+  if (cfg.show_leaderboard) rightCol.appendChild(buildLeaderboardPanel(8));
+
+  split.appendChild(qPanel);
+  split.appendChild(rightCol);
+  return [split];
+}
+
+function buildWordGamesView() {
+  const cfg = getTvConfig();
+  const split = el('div', 'stage-split');
+  const panel = el('section', 'tv-panel accent-border');
+
+  const subMode = liveWord?.subMode || 'WORD_ANAGRAM_BLITZ';
+  const phase = liveWord?.phase || 'lobby';
+  panel.appendChild(
+    el('h2', 'panel-heading', subMode === 'WORD_ANAGRAM_BLITZ' ? 'Word Game • Anagram Blitz' : 'Word Game • Missing Vowels')
+  );
+
+  const promptText =
+    subMode === 'WORD_ANAGRAM_BLITZ'
+      ? liveWord?.anagramPrompt?.scrambled
+      : liveWord?.vowelPrompt?.masked;
+  const category =
+    subMode === 'WORD_ANAGRAM_BLITZ'
+      ? liveWord?.anagramPrompt?.category
+      : liveWord?.vowelPrompt?.category;
+
+  if (phase === 'playing' && promptText) {
+    if (category) panel.appendChild(el('span', 'progress-banner', `CATEGORY: ${category}`));
+    const tiles = el('div', 'word-tiles');
+    for (const ch of String(promptText).split('')) {
+      tiles.appendChild(el('span', 'word-tile', ch === ' ' ? '·' : ch));
+    }
+    panel.appendChild(tiles);
+  } else if (phase === 'revealed' && liveWord) {
+    const answer =
+      subMode === 'WORD_ANAGRAM_BLITZ'
+        ? liveWord?.anagramPrompt?.word
+        : liveWord?.vowelPrompt?.answer;
+    panel.appendChild(el('span', 'progress-banner', 'ROUND ANSWER'));
+    panel.appendChild(el('p', 'big-code', answer || 'REVEALED'));
+  } else {
+    panel.appendChild(el('h3', 'spotlight-title', 'Word Games Ready'));
+    panel.appendChild(el('p', 'subtle-copy', 'Watch this screen for scrambled letters and race to solve on your phone!'));
+  }
+
+  split.appendChild(panel);
+  if (cfg.show_leaderboard) split.appendChild(buildLeaderboardPanel(10));
+  return [split];
+}
+
+function buildTelestrationsSvg(strokes) {
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(svgNS, 'svg');
+  svg.setAttribute('viewBox', '0 0 100 100');
+  svg.setAttribute('class', 'tele-svg');
+
+  if (!Array.isArray(strokes)) return svg;
+  for (const stroke of strokes) {
+    const pts = stroke?.points;
+    if (!Array.isArray(pts) || pts.length === 0) continue;
+    let d = `M ${(pts[0].x * 100).toFixed(2)} ${(pts[0].y * 100).toFixed(2)}`;
+    for (let i = 1; i < pts.length; i++) {
+      d += ` L ${(pts[i].x * 100).toFixed(2)} ${(pts[i].y * 100).toFixed(2)}`;
+    }
+    if (pts.length === 1) d += ` l 0.1 0.1`;
+
+    const path = document.createElementNS(svgNS, 'path');
+    path.setAttribute('d', d);
+    path.setAttribute('fill', 'none');
+    path.setAttribute('stroke', typeof stroke.color === 'string' ? stroke.color : '#000000');
+    path.setAttribute('stroke-width', String(Math.max(0.8, (stroke.width || 6) * 0.25)));
+    path.setAttribute('stroke-linecap', 'round');
+    path.setAttribute('stroke-linejoin', 'round');
+    svg.appendChild(path);
+  }
+  return svg;
+}
+
+function buildPartyModeView() {
+  const cfg = getTvConfig();
+  const cp = liveParty || tvState.party?.catchphrase;
+  const tele = tvState.party?.telestrations;
+  const nodes = [];
+
+  if (cp && (cp.status !== 'lobby' || !tele)) {
+    const board = el('section', 'tv-panel accent-border');
+    board.appendChild(
+      el('h2', 'panel-heading', `Party Catchphrase • First to ${cp.pointsToWin ?? cp.points_to_win ?? 7}`)
+    );
+    const versus = el('div', 'score-versus');
+    const teamA = el('div', 'team-score-box a');
+    teamA.appendChild(el('p', 'panel-heading', 'TEAM A'));
+    teamA.appendChild(el('p', 'team-score-val', String(cp.teamAScore ?? cp.team_a_score ?? 0)));
+    const vs = el('p', 'big-code', 'VS');
+    const teamB = el('div', 'team-score-box b');
+    teamB.appendChild(el('p', 'panel-heading', 'TEAM B'));
+    teamB.appendChild(el('p', 'team-score-val', String(cp.teamBScore ?? cp.team_b_score ?? 0)));
+    versus.appendChild(teamA);
+    versus.appendChild(vs);
+    versus.appendChild(teamB);
+    board.appendChild(versus);
+
+    const holder = cp.active_holder_name || cp.activeHolderName;
+    board.appendChild(
+      el(
+        'p',
+        'subtle-copy',
+        holder ? `Hot Device Holder: ${holder}` : `Round ${cp.roundNumber ?? cp.round_number ?? 1} • Secret words stay phone-only!`
+      )
+    );
+    nodes.push(board);
+  }
+
+  if (tele) {
+    const tPanel = el('section', 'tv-panel accent-border');
+    tPanel.appendChild(el('h2', 'panel-heading', `Telestrations Sketch • ${String(tele.status || 'lobby').toUpperCase()}`));
+
+    if (tele.reveal_chain) {
+      tPanel.appendChild(
+        el('div', 'progress-banner', `ORIGINAL SEED PROMPT: "${tele.reveal_chain.seed_prompt}"`)
+      );
+      const grid = el('div', 'tele-steps');
+      for (const entry of tele.reveal_chain.entries || []) {
+        const card = el('article', 'tele-card');
+        card.appendChild(
+          el('span', 'clue-tag', `STEP ${entry.step_number + 1} • ${entry.author_name}`)
+        );
+        if (entry.entry_type === 'draw' && entry.drawing_data) {
+          card.appendChild(buildTelestrationsSvg(entry.drawing_data));
+        } else {
+          card.appendChild(el('p', 'cast-char', `"${entry.guess_text || 'No guess'}"`));
+        }
+        grid.appendChild(card);
+      }
+      tPanel.appendChild(grid);
+    } else {
+      tPanel.appendChild(
+        el(
+          'p',
+          'subtle-copy',
+          `Step ${(tele.current_step || 0) + 1} of ${tele.total_steps || 1} (${String(tele.step_type || 'draw').toUpperCase()}) in progress on phones!`
+        )
+      );
+    }
+    nodes.push(tPanel);
+  }
+
+  if (nodes.length === 0) {
+    const empty = el('section', 'tv-panel accent-border');
+    empty.appendChild(el('h2', 'panel-heading', 'Party Mode'));
+    empty.appendChild(el('h3', 'spotlight-title', 'Ready for Catchphrase or Telestrations'));
+    nodes.push(empty);
+  }
+
+  if (cfg.show_leaderboard) nodes.push(buildLeaderboardPanel(8));
+  return nodes;
+}
+
+function buildMysteryViews(mm) {
+  const sess = mm?.session;
+  const phase = sess?.phase || 'lobby';
+  const ev = tvState.event;
   const nodes = [];
 
   if (phase === 'lobby') {
-    nodes.push(buildLobbyView(tvState));
-  } else if (phase === 'act1_mingle') {
+    const grid = el('div', 'stage-split stage-split-lobby');
+    const qrPanel = el('section', 'tv-panel qr-card accent-border');
+    qrPanel.appendChild(el('h2', 'panel-heading', 'Join the Mystery'));
+    const qrFrame = el('div', 'qr-frame');
+    const qrImg = el('img');
+    qrImg.alt = `QR Invite for room ${ev.invite_code}`;
+    qrImg.width = 210;
+    qrImg.height = 210;
+    qrFrame.appendChild(qrImg);
+    qrPanel.appendChild(qrFrame);
+    renderQrIntoImg(qrImg, `ludivic://invite/${ev.invite_code}`, 210);
+    qrPanel.appendChild(el('p', 'big-code', ev.invite_code));
+
+    const rosterPanel = el('section', 'tv-panel');
+    const guests = mm.lobby_guests || [];
+    rosterPanel.appendChild(el('h2', 'panel-heading', `Checked-In Guests (${guests.length})`));
+    const chips = el('div', 'guest-chips');
+    for (const g of guests) chips.appendChild(el('span', 'guest-chip', g.display_name || 'Guest'));
+    rosterPanel.appendChild(chips);
+    grid.appendChild(qrPanel);
+    grid.appendChild(rosterPanel);
+    nodes.push(grid);
+    return nodes;
+  }
+
+  if (phase === 'act1_mingle') {
     const hero = el('section', 'hero-spotlight');
     hero.appendChild(el('span', 'eyebrow', 'ACT 1 IN PROGRESS'));
-    hero.appendChild(
-      el('h2', 'spotlight-title', `Welcome to ${tvState.pack_title || 'Tonight’s Mystery'}`)
-    );
+    hero.appendChild(el('h2', 'spotlight-title', `Welcome to ${mm.pack_title || 'Mystery Night'}`));
     hero.appendChild(
       el(
         'p',
         'subtle-copy',
-        `Toast with ${tvState.victim_name || 'our guest of honor'}, stay in character, and finish your 3 phone Objectives before midnight strikes.`
+        `Toast with ${mm.victim_name || 'our guest of honor'}, stay in character, and complete your 3 Social Objectives.`
       )
     );
-    if (tvState.progress) {
+    if (mm.progress) {
       hero.appendChild(
         el(
           'div',
           'progress-banner',
-          `Room Objectives Completed: ${tvState.progress.objectives_completed} / ${tvState.progress.objectives_total}`
+          `Objectives Completed: ${mm.progress.objectives_completed} / ${mm.progress.objectives_total}`
         )
       );
     }
     nodes.push(hero);
-    const split = el('div', 'stage-split');
-    split.appendChild(buildCastPanel(tvState.cast_roster || []));
-    split.appendChild(buildEvidencePanel(tvState));
-    nodes.push(split);
   } else if (phase === 'murder_reveal') {
     const murder = el('section', 'hero-spotlight murder');
     murder.appendChild(el('span', 'eyebrow', 'CRIME SCENE DISCOVERY'));
-    murder.appendChild(
-      el('h2', 'spotlight-title', `${(tvState.victim_name || 'THE VICTIM').toUpperCase()} IS DEAD!`)
-    );
-    murder.appendChild(
-      el('p', 'subtle-copy', tvState.victim_cause_of_death || 'Foul play confirmed.')
-    );
+    murder.appendChild(el('h2', 'spotlight-title', `${(mm.victim_name || 'VICTIM').toUpperCase()} IS DEAD!`));
+    murder.appendChild(el('p', 'subtle-copy', mm.victim_cause_of_death || 'Foul play confirmed.'));
     nodes.push(murder);
   } else if (phase === 'act2_investigation') {
-    if (tvState.victim_cause_of_death) {
+    if (mm.victim_cause_of_death) {
       const strip = el('div', 'victim-strip');
-      const strong = el('strong', null, `VICTIM: ${tvState.victim_name}`);
-      const cause = el('span', 'subtle-copy', tvState.victim_cause_of_death);
-      strip.appendChild(strong);
-      strip.appendChild(cause);
+      strip.appendChild(el('strong', null, `VICTIM: ${mm.victim_name}`));
+      strip.appendChild(el('span', 'subtle-copy', mm.victim_cause_of_death));
       nodes.push(strip);
     }
     const split = el('div', 'stage-split');
-    split.appendChild(buildCastPanel(tvState.cast_roster || []));
-    split.appendChild(buildEvidencePanel(tvState));
+    const castPanel = el('section', 'tv-panel');
+    const roster = mm.cast_roster || [];
+    castPanel.appendChild(el('h2', 'panel-heading', `Suspect Cast Board (${roster.length})`));
+    const grid = el('div', 'cast-grid');
+    for (const m of roster) {
+      const card = el('article', 'cast-card');
+      card.appendChild(el('h3', 'cast-char', m.character_name || 'VIP Guest'));
+      card.appendChild(el('p', 'cast-player', m.display_name || 'Player'));
+      card.appendChild(el('p', 'cast-meta', m.archetype || 'VIP Detective'));
+      const badges = el('div', 'badge-row');
+      if (m.prop_name) badges.appendChild(el('span', 'mini-badge', m.prop_name));
+      if (m.lipstick_marks > 0) {
+        badges.appendChild(
+          el('span', 'mini-badge crimson', m.disqualified_from_innocent ? `${m.lipstick_marks}/3 DQ` : `${m.lipstick_marks}/3 MARKS`)
+        );
+      }
+      if (m.is_off_duty) badges.appendChild(el('span', 'mini-badge emerald', 'OFF DUTY'));
+      if (badges.childNodes.length) card.appendChild(badges);
+      grid.appendChild(card);
+    }
+    castPanel.appendChild(grid);
+
+    const evPanel = el('section', 'tv-panel');
+    evPanel.appendChild(el('h2', 'panel-heading', 'Forensic Evidence & Room Feed'));
+    const list = el('div', 'evidence-list');
+    for (const c of mm.public_clues || []) {
+      const item = el('article', 'clue-item');
+      item.appendChild(el('span', 'clue-tag', `PUBLIC CLUE #${c.clue_number}`));
+      item.appendChild(el('p', null, c.clue_text));
+      list.appendChild(item);
+    }
+    for (const f of mm.public_feed || []) {
+      list.appendChild(el('article', 'feed-item', f.payload?.summary_text || f.power_code));
+    }
+    evPanel.appendChild(list);
+
+    split.appendChild(castPanel);
+    split.appendChild(evPanel);
     nodes.push(split);
   } else if (phase === 'voting') {
     const vote = el('section', 'hero-spotlight');
     vote.appendChild(el('span', 'eyebrow', 'BALLOT BOX OPEN'));
-    vote.appendChild(
-      el('h2', 'spotlight-title', 'Police Have Arrived — Cast Your Vote')
-    );
-    vote.appendChild(
-      el(
-        'p',
-        'subtle-copy',
-        'Open your Ludivic phone to accuse the Killer, pick their Motive, and vote Best Actor & Best Dressed.'
-      )
-    );
-    if (tvState.progress) {
+    vote.appendChild(el('h2', 'spotlight-title', 'Police Have Arrived — Cast Your Vote'));
+    if (mm.progress) {
       vote.appendChild(
         el(
           'div',
           'progress-banner',
-          `Ballots Submitted: ${tvState.progress.ballots_submitted} / ${tvState.progress.total_voters}`
+          `Ballots Submitted: ${mm.progress.ballots_submitted} / ${mm.progress.total_voters}`
         )
       );
     }
     nodes.push(vote);
+  } else if (sess?.results_summary) {
+    const results = sess.results_summary;
+    const step = phase === 'completed' ? 4 : Math.max(1, sess.reveal_step || 1);
+    const split = el('div', 'stage-split');
+    const tally = el('section', 'tv-panel');
+    tally.appendChild(el('h2', 'panel-heading', 'Beat 1 • Accusation Tally'));
+    for (const t of results.accused_tally || []) {
+      const row = el('div', 'tally-row');
+      row.appendChild(el('span', null, t.character_name));
+      row.appendChild(el('span', 'tally-votes', `${t.votes} votes`));
+      tally.appendChild(row);
+    }
+    split.appendChild(tally);
+    if (step >= 2) {
+      const killer = el('section', 'tv-panel killer-card');
+      killer.appendChild(el('h2', 'panel-heading', 'Beat 2 • The True Killer'));
+      killer.appendChild(el('p', 'killer-name', results.killer_character_name || 'Unknown'));
+      killer.appendChild(el('p', 'cast-player', `Played by ${results.killer_display_name || 'Guest'}`));
+      killer.appendChild(el('p', 'subtle-copy', results.true_motive_label || ''));
+      split.appendChild(killer);
+    }
+    nodes.push(split);
+    if (step >= 4) {
+      const podium = el('section', 'tv-panel');
+      podium.appendChild(el('h2', 'panel-heading', 'Beat 4 • Awards Podium'));
+      const pGrid = el('div', 'podium-grid');
+      [
+        ['SUPER SLEUTHS', (results.super_sleuths || []).map((w) => w.display_name).join(', ') || 'None'],
+        ['BEST ACTOR', (results.best_actor_winners || []).map((w) => w.display_name).join(', ') || 'No votes'],
+        ['BEST DRESSED', (results.best_dressed_winners || []).map((w) => w.display_name).join(', ') || 'No votes'],
+      ].forEach(([lbl, val]) => {
+        const card = el('article', 'podium-card');
+        card.appendChild(el('span', 'podium-label', lbl));
+        card.appendChild(el('p', 'podium-value', val));
+        pGrid.appendChild(card);
+      });
+      podium.appendChild(pGrid);
+      nodes.push(podium);
+    }
+  }
+  return nodes;
+}
+
+function renderTvState() {
+  if (!tvState?.event) return;
+  applyBrandingChrome();
+  updateClockDisplay();
+
+  const mmPhase = tvState.murder_mystery?.session?.phase || 'lobby';
+  if (lastMysteryPhase && lastMysteryPhase !== 'murder_reveal' && mmPhase === 'murder_reveal') {
+    showMurderOverlay(tvState.murder_mystery?.victim_name);
+  }
+  lastMysteryPhase = mmPhase;
+
+  const cfg = getTvConfig();
+  const mode = tvState.event.active_mode || 'social';
+
+  let nodes = [];
+  if (cfg.screen_mode === 'welcome') {
+    nodes = buildWelcomeView();
+  } else if (cfg.screen_mode === 'leaderboard') {
+    nodes = [buildLeaderboardPanel(15)];
+  } else if (cfg.screen_mode === 'photos' || mode === 'photos') {
+    const split = el('div', cfg.show_leaderboard ? 'stage-split' : 'stage-split');
+    split.appendChild(buildPhotoWallPanel('Live Event Photo Wall'));
+    if (cfg.show_leaderboard) split.appendChild(buildLeaderboardPanel(10));
+    nodes = [split];
+  } else if (mode === 'murder_mystery') {
+    nodes = buildMysteryViews(tvState.murder_mystery);
+  } else if (mode === 'trivia') {
+    nodes = buildTriviaView();
+  } else if (mode === 'word_games') {
+    nodes = buildWordGamesView();
+  } else if (mode === 'party') {
+    nodes = buildPartyModeView();
   } else {
-    nodes.push(buildRevealView(tvState));
+    nodes = buildSocialView();
   }
 
   tvStage.replaceChildren(...nodes);
 }
 
-async function syncRealtimeSubscription() {
-  const sid = tvState?.session?.id || null;
-  if (!sid || sid === subscribedSessionId) return;
+async function clearRealtimeChannels() {
+  if (!supabaseClient || !activeChannels.length) {
+    activeChannels = [];
+    return;
+  }
+  for (const ch of activeChannels) {
+    try {
+      await supabaseClient.removeChannel(ch);
+    } catch {
+      // ignore
+    }
+  }
+  activeChannels = [];
+  subscribedEventId = null;
+  subscribedMysteryId = null;
+}
+
+async function syncRealtimeSubscriptions() {
+  const eventId = tvState?.event?.id || null;
+  const mysteryId = tvState?.murder_mystery?.session?.id || null;
+  if (!eventId) return;
+  if (eventId === subscribedEventId && mysteryId === subscribedMysteryId) return;
 
   const client = await ensureSupabaseClient();
   if (!client) return;
 
-  if (realtimeChannel) {
-    void client.removeChannel(realtimeChannel);
-    realtimeChannel = null;
+  if (eventId !== subscribedEventId) {
+    await clearRealtimeChannels();
+    subscribedEventId = eventId;
+
+    const studioCh = client
+      .channel(`tv_studio:${eventId}`)
+      .on('broadcast', { event: 'tv_config_updated' }, () => void refreshState())
+      .on('broadcast', { event: 'mode_changed' }, () => void refreshState())
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          tvConnDot.textContent = 'LIVE SYNC';
+          tvConnDot.classList.remove('offline');
+        }
+      });
+
+    const triviaCh = client
+      .channel(`trivia:${eventId}`)
+      .on('broadcast', { event: 'trivia_state' }, ({ payload }) => {
+        liveTrivia = payload;
+        renderTvState();
+      })
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          void triviaCh.send({ type: 'broadcast', event: 'trivia_request_sync', payload: {} });
+        }
+      });
+
+    const wordCh = client
+      .channel(`word_game:${eventId}`)
+      .on('broadcast', { event: 'word_game_state' }, ({ payload }) => {
+        liveWord = payload;
+        renderTvState();
+      })
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          void wordCh.send({ type: 'broadcast', event: 'word_game_request_sync', payload: {} });
+        }
+      });
+
+    const partyCh = client
+      .channel(`party_mode:${eventId}`)
+      .on('broadcast', { event: 'party_state' }, ({ payload }) => {
+        liveParty = payload;
+        renderTvState();
+      })
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          void partyCh.send({ type: 'broadcast', event: 'party_request_sync', payload: {} });
+        }
+      });
+
+    const photoCh = client
+      .channel(`photos:${eventId}`)
+      .on('broadcast', { event: 'photo_refresh' }, () => void refreshState())
+      .on('broadcast', { event: 'photo_config' }, () => void refreshState())
+      .subscribe();
+
+    activeChannels.push(studioCh, triviaCh, wordCh, partyCh, photoCh);
   }
 
-  subscribedSessionId = sid;
-  realtimeChannel = client
-    .channel(`room:${sid}`, { config: { broadcast: { self: false } } })
-    .on('broadcast', { event: 'MURDER_TRIGGERED' }, () => {
-      showMurderOverlay(tvState?.victim_name);
-      void refreshState();
-    })
-    .on('broadcast', { event: 'BREAKING_NEWS_FREEZE' }, ({ payload }) => {
-      showFreezeOverlay(payload?.actor_name);
-      void refreshState();
-    })
-    .on('broadcast', { event: 'THE_WILL_OPENED' }, () => void refreshState())
-    .on('broadcast', { event: 'BALLOT_PROGRESS' }, () => void refreshState())
-    .subscribe((status) => {
-      if (status === 'SUBSCRIBED') {
-        tvConnDot.textContent = 'LIVE SYNC';
-        tvConnDot.classList.remove('offline');
-      } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-        tvConnDot.textContent = 'POLLING';
-        tvConnDot.classList.add('offline');
-      }
-    });
+  if (mysteryId && mysteryId !== subscribedMysteryId) {
+    subscribedMysteryId = mysteryId;
+    const mmCh = client
+      .channel(`room:${mysteryId}`, { config: { broadcast: { self: false } } })
+      .on('broadcast', { event: 'MURDER_TRIGGERED' }, () => {
+        showMurderOverlay(tvState?.murder_mystery?.victim_name);
+        void refreshState();
+      })
+      .on('broadcast', { event: 'BREAKING_NEWS_FREEZE' }, ({ payload }) => {
+        showFreezeOverlay(payload?.actor_name);
+        void refreshState();
+      })
+      .on('broadcast', { event: 'THE_WILL_OPENED' }, () => void refreshState())
+      .on('broadcast', { event: 'BALLOT_PROGRESS' }, () => void refreshState())
+      .subscribe();
+    activeChannels.push(mmCh);
+  }
 }
 
 async function refreshState() {
   if (!currentCode) return;
   try {
-    const data = await fetchTvState(currentCode);
-    if (data) {
+    const data = await fetchEventTvState(currentCode);
+    if (data?.event) {
       tvState = data;
       renderTvState();
-      void syncRealtimeSubscription();
+      void syncRealtimeSubscriptions();
     }
   } catch {
-    tvConnDot.textContent = 'RECONNECTING';
+    tvConnDot.textContent = 'POLLING';
     tvConnDot.classList.add('offline');
   }
 }
@@ -668,39 +1124,47 @@ async function refreshState() {
 async function connectToRoom(rawCode) {
   const clean = normalizeCode(rawCode);
   if (!clean) {
-    setEntryError('Enter the 6-character event code shown in the Ludivic Host screen.');
+    setEntryError('Enter the 6-character event code shown on the Ludivic Host screen.');
     return;
   }
 
   setEntryError('');
   launchBtn.disabled = true;
   try {
-    const data = await fetchTvState(clean);
-    if (!data) {
+    const data = await fetchEventTvState(clean);
+    if (!data?.event) {
       setEntryError(`No active Ludivic event matched room code "${clean}". Double-check the Host screen.`);
       return;
     }
 
-    currentCode = data.invite_code || clean;
+    currentCode = data.event.invite_code || clean;
     tvState = data;
-    lastPhase = data.session?.phase || 'lobby';
+    liveTrivia = null;
+    liveWord = null;
+    liveParty = null;
+    lastMysteryPhase = data.murder_mystery?.session?.phase || 'lobby';
     saveRecentCode(currentCode);
     try {
       window.history.replaceState(null, '', `/tv/${encodeURIComponent(currentCode)}`);
     } catch {
-      // ignore history update failure
+      // ignore
     }
 
     entryView.hidden = true;
     tvView.hidden = false;
     renderTvState();
-    void syncRealtimeSubscription();
+    void syncRealtimeSubscriptions();
     void acquireWakeLock();
 
     if (pollTimer) clearInterval(pollTimer);
     pollTimer = setInterval(() => void refreshState(), 4000);
     if (clockTimer) clearInterval(clockTimer);
     clockTimer = setInterval(updateClockDisplay, 1000);
+    if (slideTimer) clearInterval(slideTimer);
+    slideTimer = setInterval(() => {
+      slideIndex += 1;
+      if (getAllCombinedPhotos().length > 1) renderTvState();
+    }, 7000);
   } catch (err) {
     setEntryError(`Could not reach Ludivic live server (${err?.message || 'network error'}).`);
   } finally {
@@ -711,16 +1175,20 @@ async function connectToRoom(rawCode) {
 function disconnectToEntry() {
   if (pollTimer) clearInterval(pollTimer);
   if (clockTimer) clearInterval(clockTimer);
+  if (slideTimer) clearInterval(slideTimer);
   pollTimer = null;
   clockTimer = null;
-  if (realtimeChannel && supabaseClient) {
-    void supabaseClient.removeChannel(realtimeChannel);
-  }
-  realtimeChannel = null;
-  subscribedSessionId = null;
+  slideTimer = null;
+  void clearRealtimeChannels();
   currentCode = '';
   tvState = null;
-  lastPhase = null;
+  liveTrivia = null;
+  liveWord = null;
+  liveParty = null;
+  lastMysteryPhase = null;
+  lastQrCodeRendered = '';
+  document.body.setAttribute('data-theme', 'electric');
+  document.body.setAttribute('data-font', 'modern');
   try {
     window.history.replaceState(null, '', '/tv');
   } catch {

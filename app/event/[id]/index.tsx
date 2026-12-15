@@ -25,6 +25,7 @@ import {
   Key,
   Lock,
   Mic,
+  Monitor,
   Music,
   Pause,
   Plus,
@@ -50,6 +51,7 @@ import {
 import { BorderRadius, Colors, Spacing } from '@/constants/theme';
 import { useUser } from '@/context/UserContext';
 import { EventInvitationsCard } from '@/src/components/EventInvitationsCard';
+import { EventTvStudioModal } from '@/src/components/EventTvStudioModal';
 import { HostIntroBox } from '@/src/components/HostIntroBox';
 import { HostLiveDashboard } from '@/src/components/HostLiveDashboard';
 import {
@@ -77,6 +79,7 @@ import {
   RoomMode,
   TimelineBlock,
 } from '@/src/types/swingset';
+import { EventTvConfig } from '@/src/types/tvStudio';
 
 const SKIN_LIST: GameSkinId[] = [
   'fuse_spark',
@@ -227,6 +230,7 @@ export default function EventDetailRoomScreen() {
   const [isCanvasScrollLocked, setIsCanvasScrollLocked] = useState(false);
   const [lockBannerVisible, setLockBannerVisible] = useState(false);
   const [shareModalVisible, setShareModalVisible] = useState(false);
+  const [tvStudioOpen, setTvStudioOpen] = useState(false);
   const [enlargedQr, setEnlargedQr] = useState<{
     title: string;
     codeLabel: string;
@@ -731,6 +735,20 @@ export default function EventDetailRoomScreen() {
       payload: { mode: nextMode },
     });
     try {
+      const tvCh = supabase.channel(`tv_studio:${eventId}`);
+      await tvCh.subscribe();
+      await tvCh.send({
+        type: 'broadcast',
+        event: 'mode_changed',
+        payload: { active_mode: nextMode },
+      });
+      setTimeout(() => {
+        void supabase.removeChannel(tvCh);
+      }, 350);
+    } catch {
+      // non-fatal
+    }
+    try {
       await supabase
         .from('events')
         .update({ active_mode: nextMode })
@@ -1225,9 +1243,13 @@ export default function EventDetailRoomScreen() {
             >
               <RefreshCw size={15} color={Colors.text.copper} />
             </TouchableOpacity>
+            <TouchableOpacity style={s.qrHeaderBtn} onPress={() => setTvStudioOpen(true)}>
+              <Monitor size={15} color="#F59E0B" />
+              <Text style={[s.qrHeaderBtnText, { color: '#F59E0B' }]}>TV</Text>
+            </TouchableOpacity>
             <TouchableOpacity style={s.qrHeaderBtn} onPress={() => setShareModalVisible(true)}>
               <QrCode size={16} color={Colors.text.copper} />
-              <Text style={s.qrHeaderBtnText}>QR Codes</Text>
+              <Text style={s.qrHeaderBtnText}>QR</Text>
             </TouchableOpacity>
             <TouchableOpacity style={s.shareBtn} onPress={() => setShareModalVisible(true)}>
               <Share2 size={15} color="#FFF" />
@@ -1648,6 +1670,19 @@ export default function EventDetailRoomScreen() {
             onClose={() => setTapsDrawerOpen(false)}
           />
         ) : null}
+
+        <EventTvStudioModal
+          visible={tvStudioOpen}
+          eventId={eventId}
+          inviteCode={eventData.invite_code || ''}
+          currentUserId={currentUserId}
+          initialConfig={eventData.tv_config}
+          isLifestyleEvent={isLifestyleEvent}
+          onConfigSaved={(cfg: EventTvConfig) =>
+            setEventData((prev: any) => (prev ? { ...prev, tv_config: cfg } : prev))
+          }
+          onClose={() => setTvStudioOpen(false)}
+        />
       </SafeAreaView>
     );
   }
