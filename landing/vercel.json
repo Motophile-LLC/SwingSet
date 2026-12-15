@@ -1,5 +1,4 @@
 {
-  "cleanUrls": true,
   "rewrites": [
     { "source": "/tv/:code", "destination": "/tv/index.html" }
   ],
