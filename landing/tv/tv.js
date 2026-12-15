@@ -1130,6 +1130,7 @@ async function connectToRoom(rawCode) {
 
   setEntryError('');
   launchBtn.disabled = true;
+  launchBtn.textContent = 'Connecting...';
   try {
     const data = await fetchEventTvState(clean);
     if (!data?.event) {
@@ -1152,6 +1153,7 @@ async function connectToRoom(rawCode) {
 
     entryView.hidden = true;
     tvView.hidden = false;
+    window.scrollTo(0, 0);
     renderTvState();
     void syncRealtimeSubscriptions();
     void acquireWakeLock();
@@ -1169,6 +1171,7 @@ async function connectToRoom(rawCode) {
     setEntryError(`Could not reach Ludivic live server (${err?.message || 'network error'}).`);
   } finally {
     launchBtn.disabled = false;
+    launchBtn.textContent = 'Launch Big Screen';
   }
 }
 
@@ -1196,6 +1199,7 @@ function disconnectToEntry() {
   }
   tvView.hidden = true;
   entryView.hidden = false;
+  window.scrollTo(0, 0);
   renderRecentChips();
   codeInput.focus();
 }
