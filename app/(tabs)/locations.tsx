@@ -30,6 +30,7 @@ export type EventCategory =
   | 'Social Mixer'
   | 'Singles'
   | 'Trivia Night'
+  | 'Murder Mystery'
   | 'Bar / Pub Crawl'
   | 'Lifestyle'
   | 'Corporate / Team';
@@ -53,6 +54,7 @@ export interface NearbyPublicEvent {
 
 export const MAINSTREAM_EVENT_CATEGORIES: EventCategory[] = [
   'Trivia Night',
+  'Murder Mystery',
   'Social Mixer',
   'Singles',
   'Bar / Pub Crawl',

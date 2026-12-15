@@ -64,6 +64,7 @@ export default function HostCreateEventScreen() {
   const isLifestyle = category === 'Lifestyle';
   const effectiveIsPublic = isLifestyle ? false : isPublic;
   const isTrivia = category === 'Trivia Night';
+  const isMurderMystery = category === 'Murder Mystery';
 
   const handleSelectCategory = (cat: EventCategory) => {
     setCategory(cat);
@@ -139,6 +140,8 @@ export default function HostCreateEventScreen() {
         venue_address: cleanAddress || null,
         host_tier: 'tier_1',
         is_multi_location: false,
+        ...(isTrivia ? { active_mode: 'trivia' } : {}),
+        ...(isMurderMystery ? { active_mode: 'murder_mystery' } : {}),
       };
 
       let { data: newEv, error: evErr } = await supabase
@@ -239,7 +242,11 @@ export default function HostCreateEventScreen() {
               setErrorMsg('');
             }}
             placeholder={
-              isTrivia ? 'e.g. Tuesday 90s Trivia Night' : 'e.g. Saturday Night Social Mixer'
+              isTrivia
+                ? 'e.g. Tuesday 90s Trivia Night'
+                : isMurderMystery
+                  ? 'e.g. Velvet Lounge Murder Mystery'
+                  : 'e.g. Saturday Night Social Mixer'
             }
             placeholderTextColor={Colors.text.muted}
           />

@@ -167,6 +167,13 @@ export const GAME_CATEGORIES: Record<GameCategoryId, GameCategoryDefinition> = {
     shortLabel: 'Party Mode',
     tagline: 'High-energy phone-to-phone social party games — Catch Phrase & Telestrations.',
   },
+  MURDER_MYSTERY: {
+    id: 'MURDER_MYSTERY',
+    roomMode: 'murder_mystery',
+    name: 'Murder Mystery',
+    shortLabel: 'Mystery',
+    tagline: 'Noir social deduction with private dossiers, character powers & forensic clues.',
+  },
 };
 
 export const TOP_LEVEL_GAME_CATEGORIES: GameCategoryId[] = [
@@ -174,6 +181,7 @@ export const TOP_LEVEL_GAME_CATEGORIES: GameCategoryId[] = [
   'TRIVIA',
   'WORD_GAMES',
   'PARTY_MODE',
+  'MURDER_MYSTERY',
   'PHOTO',
   'MADLIB',
 ];

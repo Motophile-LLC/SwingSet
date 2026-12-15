@@ -4,9 +4,24 @@ import { buildRuntimeAppUrl } from '@/src/lib/runtimeUrls';
 export type ScannedLudivicQr =
   | { kind: 'checkin'; eventId: string; doorPin?: string; inviteCode?: string }
   | { kind: 'invite'; code: string }
+  | { kind: 'mystery_player'; sessionId: string; userId: string; pin?: string }
   | { kind: 'pin'; pin: string }
   | { kind: 'code'; code: string }
   | { kind: 'unknown'; raw: string };
+
+/**
+ * QR payload for an individual Murder Mystery player badge (for powers & objectives).
+ */
+export function getMysteryPlayerQrValue(
+  sessionId: string,
+  userId: string,
+  pin: string
+): string {
+  const s = encodeURIComponent(sessionId.trim());
+  const u = encodeURIComponent(userId.trim());
+  const c = encodeURIComponent(pin.replace(/\D/g, '').slice(0, 4));
+  return `ludivic://mystery?s=${s}&u=${u}&c=${c}`;
+}
 
 /**
  * QR payload for an event's Invite Code / Join link.
@@ -104,6 +119,17 @@ export function parseScannedLudivicQr(rawValue: string): ScannedLudivicQr {
       const code = decodeURIComponent(segments[1]).trim().toUpperCase();
       if (code) {
         return { kind: 'invite', code };
+      }
+    }
+
+    // ludivic://mystery?s=<sessionId>&u=<userId>&c=<pin>
+    if (segments[0] === 'mystery') {
+      const sessionId = (parsed.searchParams.get('s') || '').trim();
+      const userId = (parsed.searchParams.get('u') || '').trim();
+      const pinRaw = parsed.searchParams.get('c') || '';
+      const pin = pinRaw.replace(/\D/g, '').slice(0, 4) || undefined;
+      if (sessionId && userId) {
+        return { kind: 'mystery_player', sessionId, userId, ...(pin ? { pin } : {}) };
       }
     }
   } catch {

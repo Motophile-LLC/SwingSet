@@ -31,6 +31,7 @@ import {
   QrCode,
   Radio,
   RefreshCw,
+  Search,
   Share2,
   Shield,
   Sliders,
@@ -60,6 +61,7 @@ import { QrCodeSvg } from '@/src/components/QrCodeSvg';
 import { TapsTonightDrawer } from '@/src/components/TapsTonightDrawer';
 import { TriviaModule } from '@/src/components/TriviaModule';
 import { PartyModeModule } from '@/src/components/games/PartyModeModule';
+import { MurderMysteryModule } from '@/src/components/games/MurderMysteryModule';
 import { WordGameModule } from '@/src/components/games/WordGameModule';
 import { GAME_SKINS } from '@/src/config/gameSkins';
 import { CatalystGameEngine, SocialRoundSummary } from '@/src/engine/catalystGameEngine';
@@ -220,6 +222,7 @@ export default function EventDetailRoomScreen() {
   const [isTriviaRoundActive, setIsTriviaRoundActive] = useState(false);
   const [isWordGameRoundActive, setIsWordGameRoundActive] = useState(false);
   const [isPartyRoundActive, setIsPartyRoundActive] = useState(false);
+  const [isMysteryRoundActive, setIsMysteryRoundActive] = useState(false);
   const [isPhotoReelActive, setIsPhotoReelActive] = useState(false);
   const [isCanvasScrollLocked, setIsCanvasScrollLocked] = useState(false);
   const [lockBannerVisible, setLockBannerVisible] = useState(false);
@@ -264,6 +267,7 @@ export default function EventDetailRoomScreen() {
     (roomMode === 'trivia' && isTriviaRoundActive) ||
     (roomMode === 'word_games' && isWordGameRoundActive) ||
     (roomMode === 'party' && isPartyRoundActive) ||
+    (roomMode === 'murder_mystery' && isMysteryRoundActive) ||
     (roomMode === 'photos' && isPhotoReelActive) ||
     isSocialRoundActive;
 
@@ -374,7 +378,8 @@ export default function EventDetailRoomScreen() {
         nextMode === 'trivia' ||
         nextMode === 'photos' ||
         nextMode === 'word_games' ||
-        nextMode === 'party'
+        nextMode === 'party' ||
+        nextMode === 'murder_mystery'
       ) {
         setRoomMode(nextMode);
       }
@@ -551,11 +556,14 @@ export default function EventDetailRoomScreen() {
         ev.active_mode === 'trivia' ||
         ev.active_mode === 'photos' ||
         ev.active_mode === 'word_games' ||
-        ev.active_mode === 'party'
+        ev.active_mode === 'party' ||
+        ev.active_mode === 'murder_mystery'
       ) {
         setRoomMode(ev.active_mode);
       } else if (ev.category === 'Trivia Night') {
         setRoomMode('trivia');
+      } else if (ev.category === 'Murder Mystery') {
+        setRoomMode('murder_mystery');
       }
 
       let hostFlag = ev.owner_id === uid;
@@ -677,7 +685,8 @@ export default function EventDetailRoomScreen() {
               nextMode === 'trivia' ||
               nextMode === 'photos' ||
               nextMode === 'word_games' ||
-              nextMode === 'party'
+              nextMode === 'party' ||
+              nextMode === 'murder_mystery'
             ) {
               setRoomMode(nextMode);
             }
@@ -1269,6 +1278,15 @@ export default function EventDetailRoomScreen() {
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
+              style={[s.roomModeBtn, roomMode === 'murder_mystery' && s.roomModeBtnActive]}
+              onPress={() => handleHostChangeMode('murder_mystery')}
+            >
+              <Search size={14} color={roomMode === 'murder_mystery' ? '#FFF' : Colors.text.secondary} />
+              <Text style={[s.roomModeText, roomMode === 'murder_mystery' && s.roomModeTextActive]}>
+                Mystery
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
               style={[s.roomModeBtn, roomMode === 'photos' && s.roomModeBtnActive]}
               onPress={() => handleHostChangeMode('photos')}
             >
@@ -1350,6 +1368,31 @@ export default function EventDetailRoomScreen() {
                 onRoundActiveChange={setIsPartyRoundActive}
                 onScrollLockChange={setIsCanvasScrollLocked}
               />
+            </View>
+          ) : roomMode === 'murder_mystery' ? (
+            <View style={{ paddingHorizontal: Spacing.md, gap: 12 }}>
+              <MurderMysteryModule
+                eventId={eventId}
+                inviteCode={eventData.invite_code || ''}
+                isHost={true}
+                isLifestyleEvent={isLifestyleEvent}
+                currentUserId={currentUserId}
+                currentDisplayName={hostDisplayName}
+                attendees={attendees}
+                resyncNonce={resyncNonce}
+                hostJoinsGame={hostJoinsGame}
+                onToggleHostJoinsGame={handleToggleHostJoinsGame}
+                onRoundActiveChange={setIsMysteryRoundActive}
+              />
+              {canUseConnections && myAttendee ? (
+                <TouchableOpacity
+                  style={s.tapsBtn}
+                  onPress={() => setTapsDrawerOpen(true)}
+                >
+                  <Users size={18} color="#FFF" />
+                  <Text style={s.tapsBtnText}>Open Taps Tonight & Connections</Text>
+                </TouchableOpacity>
+              ) : null}
             </View>
           ) : roomMode === 'photos' ? (
             <View style={{ paddingHorizontal: Spacing.md }}>
@@ -1689,6 +1732,18 @@ export default function EventDetailRoomScreen() {
             resyncNonce={resyncNonce}
             onRoundActiveChange={setIsPartyRoundActive}
             onScrollLockChange={setIsCanvasScrollLocked}
+          />
+        ) : roomMode === 'murder_mystery' ? (
+          <MurderMysteryModule
+            eventId={eventId}
+            inviteCode={eventData.invite_code || ''}
+            isHost={false}
+            isLifestyleEvent={isLifestyleEvent}
+            currentUserId={currentUserId}
+            currentDisplayName={myAttendee?.display_name || 'Guest'}
+            attendees={attendees}
+            resyncNonce={resyncNonce}
+            onRoundActiveChange={setIsMysteryRoundActive}
           />
         ) : roomMode === 'photos' ? (
           <PhotoMadLibModule

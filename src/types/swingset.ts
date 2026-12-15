@@ -33,9 +33,10 @@ export type GameCategoryId =
   | 'PHOTO'
   | 'MADLIB'
   | 'WORD_GAMES'
-  | 'PARTY_MODE';
+  | 'PARTY_MODE'
+  | 'MURDER_MYSTERY';
 
-export type RoomMode = 'social' | 'trivia' | 'photos' | 'word_games' | 'party';
+export type RoomMode = 'social' | 'trivia' | 'photos' | 'word_games' | 'party' | 'murder_mystery';
 
 export type WordGameSubModeId = 'WORD_ANAGRAM_BLITZ' | 'WORD_VOWEL_REVEAL';
 

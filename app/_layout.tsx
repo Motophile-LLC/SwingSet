@@ -33,6 +33,7 @@ export default function RootLayout() {
       <Stack.Screen name="host/create" options={{ title: 'Create Event' }} />
       <Stack.Screen name="event/[id]/index" options={{ title: 'Event Room' }} />
       <Stack.Screen name="event/[id]/checkin" options={{ title: 'Event Check-In' }} />
+      <Stack.Screen name="tv/[inviteCode]" options={{ headerShown: false }} />
     </Stack>
   );
 
