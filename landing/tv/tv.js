@@ -497,48 +497,174 @@ function buildLeaderboardPanel(limit) {
   return panel;
 }
 
-function getAllCombinedPhotos() {
+const LUDIVIC_HOUSE_ADS = [
+  {
+    id: 'join_fun',
+    eyebrow: 'FREE FOR GUESTS • PLAY FROM YOUR PHONE',
+    headline: 'Want to Join the Fun?',
+    accentLine: 'Download Ludivic Now',
+    body: 'Scan the QR code to grab the app and jump straight into tonight’s live room.',
+    ctaLabel: 'SCAN TO DOWNLOAD & JOIN',
+  },
+  {
+    id: 'community_games',
+    eyebrow: 'WHAT DOES LUDIVIC MEAN?',
+    headline: 'It Means “Community Games.”',
+    accentLine: 'Your community, in play.',
+    latinRoots: [
+      { word: 'ludi', meaning: 'public games & play' },
+      { word: 'vicus', meaning: 'neighborhood & community' },
+    ],
+    body: 'Blends the Latin roots “ludi” + “vicus” — built to get people laughing and talking in real life.',
+    ctaLabel: 'SCAN TO JOIN TONIGHT’S PLAY',
+  },
+  {
+    id: 'dont_just_watch',
+    eyebrow: 'LIVE IN THIS ROOM RIGHT NOW',
+    headline: 'Don’t Just Watch.',
+    accentLine: 'Join Now!',
+    modeTags: ['Live Trivia', 'Party Mode', 'Icebreakers', 'Photo Hunts'],
+    body: 'Live Trivia, Party Games, Icebreakers & Photo Hunts — synced right to your phone.',
+    ctaLabel: 'SCAN TO JUMP IN FREE',
+  },
+];
+
+function getSpotlightSlides(options = {}) {
+  const { includeGuestPhotos = true } = options;
   const cfg = getTvConfig();
-  const guestPhotos = (tvState?.photos || [])
-    .filter((p) => isSafePhotoSrc(p.image_data_url))
-    .map((p) => ({
-      url: p.image_data_url,
-      caption: p.story_caption || p.slot_prompt || 'Guest Photo',
-      by: p.display_name || 'Guest',
-    }));
+  const guestPhotos = includeGuestPhotos
+    ? (tvState?.photos || [])
+        .filter((p) => isSafePhotoSrc(p.image_data_url))
+        .map((p) => ({
+          kind: 'photo',
+          url: p.image_data_url,
+          caption: p.story_caption || p.slot_prompt || 'Guest Photo',
+          by: p.display_name || 'Guest',
+        }))
+    : [];
   const sponsorPhotos = cfg.sponsor_photos.map((sp) => ({
+    kind: 'photo',
     url: sp.url,
     caption: sp.caption || cfg.headline || tvState?.event?.title || 'Event Spotlight',
     by: 'Host Spotlight',
   }));
-  return [...guestPhotos, ...sponsorPhotos];
-}
 
-function buildPhotoWallPanel(titleText) {
-  const panel = el('section', 'tv-panel photo-wall-panel accent-border');
-  panel.appendChild(el('h2', 'panel-heading', titleText || 'Live Photo Wall'));
+  const hostSlides = [...sponsorPhotos, ...guestPhotos];
+  const houseSlides = LUDIVIC_HOUSE_ADS.map((ad) => ({ kind: 'house_ad', ad }));
 
-  const all = getAllCombinedPhotos();
-  if (!all.length) {
-    panel.appendChild(
-      el(
-        'p',
-        'subtle-copy',
-        'Upload sponsor photos in TV Studio or approve guest Photo Story submissions to display them here!'
-      )
-    );
-    return panel;
+  if (!hostSlides.length) {
+    return houseSlides;
   }
 
-  const current = all[slideIndex % all.length];
-  const wrap = el('div', 'spotlight-photo-wrap');
-  const img = el('img', 'spotlight-photo');
-  img.src = current.url;
-  img.alt = current.caption;
-  wrap.appendChild(img);
-  wrap.appendChild(el('p', 'photo-caption', current.caption));
-  wrap.appendChild(el('p', 'photo-meta', `Shared by ${current.by} • ${(slideIndex % all.length) + 1} of ${all.length}`));
-  panel.appendChild(wrap);
+  const out = [];
+  const interval = hostSlides.length <= 3 ? 1 : 2;
+  let adIdx = 0;
+
+  hostSlides.forEach((slide, idx) => {
+    out.push(slide);
+    if ((idx + 1) % interval === 0 && adIdx < houseSlides.length) {
+      out.push(houseSlides[adIdx++]);
+    }
+  });
+
+  while (adIdx < houseSlides.length) {
+    out.push(houseSlides[adIdx++]);
+  }
+
+  return out;
+}
+
+function renderSpotlightSlideBody(slide, inviteCode, slidePos, totalCount) {
+  if (slide.kind === 'photo') {
+    const wrap = el('div', 'spotlight-photo-wrap');
+    const img = el('img', 'spotlight-photo');
+    img.src = slide.url;
+    img.alt = slide.caption;
+    wrap.appendChild(img);
+    wrap.appendChild(el('p', 'photo-caption', slide.caption));
+    wrap.appendChild(el('p', 'photo-meta', `Shared by ${slide.by} • ${slidePos} of ${totalCount}`));
+    return wrap;
+  }
+
+  const ad = slide.ad;
+  const wrap = el('div', 'house-ad-card');
+  wrap.setAttribute('data-ad', ad.id);
+
+  const grid = el('div', 'house-ad-grid');
+
+  const mainCol = el('div', 'house-ad-main');
+  const brand = el('div', 'house-ad-brand');
+  const logo = el('img', 'house-ad-logo');
+  logo.src = '/ludivic-logo.png';
+  logo.alt = 'Ludivic Logo';
+  logo.width = 40;
+  logo.height = 40;
+  brand.appendChild(logo);
+  const brandText = el('div', 'house-ad-brand-text');
+  brandText.appendChild(el('span', 'house-ad-brand-name', 'LUDIVIC'));
+  brandText.appendChild(el('span', 'house-ad-brand-tag', 'Your community, in play.'));
+  brand.appendChild(brandText);
+  mainCol.appendChild(brand);
+
+  mainCol.appendChild(el('span', 'house-ad-eyebrow', ad.eyebrow));
+  mainCol.appendChild(el('h3', 'house-ad-headline', ad.headline));
+  mainCol.appendChild(el('p', 'house-ad-accent', ad.accentLine));
+
+  if (Array.isArray(ad.latinRoots) && ad.latinRoots.length) {
+    const rootsRow = el('div', 'house-ad-roots');
+    ad.latinRoots.forEach((r, idx) => {
+      const pill = el('div', 'root-pill');
+      pill.appendChild(el('span', 'root-word', r.word));
+      pill.appendChild(el('span', 'root-meaning', r.meaning));
+      rootsRow.appendChild(pill);
+      if (idx === 0) {
+        rootsRow.appendChild(el('span', 'root-plus', '+'));
+      }
+    });
+    mainCol.appendChild(rootsRow);
+  }
+
+  if (Array.isArray(ad.modeTags) && ad.modeTags.length) {
+    const modesRow = el('div', 'house-ad-modes');
+    for (const tag of ad.modeTags) {
+      modesRow.appendChild(el('span', 'house-ad-mode-pill', tag));
+    }
+    mainCol.appendChild(modesRow);
+  }
+
+  mainCol.appendChild(el('p', 'house-ad-copy', ad.body));
+  grid.appendChild(mainCol);
+
+  const qrCol = el('div', 'house-ad-qr-col');
+  qrCol.appendChild(el('span', 'house-ad-cta', ad.ctaLabel));
+  const qrFrame = el('div', 'qr-frame house-ad-qr-frame');
+  const qrImg = el('img', 'house-ad-qr-img');
+  qrImg.alt = `Scan to join Ludivic room ${inviteCode}`;
+  qrImg.width = 230;
+  qrImg.height = 230;
+  qrFrame.appendChild(qrImg);
+  qrCol.appendChild(qrFrame);
+  renderQrIntoImg(qrImg, getJoinQrUrl(inviteCode), 280);
+  if (inviteCode) {
+    qrCol.appendChild(el('p', 'house-ad-code', inviteCode));
+  }
+  qrCol.appendChild(el('span', 'house-ad-url', 'ludivic.com'));
+  grid.appendChild(qrCol);
+
+  wrap.appendChild(grid);
+  wrap.appendChild(el('p', 'photo-meta', `Ludivic Promo • ${slidePos} of ${totalCount}`));
+  return wrap;
+}
+
+function buildPhotoWallPanel(titleText, options = {}) {
+  const panel = el('section', 'tv-panel photo-wall-panel accent-border');
+  panel.appendChild(el('h2', 'panel-heading', titleText || 'Event & Ludivic Spotlight'));
+
+  const all = getSpotlightSlides(options);
+  const pos = slideIndex % all.length;
+  const current = all[pos];
+  const inviteCode = tvState?.event?.invite_code || '';
+  panel.appendChild(renderSpotlightSlideBody(current, inviteCode, pos + 1, all.length));
   return panel;
 }
 
@@ -576,10 +702,7 @@ function buildWelcomeView() {
     el('p', 'welcome-subtitle', cfg.subtitle || `${(tvState.attendees || []).length} guests checked in`)
   );
 
-  const rightNode =
-    cfg.sponsor_photos.length > 0 || (tvState.photos || []).length > 0
-      ? buildPhotoWallPanel('Host & Sponsor Spotlight')
-      : buildLeaderboardPanel(8);
+  const rightNode = buildPhotoWallPanel('Host & Ludivic Spotlight');
 
   split.appendChild(qrPanel);
   split.appendChild(rightNode);
@@ -589,7 +712,9 @@ function buildWelcomeView() {
 function buildSocialView() {
   const cfg = getTvConfig();
   const social = tvState.social || {};
-  const split = el('div', cfg.show_leaderboard ? 'stage-split' : 'stage-split');
+  const isIdle = social.active_block?.state !== 'active';
+  const showSpotlight = isIdle || cfg.sponsor_photos.length > 0;
+  const split = el('div', 'stage-split');
 
   const mainPanel = el('section', 'tv-panel accent-border');
   mainPanel.appendChild(el('h2', 'panel-heading', `Social Mixer • ${social.total_taps || 0} Total Taps`));
@@ -612,9 +737,9 @@ function buildSocialView() {
     mainPanel.appendChild(el('p', 'subtle-copy', 'Scan the QR code to check in and join!'));
   }
 
-  if (cfg.sponsor_photos.length > 0) {
+  if (showSpotlight) {
     split.appendChild(mainPanel);
-    split.appendChild(buildPhotoWallPanel('Event Spotlight'));
+    split.appendChild(buildPhotoWallPanel('Event & Ludivic Spotlight'));
     return [split, ...(cfg.show_leaderboard ? [buildLeaderboardPanel(10)] : [])];
   }
 
@@ -767,7 +892,7 @@ function buildTriviaView() {
   }
   qPanel.appendChild(metaRow);
 
-  if (q && phase !== 'round_complete') {
+  if (q && (phase === 'question' || phase === 'revealed')) {
     const qWrap = el('div', 'trivia-question-wrap');
     qWrap.appendChild(el('p', 'trivia-question', questionText));
     qPanel.appendChild(qWrap);
@@ -786,20 +911,25 @@ function buildTriviaView() {
       opts.appendChild(card);
     });
     qPanel.appendChild(opts);
-  } else if (phase === 'round_complete') {
-    const idle = el('div', 'trivia-idle-wrap');
-    idle.appendChild(el('span', 'eyebrow', 'ROUND COMPLETE'));
-    idle.appendChild(el('p', 'trivia-question', `Round ${liveTrivia.roundNumber || 1} Complete!`));
-    idle.appendChild(el('p', 'subtle-copy', 'Standings locked — next round starting soon!'));
-    qPanel.appendChild(idle);
   } else {
-    const idle = el('div', 'trivia-idle-wrap');
-    idle.appendChild(el('span', 'eyebrow', 'GET READY'));
-    idle.appendChild(el('p', 'trivia-question', 'Trivia Night Is Live'));
-    idle.appendChild(
-      el('p', 'subtle-copy', 'Scan the QR code to join on your phone. Questions appear here live!')
+    const banner = el('div', 'idle-stage-banner');
+    banner.appendChild(
+      el('span', 'eyebrow', phase === 'round_complete' ? 'ROUND COMPLETE' : 'BETWEEN ROUNDS • GET READY')
     );
-    qPanel.appendChild(idle);
+    banner.appendChild(
+      el(
+        'span',
+        'idle-stage-title',
+        phase === 'round_complete'
+          ? `Round ${liveTrivia?.roundNumber || 1} Complete — Next Round Starting Soon!`
+          : 'Trivia Night Is Live — Scan QR to Join on Your Phone'
+      )
+    );
+    qPanel.appendChild(banner);
+
+    const all = getSpotlightSlides({ includeGuestPhotos: true });
+    const pos = slideIndex % all.length;
+    qPanel.appendChild(renderSpotlightSlideBody(all[pos], ev.invite_code, pos + 1, all.length));
   }
 
   layout.appendChild(qPanel);
@@ -853,8 +983,16 @@ function buildWordGamesView() {
     panel.appendChild(el('span', 'progress-banner', 'ROUND ANSWER'));
     panel.appendChild(el('p', 'big-code', answer || 'REVEALED'));
   } else {
-    panel.appendChild(el('h3', 'spotlight-title', 'Word Games Ready'));
-    panel.appendChild(el('p', 'subtle-copy', 'Watch this screen for scrambled letters and race to solve on your phone!'));
+    const banner = el('div', 'idle-stage-banner');
+    banner.appendChild(el('span', 'eyebrow', 'WORD GAMES • NEXT ROUND STARTING SOON'));
+    banner.appendChild(
+      el('span', 'idle-stage-title', 'Watch this screen for scrambled letters and race to solve on your phone!')
+    );
+    panel.appendChild(banner);
+
+    const all = getSpotlightSlides({ includeGuestPhotos: true });
+    const pos = slideIndex % all.length;
+    panel.appendChild(renderSpotlightSlideBody(all[pos], tvState?.event?.invite_code || '', pos + 1, all.length));
   }
 
   split.appendChild(panel);
@@ -896,7 +1034,9 @@ function buildPartyModeView() {
   const tele = tvState.party?.telestrations;
   const nodes = [];
 
-  if (cp && (cp.status !== 'lobby' || !tele)) {
+  const partyActive = (cp && cp.status !== 'lobby') || (tele && tele.status !== 'lobby');
+
+  if (cp && cp.status !== 'lobby') {
     const board = el('section', 'tv-panel accent-border');
     board.appendChild(
       el('h2', 'panel-heading', `Party Catchphrase • First to ${cp.pointsToWin ?? cp.points_to_win ?? 7}`)
@@ -925,7 +1065,7 @@ function buildPartyModeView() {
     nodes.push(board);
   }
 
-  if (tele) {
+  if (tele && tele.status !== 'lobby') {
     const tPanel = el('section', 'tv-panel accent-border');
     tPanel.appendChild(el('h2', 'panel-heading', `Telestrations Sketch • ${String(tele.status || 'lobby').toUpperCase()}`));
 
@@ -959,11 +1099,8 @@ function buildPartyModeView() {
     nodes.push(tPanel);
   }
 
-  if (nodes.length === 0) {
-    const empty = el('section', 'tv-panel accent-border');
-    empty.appendChild(el('h2', 'panel-heading', 'Party Mode'));
-    empty.appendChild(el('h3', 'spotlight-title', 'Ready for Catchphrase or Telestrations'));
-    nodes.push(empty);
+  if (!partyActive) {
+    nodes.push(buildPhotoWallPanel('Up Next: Party Mode • Spotlight'));
   }
 
   if (cfg.show_leaderboard) nodes.push(buildLeaderboardPanel(8));
@@ -999,6 +1136,7 @@ function buildMysteryViews(mm) {
     grid.appendChild(qrPanel);
     grid.appendChild(rosterPanel);
     nodes.push(grid);
+    nodes.push(buildPhotoWallPanel('Host & Ludivic Spotlight'));
     return nodes;
   }
 
@@ -1129,8 +1267,54 @@ function buildMysteryViews(mm) {
       podium.appendChild(pGrid);
       nodes.push(podium);
     }
+    if (phase === 'completed') {
+      nodes.push(buildPhotoWallPanel('Host & Ludivic Spotlight'));
+    }
   }
   return nodes;
+}
+
+function isSpotlightCurrentlyVisible() {
+  if (!tvState?.event) return false;
+  const cfg = getTvConfig();
+  if (cfg.screen_mode === 'leaderboard') return false;
+  if (cfg.screen_mode === 'welcome' || cfg.screen_mode === 'photos') return true;
+
+  const mode = tvState.event.active_mode || 'social';
+  if (mode === 'photos') return true;
+
+  if (mode === 'trivia') {
+    const q = liveTrivia?.activeQuestion;
+    const phase = liveTrivia?.phase || 'lobby';
+    return !q || (phase !== 'question' && phase !== 'revealed');
+  }
+
+  if (mode === 'word_games') {
+    const subMode = liveWord?.subMode || 'WORD_ANAGRAM_BLITZ';
+    const phase = liveWord?.phase || 'lobby';
+    const promptText =
+      subMode === 'WORD_ANAGRAM_BLITZ'
+        ? liveWord?.anagramPrompt?.scrambled
+        : liveWord?.vowelPrompt?.masked;
+    const active = (phase === 'playing' && Boolean(promptText)) || (phase === 'revealed' && Boolean(liveWord));
+    return !active;
+  }
+
+  if (mode === 'party') {
+    const cp = liveParty || tvState.party?.catchphrase;
+    const tele = tvState.party?.telestrations;
+    const partyActive = (cp && cp.status !== 'lobby') || (tele && tele.status !== 'lobby');
+    return !partyActive;
+  }
+
+  if (mode === 'murder_mystery') {
+    const mmPhase = tvState.murder_mystery?.session?.phase || 'lobby';
+    return mmPhase === 'lobby' || mmPhase === 'completed';
+  }
+
+  // Social mode
+  const social = tvState.social || {};
+  return social.active_block?.state !== 'active' || cfg.sponsor_photos.length > 0;
 }
 
 function renderTvState() {
@@ -1338,8 +1522,10 @@ async function connectToRoom(rawCode) {
     clockTimer = setInterval(updateClockDisplay, 1000);
     if (slideTimer) clearInterval(slideTimer);
     slideTimer = setInterval(() => {
-      slideIndex += 1;
-      if (getAllCombinedPhotos().length > 1) renderTvState();
+      if (isSpotlightCurrentlyVisible() && getSpotlightSlides().length > 1) {
+        slideIndex += 1;
+        renderTvState();
+      }
     }, 7000);
   } catch (err) {
     setEntryError(`Could not reach Ludivic live server (${err?.message || 'network error'}).`);

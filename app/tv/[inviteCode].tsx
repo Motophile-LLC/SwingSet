@@ -32,6 +32,7 @@ import {
   MYSTERY_PHASE_META,
   NoirColors,
 } from '@/src/data/murderMysteryMeta';
+import { LUDIVIC_HOUSE_ADS, buildSpotlightMix, LudivicHouseAd } from '@/src/data/ludivicHouseAds';
 import { getEventInviteQrValue } from '@/src/lib/qrPayloads';
 import { supabase } from '@/src/lib/supabase';
 import { EventTvState, normalizeEventTvConfig } from '@/src/types/tvStudio';
@@ -221,7 +222,9 @@ export default function UniversalBigScreenTvRoute() {
   const activeMode = ev.active_mode || 'social';
   const effectiveScreen = cfg.screen_mode;
 
-  const allPhotos: Array<{ url: string; caption: string; by: string }> = [
+  type TvPhotoSlide = { url: string; caption: string; by: string };
+
+  const allPhotos: TvPhotoSlide[] = [
     ...tvState.photos.map((p) => ({
       url: p.image_data_url,
       caption: p.story_caption || p.slot_prompt || 'Event Photo',
@@ -234,7 +237,85 @@ export default function UniversalBigScreenTvRoute() {
     })),
   ];
 
-  const activePhoto = allPhotos.length > 0 ? allPhotos[photoIdx % allPhotos.length] : null;
+  const spotlightSlides = buildSpotlightMix(allPhotos, LUDIVIC_HOUSE_ADS);
+  const activeSlideIndex = photoIdx % spotlightSlides.length;
+  const activeSlide = spotlightSlides[activeSlideIndex];
+
+  const renderHouseAdContent = (ad: LudivicHouseAd) => (
+    <View style={[s.houseAdBox, { borderColor: accentColor }]}>
+      <View style={s.houseAdLeft}>
+        <View style={s.houseAdBrandRow}>
+          <Image source={require('@/assets/ludivic-logo.png')} style={s.houseAdLogo} resizeMode="contain" />
+          <View>
+            <Text style={s.houseAdBrandName}>LUDIVIC</Text>
+            <Text style={s.houseAdBrandTag}>Your community, in play.</Text>
+          </View>
+        </View>
+        <View style={s.houseAdEyebrowPill}>
+          <Text style={s.houseAdEyebrow}>{ad.eyebrow}</Text>
+        </View>
+        <Text style={s.houseAdHeadline}>{ad.headline}</Text>
+        <Text style={[s.houseAdAccent, { color: accentColor }]}>{ad.accentLine}</Text>
+        {ad.latinRoots ? (
+          <View style={s.houseAdRootsRow}>
+            {ad.latinRoots.map((root, idx) => (
+              <React.Fragment key={root.word}>
+                <View style={[s.houseAdRootCard, { borderColor: accentColor }]}>
+                  <Text style={s.houseAdRootWord}>{root.word}</Text>
+                  <Text style={s.houseAdRootMeaning}>{root.meaning}</Text>
+                </View>
+                {idx === 0 ? <Text style={[s.houseAdPlus, { color: accentColor }]}>+</Text> : null}
+              </React.Fragment>
+            ))}
+          </View>
+        ) : null}
+        {ad.modeTags ? (
+          <View style={s.houseAdModesRow}>
+            {ad.modeTags.map((tag) => (
+              <View key={tag} style={[s.houseAdModePill, { borderColor: accentColor }]}>
+                <Text style={s.houseAdModeText}>{tag}</Text>
+              </View>
+            ))}
+          </View>
+        ) : null}
+        <Text style={s.houseAdBody}>{ad.body}</Text>
+      </View>
+
+      <View style={[s.houseAdQrCol, { borderColor: accentColor }]}>
+        <Text style={s.houseAdCta}>{ad.ctaLabel}</Text>
+        <QrCodeSvg value={getEventInviteQrValue(ev.invite_code)} size={168} quietZone={10} />
+        <Text style={s.houseAdCode}>{ev.invite_code}</Text>
+        <View style={[s.houseAdUrlPill, { backgroundColor: accentColor }]}>
+          <Text style={s.houseAdUrlText}>ludivic.com</Text>
+        </View>
+      </View>
+    </View>
+  );
+
+  const renderSpotlightPanel = (title: string) => (
+    <View style={[s.rosterPanel, { borderColor: accentColor }]}>
+      <View style={s.panelHead}>
+        <Sparkles size={22} color={accentColor} />
+        <Text style={[s.panelTitle, { color: accentColor }]}>{title}</Text>
+      </View>
+      {activeSlide.kind === 'host' ? (
+        <View style={{ gap: 10, alignItems: 'center' }}>
+          <Image source={{ uri: activeSlide.slide.url }} style={s.heroPhoto} resizeMode="contain" />
+          <Text style={s.clueBody}>{activeSlide.slide.caption}</Text>
+          <Text style={s.suspectMeta}>
+            Shared by {activeSlide.slide.by} • {activeSlideIndex + 1} of {spotlightSlides.length}
+          </Text>
+        </View>
+      ) : (
+        <View style={{ gap: 10 }}>
+          {renderHouseAdContent(activeSlide.ad)}
+          <Text style={s.suspectMeta}>
+            Ludivic Promo • {activeSlideIndex + 1} of {spotlightSlides.length}
+          </Text>
+        </View>
+      )}
+    </View>
+  );
 
   const renderLeaderboardPanel = () => (
     <View style={[s.panel, { borderColor: accentColor }]}>
@@ -474,15 +555,7 @@ export default function UniversalBigScreenTvRoute() {
             <Text style={s.codeBig}>{ev.invite_code}</Text>
             <Text style={s.subText}>{cfg.subtitle || `${tvState.attendees.length} guests checked in`}</Text>
           </View>
-          {activePhoto ? (
-            <View style={s.rosterPanel}>
-              <Text style={[s.panelTitle, { color: accentColor }]}>SPOTLIGHT</Text>
-              <Image source={{ uri: activePhoto.url }} style={s.heroPhoto} resizeMode="contain" />
-              <Text style={s.subText}>{activePhoto.caption}</Text>
-            </View>
-          ) : (
-            renderLeaderboardPanel()
-          )}
+          {renderSpotlightPanel('HOST & LUDIVIC SPOTLIGHT')}
         </View>
       );
     }
@@ -490,21 +563,7 @@ export default function UniversalBigScreenTvRoute() {
     if (effectiveScreen === 'photos' || activeMode === 'photos') {
       return (
         <View style={s.splitRow}>
-          <View style={[s.rosterPanel, { borderColor: accentColor }]}>
-            <View style={s.panelHead}>
-              <Camera size={22} color={accentColor} />
-              <Text style={[s.panelTitle, { color: accentColor }]}>LIVE PHOTO WALL</Text>
-            </View>
-            {activePhoto ? (
-              <View style={{ gap: 10, alignItems: 'center' }}>
-                <Image source={{ uri: activePhoto.url }} style={s.heroPhoto} resizeMode="contain" />
-                <Text style={s.clueBody}>{activePhoto.caption}</Text>
-                <Text style={s.suspectMeta}>Shared by {activePhoto.by}</Text>
-              </View>
-            ) : (
-              <Text style={s.subText}>Approved guest &amp; host photos appear here automatically.</Text>
-            )}
-          </View>
+          {renderSpotlightPanel('LIVE PHOTO & PROMO WALL')}
           {cfg.show_leaderboard ? renderLeaderboardPanel() : null}
         </View>
       );
@@ -516,15 +575,17 @@ export default function UniversalBigScreenTvRoute() {
 
     if (activeMode === 'trivia') {
       const q = liveTrivia?.activeQuestion;
-      const revealed = liveTrivia?.phase === 'revealed';
+      const triviaPhase = liveTrivia?.phase || 'lobby';
+      const revealed = triviaPhase === 'revealed';
+      const triviaActive = Boolean(q) && (triviaPhase === 'question' || triviaPhase === 'revealed');
       return (
         <View style={s.splitRow}>
-          <View style={[s.rosterPanel, { borderColor: accentColor }]}>
-            <View style={s.panelHead}>
-              <Trophy size={22} color={accentColor} />
-              <Text style={[s.panelTitle, { color: accentColor }]}>LIVE TRIVIA</Text>
-            </View>
-            {q ? (
+          {triviaActive ? (
+            <View style={[s.rosterPanel, { borderColor: accentColor }]}>
+              <View style={s.panelHead}>
+                <Trophy size={22} color={accentColor} />
+                <Text style={[s.panelTitle, { color: accentColor }]}>LIVE TRIVIA</Text>
+              </View>
               <View style={{ gap: 10 }}>
                 <Text style={s.heroTitle}>{q.question || q.prompt}</Text>
                 {(q.options || []).map((opt: string, idx: number) => {
@@ -536,10 +597,14 @@ export default function UniversalBigScreenTvRoute() {
                   );
                 })}
               </View>
-            ) : (
-              <Text style={s.subText}>Next Trivia question starting on phones shortly!</Text>
-            )}
-          </View>
+            </View>
+          ) : (
+            renderSpotlightPanel(
+              triviaPhase === 'round_complete'
+                ? 'BETWEEN ROUNDS • NEXT ROUND SOON'
+                : 'TRIVIA LOBBY • SCAN TO JOIN'
+            )
+          )}
           {cfg.show_leaderboard ? renderLeaderboardPanel() : null}
         </View>
       );
@@ -549,16 +614,23 @@ export default function UniversalBigScreenTvRoute() {
       const prompt = liveWord?.subMode === 'WORD_ANAGRAM_BLITZ'
         ? liveWord?.anagramPrompt?.scrambled
         : liveWord?.vowelPrompt?.masked;
+      const wordActive =
+        (liveWord?.phase === 'playing' && Boolean(prompt)) ||
+        (liveWord?.phase === 'revealed' && Boolean(liveWord));
       return (
         <View style={s.splitRow}>
-          <View style={[s.rosterPanel, { borderColor: accentColor }]}>
-            <View style={s.panelHead}>
-              <Type size={22} color={accentColor} />
-              <Text style={[s.panelTitle, { color: accentColor }]}>WORD GAMES</Text>
+          {wordActive ? (
+            <View style={[s.rosterPanel, { borderColor: accentColor }]}>
+              <View style={s.panelHead}>
+                <Type size={22} color={accentColor} />
+                <Text style={[s.panelTitle, { color: accentColor }]}>WORD GAMES</Text>
+              </View>
+              <Text style={s.codeBig}>{prompt || 'LOBBY'}</Text>
+              <Text style={s.subText}>Race to unscramble from your phone!</Text>
             </View>
-            <Text style={s.codeBig}>{prompt || 'LOBBY'}</Text>
-            <Text style={s.subText}>Race to unscramble from your phone!</Text>
-          </View>
+          ) : (
+            renderSpotlightPanel('WORD GAMES • NEXT ROUND SOON')
+          )}
           {cfg.show_leaderboard ? renderLeaderboardPanel() : null}
         </View>
       );
@@ -567,32 +639,36 @@ export default function UniversalBigScreenTvRoute() {
     if (activeMode === 'party') {
       const cp = liveParty || tvState.party.catchphrase;
       const tele = tvState.party.telestrations;
+      const partyActive = (cp && cp.status !== 'lobby') || (tele && tele.status !== 'lobby');
       return (
         <View style={s.splitRow}>
-          <View style={[s.rosterPanel, { borderColor: accentColor }]}>
-            <View style={s.panelHead}>
-              <Flame size={22} color={accentColor} />
-              <Text style={[s.panelTitle, { color: accentColor }]}>PARTY MODE</Text>
-            </View>
-            {cp ? (
-              <View style={{ gap: 10 }}>
-                <Text style={s.heroTitle}>
-                  Team A {cp.teamAScore ?? cp.team_a_score ?? 0} — Team B {cp.teamBScore ?? cp.team_b_score ?? 0}
-                </Text>
-                <Text style={s.subText}>First to {cp.pointsToWin ?? cp.points_to_win ?? 7} wins!</Text>
+          {partyActive ? (
+            <View style={[s.rosterPanel, { borderColor: accentColor }]}>
+              <View style={s.panelHead}>
+                <Flame size={22} color={accentColor} />
+                <Text style={[s.panelTitle, { color: accentColor }]}>PARTY MODE</Text>
               </View>
-            ) : tele ? (
-              <Text style={s.heroTitle}>Telestrations • {tele.status.toUpperCase()}</Text>
-            ) : (
-              <Text style={s.subText}>Waiting for Host to start Catchphrase or Telestrations.</Text>
-            )}
-          </View>
+              {cp && cp.status !== 'lobby' ? (
+                <View style={{ gap: 10 }}>
+                  <Text style={s.heroTitle}>
+                    Team A {cp.teamAScore ?? cp.team_a_score ?? 0} — Team B {cp.teamBScore ?? cp.team_b_score ?? 0}
+                  </Text>
+                  <Text style={s.subText}>First to {cp.pointsToWin ?? cp.points_to_win ?? 7} wins!</Text>
+                </View>
+              ) : tele ? (
+                <Text style={s.heroTitle}>Telestrations • {tele.status.toUpperCase()}</Text>
+              ) : null}
+            </View>
+          ) : (
+            renderSpotlightPanel('UP NEXT: PARTY MODE • SPOTLIGHT')
+          )}
           {cfg.show_leaderboard ? renderLeaderboardPanel() : null}
         </View>
       );
     }
 
     // Default: Social Mixer
+    const socialIdle = tvState.social.active_block?.state !== 'active';
     return (
       <View style={s.splitRow}>
         <View style={[s.rosterPanel, { borderColor: accentColor }]}>
@@ -611,6 +687,7 @@ export default function UniversalBigScreenTvRoute() {
             ))}
           </View>
         </View>
+        {socialIdle || allPhotos.length > 0 ? renderSpotlightPanel('EVENT & LUDIVIC SPOTLIGHT') : null}
         {cfg.show_leaderboard ? renderLeaderboardPanel() : null}
       </View>
     );
@@ -919,4 +996,64 @@ const s = StyleSheet.create({
     paddingHorizontal: Spacing.xl,
   },
   tickerText: { color: NoirColors.gold, fontSize: 14, fontWeight: '800', textAlign: 'center' },
+  houseAdBox: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 18,
+    alignItems: 'center',
+    backgroundColor: Colors.background.black,
+    borderWidth: 1.5,
+    borderRadius: BorderRadius.md,
+    padding: 18,
+  },
+  houseAdLeft: { flex: 1, minWidth: 260, gap: 10, alignItems: 'flex-start' },
+  houseAdBrandRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  houseAdLogo: { width: 34, height: 34, borderRadius: 8 },
+  houseAdBrandName: { color: '#FFFFFF', fontSize: 13, fontWeight: '900', letterSpacing: 1.4 },
+  houseAdBrandTag: { color: Colors.text.secondary, fontSize: 11, fontWeight: '700' },
+  houseAdEyebrowPill: {
+    backgroundColor: NoirColors.goldSoft,
+    borderColor: NoirColors.gold,
+    borderWidth: 1,
+    borderRadius: BorderRadius.full,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  houseAdEyebrow: { color: '#FDE68A', fontSize: 11, fontWeight: '900', letterSpacing: 0.8 },
+  houseAdHeadline: { color: '#FFFFFF', fontSize: 28, fontWeight: '900', lineHeight: 32 },
+  houseAdAccent: { fontSize: 20, fontWeight: '900' },
+  houseAdRootsRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
+  houseAdRootCard: {
+    backgroundColor: Colors.background.inputBg,
+    borderWidth: 1,
+    borderRadius: BorderRadius.sm,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  houseAdRootWord: { color: NoirColors.gold, fontSize: 17, fontWeight: '900', fontStyle: 'italic' },
+  houseAdRootMeaning: { color: Colors.text.secondary, fontSize: 12, fontWeight: '700' },
+  houseAdPlus: { fontSize: 20, fontWeight: '900' },
+  houseAdModesRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  houseAdModePill: {
+    backgroundColor: Colors.background.inputBg,
+    borderWidth: 1,
+    borderRadius: BorderRadius.full,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  houseAdModeText: { color: '#E0E7FF', fontSize: 12, fontWeight: '800' },
+  houseAdBody: { color: Colors.text.secondary, fontSize: 14, lineHeight: 20 },
+  houseAdQrCol: {
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: Colors.background.inputBg,
+    borderWidth: 1.5,
+    borderRadius: BorderRadius.md,
+    padding: 14,
+    minWidth: 205,
+  },
+  houseAdCta: { color: NoirColors.gold, fontSize: 11, fontWeight: '900', letterSpacing: 0.7 },
+  houseAdCode: { color: '#FFFFFF', fontSize: 20, fontWeight: '900', letterSpacing: 4 },
+  houseAdUrlPill: { paddingHorizontal: 12, paddingVertical: 4, borderRadius: BorderRadius.full },
+  houseAdUrlText: { color: '#FFFFFF', fontSize: 12, fontWeight: '900' },
 });

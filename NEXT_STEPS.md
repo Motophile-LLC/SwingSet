@@ -1,78 +1,54 @@
 # Ludivic Next Steps
+**Last Updated:** December 15, 2026
 
 ## Current overall status
-- Roadmap structure exists and phases 0–7 are documented at a high level
-- Phases 0, 1, and 2 are marked Ready for Execution
-- Phases 3–7 still need deeper discovery before implementation
+- **Live Beta v1.0.0** is running on Expo SDK 58 (`com.motophile.ludivic`) with Supabase backend migrations `001`–`023`.
+- **Beta Builds & Web Companion Live:**
+  - iOS TestFlight: `https://testflight.apple.com/join/ywCwKVAN`
+  - Android APK: EAS `preview` build linked on `landing/`
+  - Web Landing Page, Host Playbook & Big Screen TV Companion: `https://www.ludivic.com` and `https://www.ludivic.com/tv` (Vercel static hosting)
+- **Shipped Feature Surface:** 4-tab layout (`Play`, `Nearby`, SwingSet-gated `Black Book`, `Profile`), streamlined 1-step mainstream onboarding, invite-only SwingSet Lifestyle gate, QR/PIN/NFC check-in, Saved/Followed Hosts, 6 live room modes (**Social Games**, **Trivia**, **Word Games**, **Party Mode [Catch Phrase & Telestrations]**, **Photo/MadLib Challenges**, **Murder Mystery**), **Play as Host**, and **Universal Big Screen TV + Host TV Studio**.
 
-## Recommended next focus
-### Primary next stage
-**Phase 2 — Host Event Creation and Management**
+## Recently Completed (Nov 20 – Dec 14, 2026)
+- [x] **Ludivic Rebrand & Invite-Only SwingSet Gate** (`015`, `d4325da`)
+- [x] **Saved / Followed Hosts** (`007`) & **Photo / MadLib Challenges with Storage-backed Host Inbox** (`008`, `018`, `7ee2d12`)
+- [x] **Monthly Trivia Sync & 2,200+ Question Bank** (`013`, `014`, `ebb2cb3`, solo default `546ed8e`)
+- [x] **Word Games Mode** — Anagram Blitz & Vowel Reveal (`012`, `772a991`)
+- [x] **Party Mode** — Catch Phrase / Taboo with phone-bump handoffs (`016`, `e5820ab`) & Phone-First Telestrations (`017`, `aebc329`)
+- [x] **UI Consolidation (4 Tabs) & QR Invite/Door-PIN Scanning** (`8566d79`, `3ee7626`)
+- [x] **Beta Landing Page, Host Playbook, Vercel Web Analytics & EAS Profiles** (`08de284`, `dad67de`, `b27f886`, `661c89d`)
+- [x] **12–20+ Player Stress-Test Hardening** — `expo-keep-awake`, Realtime sync, Storage uploads, `SECURITY DEFINER` & RLS hardening (`014`, `018`, `019`, `06f3557`)
+- [x] **Play as Host** across Trivia, Word Games, Social, Party, and Photos (`cdae220`)
+- [x] **Murder Mystery Module** — 3 story packs (including SwingSet-exclusive *Midnight at the Masquerade*), live Bystander late-joiner, anti-spoiler RLS (`020`, `021`, `310ad95`)
+- [x] **Universal Multi-Game Big Screen TV (`ludivic.com/tv`) & Host TV Studio** (`022`, `023`, `3de5444`–`499cff8`)
 
-Why this is next:
-- It connects the product rules from Phase 0 to the attendee flow in Phase 1
-- It determines how hosts actually create and control events
-- It influences data structure, game setup, and future implementation choices
+## Immediate Next Priorities
 
-## Phase 2 key open questions
-- How should template storage/editing work technically in later phases?
-- Are there any special-case block types that need different state rules later?
+### 1. Live Venue & 12–20+ Player Beta Stress Test (Primary Focus)
+- Run a full live event with 12–20+ mixed iOS TestFlight and Android APK devices plus a Smart TV / laptop connected to `https://www.ludivic.com/tv/<CODE>`.
+- Verify **Play as Host**, Trivia (Solo & Captain Consensus), Catch Phrase phone-bump + 3-char fallback, Telestrations synced reveals, Murder Mystery late-joiner (`join_mystery_as_bystander`), and Host TV Studio updates under real venue Wi-Fi/cellular conditions.
 
-## Suggested immediate workflow
-1. Treat Phase 2 as completed and confirmed
-2. Choose the next planning focus
-3. Update the next phase document in discovery
-4. Record locked decisions in `DECISIONS.md`
-5. Reassess the next phase status after discovery
+### 2. App Store & Google Play Public Launch Readiness
+- Add in-app **self-service account deletion** (required by Apple App Store & Google Play).
+- Publish finalized **Privacy Policy** and **Terms of Service** URLs (and confirm consent/camera copy).
+- Prepare store screenshots, descriptions, age rating, and production EAS submit (`eas.json` `production` profile / ASC App ID `6843199781`).
 
-## Secondary documentation improvements
-As future work, consider adding:
-- `COPILOT_PROMPT.md`
-- a simple glossary of terms
-- a feature inventory for v1 vs later
-- a risk / moderation note
+### 3. Founding Pilot (Phase 2) & Split-Rail Commercial Billing (Phase 3)
+- Run a ~60-day paywall-free **Founding Host & Venue Pilot** with explicit price anchors (`$39/mo` → `$19/mo` Year 1 for Founding Hosts; `$129/mo` → `$69/mo` Year 1 for Founding Venues; `$14.99` Event Pass; `$79/event` or `$149/mo` SwingSet Promoter) in exchange for 3+ events, feedback, and testimonials.
+- After pilot validation, wire **Mobile IAP** (one-off consumer Event Passes) and **Web Stripe / invoicing** (Pro Independent Host, decoupled Venue B2B via `venues` / `venue_members`, and web-only SwingSet Promoter) to `public.profiles` (`subscription_tier`, `subscription_status`, `subscription_expires_at`, `can_host_events`) protected by `guard_profile_privileged_columns()`.
+
+### 4. Tier 2 Multi-Venue Route Transitions (Phase 5 Polish)
+- Complete the live multi-stop transition experience for Tier 2 Pro hosts (15-minute warning alerts, destination travel screen, and next-venue arrival confirmation).
+
+### 5. Horizon 2 / Post-Traction & Content Expansion
+- Turn on efficiency-normalized, size-bracketed **Local & National Venue Ranking Boards** once event volume prevents empty boards.
+- Pilot a lightweight **weekly 60–90 min automated national trivia** night before scaling multi-night feeds, plus a role-based **Venue web timeline & zero-egress video signage** portal (e.g., Cloudflare R2) and plain-language executive pacing/retention dashboards.
+- Ship additional **Murder Mystery** story packs and ongoing monthly **Trivia** packs (`import_trivia_pack`), add the host round-rating feedback loop, and revisit optional **Paid Attendee Tier** perks.
+
+---
 
 ## Rule for future sessions
-Before asking new questions, first summarize:
-- what is already decided
-- what remains open
-- which single stage is the best next focus
-
-## Current recommendation to copilot
-Stay in planning mode unless execution is explicitly requested.
-
-
-## v1 Execution Priorities (Simplified v1)
-- Focus on a usable v1 model: streamlined guest onboarding, Google & Apple SSO authentication, single-venue event rooms, and an Auto/Host Control deck where hosts can start and stop random game rounds with minimal friction.
-- Multi-venue routing and complex route planning are deferred to post-v1 research and gameplay testing.
-
-## Product Direction Update — Public Discovery, Host Tiers & Photo Challenges (Nov 16, 2026)
-Captured from brainstorming session (also recorded in `PROJECT_OVERVIEW.md` and `DECISIONS.md`):
-
-### Decided
-- **Main App Brand — Ludivic:** Mainstream neighborhood social gaming brand is **Ludivic** (*"Your community, in play."*), while **SwingSet** is preserved strictly as the invitation-only Lifestyle section.
-- **"Nearby" Discovery Tab:** Replaces "Venues" as the top-level discovery surface so users have a reason to open the app between events to find **Public** events happening near them. ("Venues" remains inside the event model for single- and multi-location planning.)
-- **Event Creation Step 1 — Public vs. Private:** First question in host event creation is **Public** (listed in Nearby) vs. **Private** (invite-only, hidden from Nearby).
-- **Lifestyle Isolation:** **Lifestyle** events are always **Private & invitation-only**, hidden from **Nearby**, and only creatable by hosts who have unlocked SwingSet. Mainstream events carry clear category badges (`Trivia Night`, `Social Mixer`, `Singles`, `Bar / Pub Crawl`, `Corporate / Team`).
-- **Public Event Discovery & Entry:** Public events in Nearby show their **address**; joining/check-in happens at the venue via **door code or NFC/QR tap**.
-- **Monetization & Tiers:**
-  - **Attendees:** Free (future paid attendee tier deferred for later).
-  - **Hosts:** All hosts pay, split into **2 tiers**:
-    - **Tier 1 (Standard Host):** Single-location events only, Public & Private events, simple planner (presets/standard games), solo host (or 1 co-host), basic challenge photos sent to host.
-    - **Tier 2 (Pro / Multi-Location Host):** Multi-location / multi-venue events (plus single-location), Public & Private events, advanced planner (custom timeline/prompts/saved templates), multiple co-hosts & transitions, live downtime photo screensaver/reel + curation.
-- **In-App Photo Challenges & Live Downtime Feed:**
-  - Attendees can take photos through the app for challenges/prompts.
-  - Photos are sent to the host's account for review and use.
-  - Hosts can display photos live inside the app during downtime between game rounds (e.g., as an event screensaver/reel).
-- **Trivia Module & Point System:**
-  - Supports **both** standalone **Trivia Night** events and Trivia rounds inside mixed social events.
-  - **Team Mode:** Captain is designated; teammates submit suggested answers, and the **Captain sees group answers and locks in the final answer** (Solo/Singles also supported).
-  - **Q&A Database:** Curated, genre-organized Trivia Q&A database (updated periodically). **Tier 1** pulls from the database; **Tier 2** can also write custom Q&A.
-  - **Points & Rankings:** Re-introduce a **point system** for Trivia / public game modes—supporting live leaderboards, cross-event score comparisons on public Trivia Nights, and ranked events by people/score.
-
-### Open Questions to Pick Up Next
-1. **Main App Name & SwingSet Separation (Completed):** Main app brand finalized as **Ludivic** (*"Your community, in play."*), with **SwingSet** kept strictly behind the invitation-only Lifestyle gate.
-2. **3-Tier Ranking Boards (Event / Local / National — Local/National Deferred):** Event-level live leaderboards are built in `TriviaModule.tsx`. Local & National ranking boards are intentionally **held off until post-launch traction** so the app doesn't show empty leaderboards early on.
-3. **Follow / Save Hosts:** Add a "Follow Host" button on event cards & a "Saved Hosts / Upcoming Events" view.
-4. **In-App Photo Challenges & Live Downtime Feed:** Build the camera + Host Inbox + live screensaver reel.
-5. **Paid Attendee Tier (Later):** Revisit what perks would justify a paid attendee tier down the road.
+Before proposing new work or asking questions, first review `HANDOVER.md`, `DECISIONS.md`, and this file (`NEXT_STEPS.md`) and summarize:
+- what is already shipped/decided,
+- what remains open, and
+- the single best next focus.

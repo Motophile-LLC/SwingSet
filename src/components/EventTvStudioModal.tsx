@@ -32,6 +32,7 @@ import {
   X,
 } from 'lucide-react-native';
 import { BorderRadius, Colors, Spacing } from '@/constants/theme';
+import { LUDIVIC_HOUSE_ADS } from '@/src/data/ludivicHouseAds';
 import { getPublicWebUrl } from '@/src/lib/runtimeUrls';
 import { supabase } from '@/src/lib/supabase';
 import {
@@ -497,6 +498,32 @@ export function EventTvStudioModal({
                   ))}
                 </View>
 
+                {/* Included Ludivic House Promo Slides */}
+                <View style={s.groupCard}>
+                  <View style={s.groupHeadRow}>
+                    <Text style={s.groupLabel}>INCLUDED LUDIVIC PROMO PACK (3 ADS)</Text>
+                    <View style={s.includedBadge}>
+                      <Text style={s.includedBadgeText}>ALWAYS INCLUDED</Text>
+                    </View>
+                  </View>
+                  <Text style={s.helperText}>
+                    Automatically rotates with your sponsor &amp; event photos whenever games are idle or between rounds. Upload your own sponsor photos above to mix them together.
+                  </Text>
+                  {LUDIVIC_HOUSE_ADS.map((ad, idx) => (
+                    <View key={ad.id} style={s.houseAdPreviewRow}>
+                      <Text style={s.houseAdPreviewNum}>{idx + 1}</Text>
+                      <View style={{ flex: 1 }}>
+                        <Text style={s.houseAdPreviewTitle}>
+                          {ad.headline} {ad.accentLine}
+                        </Text>
+                        <Text style={s.houseAdPreviewSub} numberOfLines={2}>
+                          {ad.body}
+                        </Text>
+                      </View>
+                    </View>
+                  ))}
+                </View>
+
                 {/* Color Theme */}
                 <View style={s.groupCard}>
                   <View style={s.groupHeadRow}>
@@ -885,6 +912,37 @@ const s = StyleSheet.create({
   photoItemRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   photoThumb: { width: 48, height: 48, borderRadius: BorderRadius.sm },
   iconRemoveBtn: { padding: 8 },
+  includedBadge: {
+    backgroundColor: 'rgba(16, 185, 129, 0.16)',
+    borderColor: 'rgba(16, 185, 129, 0.45)',
+    borderWidth: 1,
+    borderRadius: BorderRadius.full,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  includedBadgeText: { color: '#6EE7B7', fontSize: 10, fontWeight: '900', letterSpacing: 0.6 },
+  houseAdPreviewRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: Colors.background.inputBg,
+    borderRadius: BorderRadius.sm,
+    padding: 10,
+  },
+  houseAdPreviewNum: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    textAlign: 'center',
+    textAlignVertical: 'center',
+    lineHeight: 24,
+    backgroundColor: 'rgba(90, 107, 255, 0.22)',
+    color: '#A5B4FC',
+    fontSize: 12,
+    fontWeight: '900',
+  },
+  houseAdPreviewTitle: { color: Colors.text.primary, fontSize: 13, fontWeight: '800' },
+  houseAdPreviewSub: { color: Colors.text.muted, fontSize: 11, marginTop: 2 },
   input: {
     backgroundColor: Colors.background.inputBg,
     borderColor: Colors.border.steelGray,

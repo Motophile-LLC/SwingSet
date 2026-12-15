@@ -1,4 +1,5 @@
 # Ludivic Project Overview
+**Last Updated:** December 15, 2026 (**Live Beta v1.0.0**)
 
 ## Product brand
 - **Brand Name:** **Ludivic**
@@ -8,13 +9,13 @@
 - **Gated Lifestyle Space:** **SwingSet** (strictly invitation-only inside Ludivic)
 
 ## Product summary
-Ludivic is a hyper-local social gaming and interaction app for hosted events—supporting both **Public** neighborhood events discoverable via **Nearby** and **Private** invitation-only events (including the isolated, invite-only **SwingSet** Lifestyle space). It is designed to help attendees connect in person through guided participation, Trivia, Word Games, icebreakers, event-specific games, and privacy-respecting contact exchange.
+Ludivic is a hyper-local social gaming and interaction app for hosted events—supporting both **Public** neighborhood events discoverable via **Nearby** and **Private** invitation-only events (including the isolated, invite-only **SwingSet** Lifestyle space). It brings people together in person through 6 live room modes—**Social Games**, **Trivia**, **Word Games**, **Party Mode** (**Catch Phrase / Taboo** and **Phone-First Telestrations**), **Photo & MadLib Challenges**, and **Murder Mystery**—plus **Play as Host** participation, a **Universal Big Screen TV Companion** (`https://www.ludivic.com/tv`) with **Host TV Studio**, and privacy-respecting mutual contact exchange.
 
 The product supports mainstream neighborhood audiences and—strictly behind the invitation-only SwingSet gate—lifestyle communities. The app is not intended to promote sex, hookups, explicit content, or in-app chatting. Its purpose is to create fun, structured, real-world social interaction.
 
 ## Core goals
 - Encourage people to put phones down and talk
-- Help hosts run better social events
+- Help hosts run better social events (in-person and on venue Big Screen TVs)
 - Help attendees connect through guided participation
 - Support consent-aware, privacy-respecting interaction
 - Make event experiences feel premium, exclusive, and intentional
@@ -41,30 +42,28 @@ Primary audience:
 - attendees
 
 Audience support model:
-- built for lifestyle/swinger communities
-- adaptable to vanilla/non-lifestyle social events
-- configurable by event type and host needs
+- adaptable to mainstream neighborhood / vanilla social events (Trivia Nights, Social Mixers, Singles, Bar/Pub Crawls, Corporate/Team)
+- supports invitation-only Lifestyle communities strictly behind the SwingSet gate
+- configurable by event type, category, and host tier
 
 ## Access model
-- **Nearby** discovery for **Public** mainstream neighborhood events (events-first discovery; Lifestyle events are always private and never shown in Nearby)
-- Invitation-only access for **Private** events and the gated **SwingSet** Lifestyle space
+- **Nearby** discovery for **Public** mainstream neighborhood events (events-first discovery; Lifestyle events are always private and never shown in Nearby), plus **Saved / Followed Hosts**
+- Invitation-only access for **Private** events and the gated **SwingSet** Lifestyle space (`app/swingset-gate.tsx`)
 - No attendee search/discovery
-- Private profiles
+- Private, persistent profiles
 - Event-specific participation
-- Attendees are free; all hosts pay (2 tiers: Tier 1 single-location + simple planner, Tier 2 multi-location + advanced planner; both support Public and Private events)
+- Attendees are free; hosts monetize via a 3-offer V1 lineup (**Free Starter** up to 8 players, Mobile IAP one-off **Event Pass**, and Web Stripe **Pro Independent Host** / **Decoupled Venue B2B** accounts, plus web-only **SwingSet Promoter** billing), rolled out after a 60-day Founding Pilot
 
 ## Core product rules already established
 - App name: Ludivic (with SwingSet as the invitation-only Lifestyle section)
 - Default attendee language: attendees
-- Attendee profiles are detailed before the event
-- Profiles can be edited before the event
-- Some profile edits may be limited during an active event
-- Event-day photo is required when the event begins, not at install
-- Profiles become dormant after the event
-- Contact exchange is mutual only
+- Streamlined 1-step mainstream sign-up (Google/Apple SSO auto-fill + Display Name + optional Home City); multi-step Lifestyle setup lives strictly behind the SwingSet invite gate
+- Profiles persist across logins (static private profiles & Contact Vault) while remaining non-searchable; event-specific check-ins and contact confirmation still govern live events
+- Event-day / challenge photos use explicit consent notices and Storage-backed uploads
+- Contact exchange is mutual only (unlocked via **Taps Tonight** or the SwingSet-gated **Little Black Book**)
 - No in-app messaging
-- Hosts can manage events live and adapt during the event
-- Events may be single-venue or multi-venue
+- Hosts can manage events live (including **Play as Host**, live mode switching, and **Host TV Studio** customization)
+- Events may be single-venue or multi-venue (Tier 2)
 
 ## Current roadmap structure
 - Phase 0 — Product Rules and Scope
@@ -77,16 +76,22 @@ Audience support model:
 - Phase 7 — Persistence and Production Hardening
 
 ## Current project status
-- Core product direction defined in roadmap docs
-- Phases 0, 1, and 2 are marked Ready for Execution
-- Phases 3–7 contain goals and open decisions that still need discovery and definition
+- **Built & Live in Beta (v1.0.0):**
+  - Core Expo Router mobile/web app (`com.motophile.ludivic`), Supabase backend (migrations `001`–`023`), iOS TestFlight & Android APK builds, and Vercel-hosted landing page (`ludivic.com`) + Host Playbook.
+  - 4-tab layout (`Play`, `Nearby`, gated `Black Book`, `Profile`), streamlined onboarding, SwingSet invite-only gate, QR/PIN check-in, and Saved Hosts.
+  - All 6 live room modes (Social Catalyst Games, Solo/Team Trivia with 2,200+ questions & monthly sync, Word Games, Catch Phrase/Taboo with phone-bump handoffs, Phone-First Telestrations, Photo/MadLib Challenges with Host Inbox, and Murder Mystery with 3 story packs) + **Play as Host**.
+  - **Universal Big Screen TV Companion** (`ludivic.com/tv`) and **Host TV Studio** (`EventTvStudioModal.tsx`) broadcasting all games + top-5 Unified Event Leaderboard.
+  - Hardened for 12–20+ concurrent players (`expo-keep-awake`, Realtime sync, Storage-backed photo uploads, `SECURITY DEFINER` `search_path` hardening, and profile column protection).
+- **Remaining for Public Launch & Post-Beta:**
+  - Live 12–20+ player venue & Big Screen TV stress testing.
+  - App Store / Google Play public launch requirements (in-app account deletion, public privacy/terms pages, store listing assets).
+  - Phase 2 (60-day paywall-free Founding Pilot) followed by Phase 3 split-rail billing (Mobile IAP Event Passes + Web Stripe Pro Host / decoupled `venues` B2B / web-only SwingSet Promoter) tied to `subscription_tier` / `can_host_events`.
+  - Full Tier 2 multi-venue route transition UX polish, plus **Horizon 2 (post-traction)** upgrades: efficiency-normalized Local/National Venue Leaderboards, a lightweight 60–90 min weekly automated national trivia pilot, and a Venue web timeline/signage portal.
 
 ## Recommended working method
-- Discovery first
-- Ask focused questions in small batches
-- Document decisions before coding whenever possible
-- Mark stages as Ready for Execution before implementation
-- Keep tracking docs updated continuously
+- Keep tracking docs (`HANDOVER.md`, `DECISIONS.md`, `NEXT_STEPS.md`, `ROADMAP.md`) aligned with shipped code
+- Validate multi-player flows on real iOS/Android devices and venue TVs before public store release
+- Preserve privacy, consent, and non-technical host usability as core constraints
 
 ## Key principles for future development
 - Real-world interaction comes first
