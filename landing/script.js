@@ -7,6 +7,12 @@ const BETA_CONFIG = {
 
 const iosBtn = document.getElementById('ios-download-btn');
 const androidBtn = document.getElementById('android-download-btn');
+const inviteIosBtn = document.getElementById('invite-ios-btn');
+const inviteAndroidBtn = document.getElementById('invite-android-btn');
+const roomJoinBanner = document.getElementById('room-join-banner');
+const roomJoinCodeEl = document.getElementById('room-join-code');
+const roomJoinCodeInlineEl = document.getElementById('room-join-code-inline');
+const openInAppBtn = document.getElementById('open-in-app-btn');
 const feedbackBtn = document.getElementById('feedback-btn');
 const downloadNotice = document.getElementById('download-notice');
 const inviteCodeInput = document.getElementById('invite-code-input');
@@ -32,6 +38,31 @@ function wireDownloadButton(button, url, platformLabel) {
 
 wireDownloadButton(iosBtn, BETA_CONFIG.iosTestFlightUrl, 'iPhone (TestFlight)');
 wireDownloadButton(androidBtn, BETA_CONFIG.androidApkUrl, 'Android (APK)');
+wireDownloadButton(inviteIosBtn, BETA_CONFIG.iosTestFlightUrl, 'iPhone (TestFlight)');
+wireDownloadButton(inviteAndroidBtn, BETA_CONFIG.androidApkUrl, 'Android (APK)');
+
+function extractInviteCodeFromLocation() {
+  const pathMatch = window.location.pathname.match(/^\/invite\/([^/?#]+)/i);
+  const raw = pathMatch?.[1]
+    ? decodeURIComponent(pathMatch[1])
+    : new URLSearchParams(window.location.search).get('join') ||
+      new URLSearchParams(window.location.search).get('code') ||
+      '';
+  return raw.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
+}
+
+const pendingRoomCode = extractInviteCodeFromLocation();
+if (pendingRoomCode && roomJoinBanner) {
+  if (roomJoinCodeEl) roomJoinCodeEl.textContent = pendingRoomCode;
+  if (roomJoinCodeInlineEl) roomJoinCodeInlineEl.textContent = pendingRoomCode;
+  if (openInAppBtn) {
+    openInAppBtn.href = `ludivic://invite/${encodeURIComponent(pendingRoomCode)}`;
+  }
+  roomJoinBanner.hidden = false;
+  if (inviteCodeInput && !inviteCodeInput.value) {
+    inviteCodeInput.value = pendingRoomCode;
+  }
+}
 
 if (feedbackBtn && BETA_CONFIG.feedbackUrl) {
   feedbackBtn.href = BETA_CONFIG.feedbackUrl;

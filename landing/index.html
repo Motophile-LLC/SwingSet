@@ -9,9 +9,9 @@
       content="Ludivic Beta — Phone-first party games and icebreakers. One host runs the room, everyone plays from their own phone."
     />
     <title>Ludivic Beta — Phone-First Party Games &amp; Icebreakers</title>
-    <link rel="icon" type="image/png" href="./ludivic-logo.png" />
-    <link rel="stylesheet" href="./styles.css" />
-    <script src="./script.js" defer></script>
+    <link rel="icon" type="image/png" href="/ludivic-logo.png" />
+    <link rel="stylesheet" href="/styles.css?v=2" />
+    <script src="/script.js?v=2" defer></script>
     <script>
       window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };
     </script>
@@ -24,7 +24,7 @@
       <div class="container header-inner">
         <a class="brand" href="#top" aria-label="Ludivic Beta Home">
           <img
-            src="./ludivic-logo.png"
+            src="/ludivic-logo.png"
             alt=""
             width="32"
             height="32"
@@ -46,10 +46,45 @@
       <!-- HERO & DOWNLOADS -->
       <section id="download" class="hero">
         <div class="container hero-inner">
+          <section id="room-join-banner" class="room-join-banner" hidden aria-live="polite">
+            <div class="room-join-eyebrow">LIVE EVENT INVITE</div>
+            <h2 class="room-join-title">
+              Joining Room <span id="room-join-code" class="room-join-code">------</span>
+            </h2>
+            <p class="room-join-copy">
+              Download Ludivic below, sign in, and enter code <strong id="room-join-code-inline">------</strong> to jump straight in.
+            </p>
+            <div class="cta-row room-join-actions">
+              <a id="invite-ios-btn" class="btn btn-primary" href="#download">
+                <span class="btn-title">Download for iPhone</span>
+                <span class="btn-meta">TestFlight Beta</span>
+              </a>
+              <a id="invite-android-btn" class="btn btn-secondary" href="#download">
+                <span class="btn-title">Download for Android</span>
+                <span class="btn-meta">Direct APK Install</span>
+              </a>
+            </div>
+            <div class="room-join-secondary">
+              <a id="open-in-app-btn" class="room-open-app-link" href="#">
+                Already have Ludivic? Open Room in App &rarr;
+              </a>
+              <button
+                id="copy-room-code-btn"
+                type="button"
+                class="room-copy-btn copy-button"
+                command="--copy"
+                commandfor="room-join-code"
+              >
+                Copy Code
+              </button>
+              <span class="tip" role="status" aria-live="polite"></span>
+            </div>
+          </section>
+
           <div class="eyebrow">BETA ACCESS • PHONE-FIRST PARTY GAMES</div>
           <div class="hero-brand">
             <img
-              src="./ludivic-logo.png"
+              src="/ludivic-logo.png"
               alt=""
               width="68"
               height="68"

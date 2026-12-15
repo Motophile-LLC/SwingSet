@@ -314,6 +314,11 @@ function getTvConfig() {
   };
 }
 
+function getJoinQrUrl(inviteCode) {
+  const clean = normalizeCode(inviteCode);
+  return clean ? `https://ludivic.com/invite/${encodeURIComponent(clean)}` : 'https://ludivic.com/';
+}
+
 function renderQrIntoImg(imgEl, text, width) {
   const cacheKey = `${text}|${width}`;
   const cached = qrDataUrlCache.get(cacheKey);
@@ -375,7 +380,7 @@ function applyBrandingChrome() {
     tvCornerCode.textContent = ev.invite_code;
     if (lastQrCodeRendered !== ev.invite_code) {
       lastQrCodeRendered = ev.invite_code;
-      renderQrIntoImg(tvCornerQrImg, `ludivic://invite/${ev.invite_code}`, 132);
+      renderQrIntoImg(tvCornerQrImg, getJoinQrUrl(ev.invite_code), 132);
     }
   } else {
     tvCornerQr.hidden = true;
@@ -554,7 +559,7 @@ function buildWelcomeView() {
   brandHead.appendChild(brandLogo);
   const brandText = el('div', 'qr-brand-text');
   brandText.appendChild(el('span', 'qr-brand-name', 'LUDIVIC'));
-  brandText.appendChild(el('span', 'qr-brand-sub', 'Play Live on Your Phone'));
+  brandText.appendChild(el('span', 'qr-brand-sub', 'Get the App • ludivic.com'));
   brandHead.appendChild(brandText);
   qrPanel.appendChild(brandHead);
 
@@ -565,7 +570,7 @@ function buildWelcomeView() {
   qrImg.height = 260;
   qrFrame.appendChild(qrImg);
   qrPanel.appendChild(qrFrame);
-  renderQrIntoImg(qrImg, `ludivic://invite/${ev.invite_code}`, 280);
+  renderQrIntoImg(qrImg, getJoinQrUrl(ev.invite_code), 280);
   qrPanel.appendChild(el('p', 'big-code', ev.invite_code));
   qrPanel.appendChild(
     el('p', 'welcome-subtitle', cfg.subtitle || `${(tvState.attendees || []).length} guests checked in`)
@@ -632,7 +637,7 @@ function buildBrandedQrCard(inviteCode) {
 
   const brandText = el('div', 'qr-brand-text');
   brandText.appendChild(el('span', 'qr-brand-name', 'LUDIVIC'));
-  brandText.appendChild(el('span', 'qr-brand-sub', 'Play Live on Your Phone'));
+  brandText.appendChild(el('span', 'qr-brand-sub', 'Get the App • ludivic.com'));
   brandHead.appendChild(brandText);
   card.appendChild(brandHead);
 
@@ -645,7 +650,7 @@ function buildBrandedQrCard(inviteCode) {
   qrImg.height = 220;
   qrFrame.appendChild(qrImg);
   card.appendChild(qrFrame);
-  renderQrIntoImg(qrImg, `ludivic://invite/${inviteCode}`, 240);
+  renderQrIntoImg(qrImg, getJoinQrUrl(inviteCode), 240);
 
   card.appendChild(el('p', 'trivia-qr-code', inviteCode));
   return card;
@@ -982,7 +987,7 @@ function buildMysteryViews(mm) {
     qrImg.height = 210;
     qrFrame.appendChild(qrImg);
     qrPanel.appendChild(qrFrame);
-    renderQrIntoImg(qrImg, `ludivic://invite/${ev.invite_code}`, 210);
+    renderQrIntoImg(qrImg, getJoinQrUrl(ev.invite_code), 210);
     qrPanel.appendChild(el('p', 'big-code', ev.invite_code));
 
     const rosterPanel = el('section', 'tv-panel');

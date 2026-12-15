@@ -24,6 +24,10 @@
   box-sizing: border-box;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 html {
   scroll-behavior: smooth;
   background-color: var(--bg-black);
@@ -176,6 +180,89 @@ a {
   flex-direction: column;
   align-items: flex-start;
   gap: 1.25rem;
+}
+
+/* Room Invite Banner (/invite/:code) */
+.room-join-banner {
+  inline-size: 100%;
+  background: linear-gradient(145deg, rgba(90, 107, 255, 0.16), rgba(22, 22, 34, 0.96));
+  border: 2px solid var(--accent-primary);
+  border-radius: var(--radius-lg);
+  padding: 1.35rem 1.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.room-join-eyebrow {
+  font-size: 0.75rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: var(--accent-emerald);
+}
+
+.room-join-title {
+  font-size: clamp(1.35rem, 3vw, 1.9rem);
+  font-weight: 900;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.room-join-code {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  letter-spacing: 0.16em;
+  background: var(--bg-black);
+  border: 1px solid var(--border-steel);
+  border-radius: var(--radius-sm);
+  padding: 0.2rem 0.65rem;
+  color: #ffffff;
+}
+
+.room-join-copy {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.96rem;
+}
+
+.room-join-actions {
+  margin-block-start: 0.2rem;
+}
+
+.room-join-secondary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1rem;
+  margin-block-start: 0.2rem;
+}
+
+.room-open-app-link {
+  color: var(--text-accent);
+  font-weight: 700;
+  font-size: 0.92rem;
+  text-decoration: none;
+}
+
+.room-open-app-link:hover {
+  text-decoration: underline;
+}
+
+.room-copy-btn {
+  background: var(--bg-dark-steel);
+  color: var(--text-primary);
+  border: 1px solid var(--border-steel);
+  border-radius: var(--radius-sm);
+  padding: 0.45rem 0.85rem;
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.room-copy-btn:hover {
+  border-color: var(--accent-primary);
 }
 
 .eyebrow {
