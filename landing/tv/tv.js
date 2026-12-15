@@ -510,7 +510,7 @@ function getAllCombinedPhotos() {
 }
 
 function buildPhotoWallPanel(titleText) {
-  const panel = el('section', 'tv-panel accent-border');
+  const panel = el('section', 'tv-panel photo-wall-panel accent-border');
   panel.appendChild(el('h2', 'panel-heading', titleText || 'Live Photo Wall'));
 
   const all = getAllCombinedPhotos();
@@ -532,7 +532,7 @@ function buildPhotoWallPanel(titleText) {
   img.alt = current.caption;
   wrap.appendChild(img);
   wrap.appendChild(el('p', 'photo-caption', current.caption));
-  wrap.appendChild(el('p', 'cast-meta', `Shared by ${current.by} • ${(slideIndex % all.length) + 1} of ${all.length}`));
+  wrap.appendChild(el('p', 'photo-meta', `Shared by ${current.by} • ${(slideIndex % all.length) + 1} of ${all.length}`));
   panel.appendChild(wrap);
   return panel;
 }
@@ -544,17 +544,31 @@ function buildWelcomeView() {
 
   const qrPanel = el('section', 'tv-panel qr-card accent-border');
   qrPanel.appendChild(el('h2', 'panel-heading', 'Join the Event'));
+
+  const brandHead = el('div', 'qr-brand-head');
+  const brandLogo = el('img', 'qr-brand-logo');
+  brandLogo.src = '/ludivic-logo.png';
+  brandLogo.alt = 'Ludivic Logo';
+  brandLogo.width = 40;
+  brandLogo.height = 40;
+  brandHead.appendChild(brandLogo);
+  const brandText = el('div', 'qr-brand-text');
+  brandText.appendChild(el('span', 'qr-brand-name', 'LUDIVIC'));
+  brandText.appendChild(el('span', 'qr-brand-sub', 'Play Live on Your Phone'));
+  brandHead.appendChild(brandText);
+  qrPanel.appendChild(brandHead);
+
   const qrFrame = el('div', 'qr-frame');
-  const qrImg = el('img');
+  const qrImg = el('img', 'welcome-qr-img');
   qrImg.alt = `QR Invite for room ${ev.invite_code}`;
-  qrImg.width = 210;
-  qrImg.height = 210;
+  qrImg.width = 260;
+  qrImg.height = 260;
   qrFrame.appendChild(qrImg);
   qrPanel.appendChild(qrFrame);
-  renderQrIntoImg(qrImg, `ludivic://invite/${ev.invite_code}`, 210);
+  renderQrIntoImg(qrImg, `ludivic://invite/${ev.invite_code}`, 280);
   qrPanel.appendChild(el('p', 'big-code', ev.invite_code));
   qrPanel.appendChild(
-    el('p', 'subtle-copy', cfg.subtitle || `${(tvState.attendees || []).length} guests checked in`)
+    el('p', 'welcome-subtitle', cfg.subtitle || `${(tvState.attendees || []).length} guests checked in`)
   );
 
   const rightNode =
