@@ -526,7 +526,7 @@ export default function UniversalBigScreenTvRoute() {
             </View>
             {q ? (
               <View style={{ gap: 10 }}>
-                <Text style={s.heroTitle}>{q.prompt}</Text>
+                <Text style={s.heroTitle}>{q.question || q.prompt}</Text>
                 {(q.options || []).map((opt: string, idx: number) => {
                   const isCorrect = revealed && idx === q.correctIndex;
                   return (

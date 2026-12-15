@@ -39,6 +39,7 @@ const tvClockValue = document.getElementById('tv-clock-value');
 const tvClockStatus = document.getElementById('tv-clock-status');
 const tvPhaseBadge = document.getElementById('tv-phase-badge');
 const tvConnDot = document.getElementById('tv-conn-dot');
+const tvWorkspace = document.getElementById('tv-workspace');
 const tvStage = document.getElementById('tv-stage');
 const tvCornerQr = document.getElementById('tv-corner-qr');
 const tvCornerQrImg = document.getElementById('tv-corner-qr-img');
@@ -77,6 +78,7 @@ let soundEnabled = false;
 let audioCtx = null;
 let wakeLock = null;
 let lastQrCodeRendered = '';
+const qrDataUrlCache = new Map();
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -313,6 +315,12 @@ function getTvConfig() {
 }
 
 function renderQrIntoImg(imgEl, text, width) {
+  const cacheKey = `${text}|${width}`;
+  const cached = qrDataUrlCache.get(cacheKey);
+  if (cached) {
+    imgEl.src = cached;
+    return;
+  }
   void getQrLib().then((mod) => {
     const QRCode = mod?.default || mod;
     if (!QRCode?.toDataURL) return;
@@ -322,6 +330,7 @@ function renderQrIntoImg(imgEl, text, width) {
       color: { dark: '#0A0A10', light: '#FFFFFF' },
     })
       .then((url) => {
+        qrDataUrlCache.set(cacheKey, url);
         imgEl.src = url;
       })
       .catch(() => {});
@@ -350,9 +359,15 @@ function applyBrandingChrome() {
     tvPhaseBadge.textContent = MODE_LABELS[mode] || 'LIVE';
   }
 
-  // Persistent corner QR
+  const isTriviaBroadcast = cfg.screen_mode === 'auto' && mode === 'trivia';
+  if (tvWorkspace) {
+    tvWorkspace.classList.toggle('is-trivia', isTriviaBroadcast);
+  }
+
+  // Persistent corner QR (hidden during welcome, mystery lobby, and Trivia broadcast which renders its own branded sidebar QR)
   const hideCorner =
     cfg.screen_mode === 'welcome' ||
+    isTriviaBroadcast ||
     (cfg.screen_mode === 'auto' && mode === 'murder_mystery' && tvState.murder_mystery?.session?.phase === 'lobby');
 
   if (cfg.show_join_qr && !hideCorner) {
@@ -589,62 +604,199 @@ function buildSocialView() {
   return [split];
 }
 
+function buildBrandedQrCard(inviteCode) {
+  const card = el('aside', 'tv-panel trivia-qr-card accent-border');
+  card.setAttribute('aria-label', 'Join Event QR Code');
+
+  const brandHead = el('div', 'qr-brand-head');
+  const logo = el('img', 'qr-brand-logo');
+  logo.src = '/ludivic-logo.png';
+  logo.alt = 'Ludivic Logo';
+  logo.width = 44;
+  logo.height = 44;
+  brandHead.appendChild(logo);
+
+  const brandText = el('div', 'qr-brand-text');
+  brandText.appendChild(el('span', 'qr-brand-name', 'LUDIVIC'));
+  brandText.appendChild(el('span', 'qr-brand-sub', 'Play Live on Your Phone'));
+  brandHead.appendChild(brandText);
+  card.appendChild(brandHead);
+
+  card.appendChild(el('p', 'corner-tag', 'SCAN TO JOIN'));
+
+  const qrFrame = el('div', 'qr-frame trivia-qr-frame');
+  const qrImg = el('img', 'trivia-qr-img');
+  qrImg.alt = `Join room ${inviteCode}`;
+  qrImg.width = 220;
+  qrImg.height = 220;
+  qrFrame.appendChild(qrImg);
+  card.appendChild(qrFrame);
+  renderQrIntoImg(qrImg, `ludivic://invite/${inviteCode}`, 240);
+
+  card.appendChild(el('p', 'trivia-qr-code', inviteCode));
+  return card;
+}
+
+function buildTriviaTop5Panel() {
+  const panel = el('section', 'tv-panel trivia-leader-card');
+  const teams =
+    liveTrivia?.playMode === 'teams' ? liveTrivia.teams || tvState.trivia?.teams || [] : [];
+
+  if (teams.length > 0) {
+    panel.appendChild(el('h2', 'panel-heading', 'Top 5 Teams'));
+    const sorted = [...teams].sort((a, b) => (b.score || 0) - (a.score || 0)).slice(0, 5);
+    const list = el('div', 'mini-leader-list');
+    sorted.forEach((t, idx) => {
+      const row = el('div', idx === 0 ? 'mini-leader-row top-1' : 'mini-leader-row');
+      row.appendChild(el('span', 'mini-leader-rank', `#${idx + 1}`));
+      row.appendChild(el('span', 'mini-leader-name', t.name || 'Team'));
+      row.appendChild(el('span', 'mini-leader-pts', `${t.score || 0} pts`));
+      list.appendChild(row);
+    });
+    panel.appendChild(list);
+    return panel;
+  }
+
+  panel.appendChild(el('h2', 'panel-heading', 'Top 5 Leaderboard'));
+  const baseRows = new Map();
+  for (const row of tvState?.leaderboard || []) {
+    if (!row?.user_id) continue;
+    baseRows.set(row.user_id, {
+      user_id: row.user_id,
+      display_name: row.display_name || 'Guest',
+      trivia_points: row.trivia_points || 0,
+      total_points: row.total_points || 0,
+    });
+  }
+
+  const soloScores = liveTrivia?.soloScores || {};
+  for (const [uid, info] of Object.entries(soloScores)) {
+    const liveScore = Number(info?.score || 0);
+    const existing = baseRows.get(uid);
+    if (existing) {
+      if (liveScore > existing.trivia_points) {
+        existing.total_points += liveScore - existing.trivia_points;
+        existing.trivia_points = liveScore;
+      }
+      if (info?.name && (!existing.display_name || existing.display_name === 'Guest')) {
+        existing.display_name = info.name;
+      }
+    } else {
+      baseRows.set(uid, {
+        user_id: uid,
+        display_name: info?.name || 'Player',
+        trivia_points: liveScore,
+        total_points: liveScore,
+      });
+    }
+  }
+
+  const top5 = Array.from(baseRows.values())
+    .sort((a, b) => (b.total_points || 0) - (a.total_points || 0) || a.display_name.localeCompare(b.display_name))
+    .slice(0, 5);
+
+  if (!top5.length) {
+    panel.appendChild(el('p', 'subtle-copy', 'Scores update live every round!'));
+    return panel;
+  }
+
+  const list = el('div', 'mini-leader-list');
+  top5.forEach((row, idx) => {
+    const item = el('div', idx === 0 ? 'mini-leader-row top-1' : 'mini-leader-row');
+    item.appendChild(el('span', 'mini-leader-rank', `#${idx + 1}`));
+    item.appendChild(el('span', 'mini-leader-name', row.display_name || 'Guest'));
+    item.appendChild(el('span', 'mini-leader-pts', `${row.total_points || 0} pts`));
+    list.appendChild(item);
+  });
+  panel.appendChild(list);
+  return panel;
+}
+
 function buildTriviaView() {
   const cfg = getTvConfig();
+  const ev = tvState.event;
   const q = liveTrivia?.activeQuestion;
-  const revealed = liveTrivia?.phase === 'revealed';
-  const split = el('div', 'stage-split');
+  const phase = liveTrivia?.phase || 'lobby';
+  const revealed = phase === 'revealed';
+  const questionText = q?.question || q?.prompt || '';
 
-  const qPanel = el('section', 'tv-panel accent-border');
-  qPanel.appendChild(
+  const hasSidebar = cfg.show_join_qr || cfg.show_leaderboard;
+  const layout = el('div', hasSidebar ? 'trivia-broadcast' : 'trivia-broadcast single-col');
+
+  const qPanel = el('section', 'tv-panel trivia-main-stage accent-border');
+  const metaRow = el('div', 'trivia-meta-row');
+  metaRow.appendChild(
     el(
       'h2',
       'panel-heading',
-      liveTrivia ? `Live Trivia • Round ${liveTrivia.roundNumber || 1}` : 'Live Trivia'
+      liveTrivia ? `LIVE TRIVIA • ROUND ${liveTrivia.roundNumber || 1}` : 'LIVE TRIVIA'
     )
   );
-
-  if (q) {
-    qPanel.appendChild(el('p', 'trivia-question', q.prompt));
-    const opts = el('div', 'options-grid');
-    (q.options || []).forEach((opt, idx) => {
-      const isCorrect = revealed && idx === q.correctIndex;
-      opts.appendChild(
-        el(
-          'div',
-          isCorrect ? 'option-card correct' : 'option-card',
-          `${String.fromCharCode(65 + idx)}. ${opt}`
-        )
-      );
-    });
-    qPanel.appendChild(opts);
-  } else {
-    qPanel.appendChild(el('h3', 'spotlight-title', 'Trivia Night Is Live'));
-    qPanel.appendChild(
-      el('p', 'subtle-copy', 'Teams & solo players answer from their phones when the Host launches a question.')
+  if (liveTrivia?.questionsPerRound && q) {
+    metaRow.appendChild(
+      el('span', 'trivia-chip', `Q${(liveTrivia.roundQuestionIndex || 0) + 1} / ${liveTrivia.questionsPerRound}`)
     );
   }
-
-  // Team vs Solo Standings
-  const rightCol = el('div', 'evidence-list');
-  const teams = liveTrivia?.teams || tvState.trivia?.teams || [];
-  if (teams.length > 0) {
-    const teamPanel = el('section', 'tv-panel accent-border');
-    teamPanel.appendChild(el('h2', 'panel-heading', 'Team Standings'));
-    const sorted = [...teams].sort((a, b) => (b.score || 0) - (a.score || 0));
-    for (const t of sorted.slice(0, 8)) {
-      const row = el('div', 'tally-row');
-      row.appendChild(el('span', null, t.name || 'Team'));
-      row.appendChild(el('span', 'tally-votes', `${t.score || 0} pts`));
-      teamPanel.appendChild(row);
-    }
-    rightCol.appendChild(teamPanel);
+  if (q?.genre) {
+    metaRow.appendChild(el('span', 'trivia-chip', String(q.genre).toUpperCase()));
   }
-  if (cfg.show_leaderboard) rightCol.appendChild(buildLeaderboardPanel(8));
+  if (q?.points) {
+    metaRow.appendChild(el('span', 'trivia-chip', `${q.points} PTS`));
+  }
+  if (revealed) {
+    metaRow.appendChild(el('span', 'trivia-chip revealed', 'ANSWER REVEALED'));
+  }
+  qPanel.appendChild(metaRow);
 
-  split.appendChild(qPanel);
-  split.appendChild(rightCol);
-  return [split];
+  if (q && phase !== 'round_complete') {
+    const qWrap = el('div', 'trivia-question-wrap');
+    qWrap.appendChild(el('p', 'trivia-question', questionText));
+    qPanel.appendChild(qWrap);
+
+    const opts = el('div', 'trivia-options-grid');
+    (q.options || []).forEach((opt, idx) => {
+      const isCorrect = revealed && idx === q.correctIndex;
+      const cls = isCorrect
+        ? 'trivia-option-card correct'
+        : revealed
+          ? 'trivia-option-card dimmed'
+          : 'trivia-option-card';
+      const card = el('div', cls);
+      card.appendChild(el('span', 'option-letter', String.fromCharCode(65 + idx)));
+      card.appendChild(el('span', 'option-text', opt));
+      opts.appendChild(card);
+    });
+    qPanel.appendChild(opts);
+  } else if (phase === 'round_complete') {
+    const idle = el('div', 'trivia-idle-wrap');
+    idle.appendChild(el('span', 'eyebrow', 'ROUND COMPLETE'));
+    idle.appendChild(el('p', 'trivia-question', `Round ${liveTrivia.roundNumber || 1} Complete!`));
+    idle.appendChild(el('p', 'subtle-copy', 'Standings locked — next round starting soon!'));
+    qPanel.appendChild(idle);
+  } else {
+    const idle = el('div', 'trivia-idle-wrap');
+    idle.appendChild(el('span', 'eyebrow', 'GET READY'));
+    idle.appendChild(el('p', 'trivia-question', 'Trivia Night Is Live'));
+    idle.appendChild(
+      el('p', 'subtle-copy', 'Scan the QR code to join on your phone. Questions appear here live!')
+    );
+    qPanel.appendChild(idle);
+  }
+
+  layout.appendChild(qPanel);
+
+  if (hasSidebar) {
+    const sidebar = el('aside', 'trivia-sidebar');
+    if (cfg.show_join_qr) {
+      sidebar.appendChild(buildBrandedQrCard(ev.invite_code));
+    }
+    if (cfg.show_leaderboard) {
+      sidebar.appendChild(buildTriviaTop5Panel());
+    }
+    layout.appendChild(sidebar);
+  }
+
+  return [layout];
 }
 
 function buildWordGamesView() {
@@ -1047,6 +1199,9 @@ async function syncRealtimeSubscriptions() {
       .on('broadcast', { event: 'trivia_state' }, ({ payload }) => {
         liveTrivia = payload;
         renderTvState();
+        if (payload?.phase === 'revealed' || payload?.phase === 'round_complete') {
+          void refreshState();
+        }
       })
       .subscribe((status) => {
         if (status === 'SUBSCRIBED') {
@@ -1192,6 +1347,7 @@ function disconnectToEntry() {
   lastQrCodeRendered = '';
   document.body.setAttribute('data-theme', 'electric');
   document.body.setAttribute('data-font', 'modern');
+  if (tvWorkspace) tvWorkspace.classList.remove('is-trivia');
   try {
     window.history.replaceState(null, '', '/tv');
   } catch {

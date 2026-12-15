@@ -381,7 +381,7 @@ button {
 }
 
 .clock-value {
-  font-size: 1.35rem;
+  font-size: clamp(1.4rem, 2.1vw, 1.9rem);
   font-weight: 900;
   font-variant-numeric: tabular-nums;
   color: #fde68a;
@@ -436,7 +436,8 @@ button {
 /* Workspace + Corner QR */
 .tv-workspace {
   flex: 1;
-  width: min(100%, 92rem);
+  inline-size: 100%;
+  max-inline-size: 120rem;
   margin: 0 auto;
   padding:
     1.15rem
@@ -449,6 +450,11 @@ button {
   align-items: start;
 }
 
+.tv-workspace.is-trivia {
+  align-items: stretch;
+  padding-block: clamp(0.75rem, 1.4dvh, 1.25rem);
+}
+
 .tv-stage {
   container: tv-stage / inline-size;
   flex: 1 1 42rem;
@@ -456,6 +462,12 @@ button {
   display: flex;
   flex-direction: column;
   gap: 1.15rem;
+}
+
+.tv-workspace.is-trivia .tv-stage {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
 }
 
 .corner-qr-card {
@@ -469,6 +481,26 @@ button {
   align-items: center;
   gap: 0.5rem;
   text-align: center;
+}
+
+.corner-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.corner-brand-logo {
+  border-radius: 0.45rem;
+  object-fit: contain;
+  display: block;
+}
+
+.corner-brand-name {
+  font-family: var(--font-display);
+  font-size: 0.9rem;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  color: #ffffff;
 }
 
 .corner-qr-card[hidden] {
@@ -630,30 +662,262 @@ button {
   white-space: nowrap;
 }
 
-/* Trivia Options */
+/* Trivia Broadcast Layout */
+.trivia-broadcast {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: clamp(0.9rem, 1.6vw, 1.5rem);
+  align-items: stretch;
+}
+
+@container tv-stage (inline-size > 52rem) {
+  .trivia-broadcast:not(.single-col) {
+    grid-template-columns: minmax(0, 1fr) clamp(18rem, 24cqi, 25rem);
+  }
+}
+
+.trivia-main-stage {
+  container: trivia-main / inline-size;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: clamp(1rem, 2.2dvh, 2rem);
+  padding: clamp(1.25rem, 2.6cqi, 2.5rem);
+  min-block-size: 0;
+}
+
+.trivia-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.trivia-chip {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  border-radius: 999px;
+  padding: 0.3rem 0.75rem;
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+}
+
+.trivia-chip.revealed {
+  background: var(--emerald-soft);
+  border-color: var(--emerald);
+  color: #6ee7b7;
+}
+
+.trivia-question-wrap {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  padding-block: clamp(0.5rem, 1.5dvh, 1.25rem);
+}
+
 .trivia-question {
-  font-size: clamp(1.35rem, 2.8vw, 2.2rem);
+  font-size: clamp(1.85rem, 3.8cqi, 3.75rem);
+  font-weight: 900;
+  line-height: 1.18;
+  color: #ffffff;
+  text-wrap: balance;
+}
+
+.trivia-idle-wrap {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  gap: 1rem;
+}
+
+.trivia-options-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: clamp(0.75rem, 1.5cqi, 1.35rem);
+}
+
+@container trivia-main (inline-size > 38rem) {
+  .trivia-options-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.trivia-option-card {
+  display: flex;
+  align-items: center;
+  gap: clamp(0.75rem, 1.4cqi, 1.25rem);
+  min-block-size: clamp(4.75rem, 13.5dvh, 8.75rem);
+  background: var(--bg-elevated);
+  border: 2px solid var(--border-subtle);
+  border-radius: 1rem;
+  padding: clamp(0.85rem, 1.6cqi, 1.5rem) clamp(1rem, 2cqi, 1.75rem);
+  transition: border-color 180ms ease, background-color 180ms ease, opacity 180ms ease;
+}
+
+.option-letter {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  inline-size: clamp(2.5rem, 4.2cqi, 3.75rem);
+  block-size: clamp(2.5rem, 4.2cqi, 3.75rem);
+  border-radius: 0.75rem;
+  background: var(--accent-soft);
+  border: 2px solid var(--accent);
+  color: #ffffff;
+  font-family: var(--font-display);
+  font-size: clamp(1.25rem, 2.2cqi, 2rem);
   font-weight: 900;
 }
 
-.options-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
-  gap: 0.75rem;
-}
-
-.option-card {
-  background: var(--bg-elevated);
-  border: 2px solid var(--border-subtle);
-  border-radius: 0.85rem;
-  padding: 0.9rem 1rem;
+.option-text {
+  font-size: clamp(1.25rem, 2.35cqi, 2.25rem);
   font-weight: 800;
-  font-size: 1.05rem;
+  line-height: 1.2;
+  color: var(--text-primary);
 }
 
-.option-card.correct {
+.trivia-option-card.correct {
   border-color: var(--emerald);
-  background: var(--emerald-soft);
+  background: rgba(16, 185, 129, 0.25);
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.35);
+}
+
+.trivia-option-card.correct .option-letter {
+  background: var(--emerald);
+  border-color: var(--emerald);
+  color: #052e16;
+}
+
+.trivia-option-card.dimmed {
+  opacity: 0.42;
+}
+
+.trivia-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(0.75rem, 1.5dvh, 1.15rem);
+  min-inline-size: 0;
+  block-size: 100%;
+}
+
+.trivia-qr-card {
+  align-items: center;
+  text-align: center;
+  padding: clamp(0.9rem, 1.8dvh, 1.35rem) 1rem;
+  gap: clamp(0.45rem, 1dvh, 0.7rem);
+}
+
+.qr-brand-head {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.65rem;
+}
+
+.qr-brand-logo {
+  inline-size: clamp(2.25rem, 4.2dvh, 3rem);
+  block-size: clamp(2.25rem, 4.2dvh, 3rem);
+  border-radius: 0.65rem;
+  object-fit: contain;
+  display: block;
+  flex-shrink: 0;
+}
+
+.qr-brand-text {
+  display: flex;
+  flex-direction: column;
+  text-align: start;
+  line-height: 1.1;
+}
+
+.qr-brand-name {
+  font-family: var(--font-display);
+  font-size: clamp(1.2rem, 2.2dvh, 1.6rem);
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  color: #ffffff;
+}
+
+.qr-brand-sub {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--gold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.trivia-qr-frame {
+  padding: 0.6rem;
+  border-radius: 0.9rem;
+}
+
+.trivia-qr-img {
+  display: block;
+  inline-size: clamp(132px, 21dvh, 216px);
+  block-size: clamp(132px, 21dvh, 216px);
+  aspect-ratio: 1 / 1;
+}
+
+.trivia-qr-code {
+  font-size: clamp(1.45rem, 2.8dvh, 2.1rem);
+  font-weight: 900;
+  letter-spacing: 0.22em;
+  color: #ffffff;
+}
+
+.trivia-leader-card {
+  margin-block-start: auto;
+  padding: clamp(0.8rem, 1.5dvh, 1.1rem);
+  gap: 0.55rem;
+}
+
+.mini-leader-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.mini-leader-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 0.6rem;
+  padding: 0.4rem 0.65rem;
+  font-size: clamp(0.88rem, 1.4dvh, 1.02rem);
+}
+
+.mini-leader-row.top-1 {
+  border-color: var(--gold);
+  background: var(--gold-soft);
+}
+
+.mini-leader-rank {
+  min-inline-size: 1.65rem;
+  font-weight: 900;
+  color: var(--gold);
+}
+
+.mini-leader-name {
+  flex: 1;
+  min-inline-size: 0;
+  font-weight: 800;
+  white-space: nowrap;
+  overflow: clip;
+  text-overflow: ellipsis;
+}
+
+.mini-leader-pts {
+  font-weight: 900;
+  color: var(--gold);
+  white-space: nowrap;
 }
 
 /* Catchphrase & Word Games */

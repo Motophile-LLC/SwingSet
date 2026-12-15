@@ -13,8 +13,8 @@
     />
     <title>Ludivic Big Screen TV — Live Event Display</title>
     <link rel="icon" type="image/png" href="/ludivic-logo.png" />
-    <link rel="stylesheet" href="/tv/tv.css?v=2" />
-    <script type="module" src="/tv/tv.js?v=2"></script>
+    <link rel="stylesheet" href="/tv/tv.css?v=3" />
+    <script type="module" src="/tv/tv.js?v=3"></script>
   </head>
   <body data-theme="electric" data-font="modern">
     <!-- Room Entry View (Jackbox-style 1-step room code launcher) -->
@@ -158,10 +158,14 @@
       </header>
 
       <!-- Main Stage + Optional Persistent Join QR Corner -->
-      <div class="tv-workspace">
+      <div id="tv-workspace" class="tv-workspace">
         <div id="tv-stage" class="tv-stage"></div>
 
         <aside id="tv-corner-qr" class="corner-qr-card" hidden aria-label="Join Event QR Code">
+          <div class="corner-brand">
+            <img src="/ludivic-logo.png" alt="Ludivic" width="28" height="28" class="corner-brand-logo" />
+            <span class="corner-brand-name">LUDIVIC</span>
+          </div>
           <p class="corner-tag">SCAN TO JOIN</p>
           <div class="qr-frame compact">
             <img id="tv-corner-qr-img" alt="Event Invite QR Code" width="132" height="132" />
