@@ -156,7 +156,7 @@ export function TriviaModule({
   const setEffectiveHostJoinsGame = onToggleHostJoinsGame || setLocalHostJoinsGame;
 
   const [state, setState] = useState<TriviaLiveState>(() => ({
-    playMode: 'teams',
+    playMode: 'solo',
     genre: 'Random Mix',
     phase: 'lobby',
     activeQuestion: null,
