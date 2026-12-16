@@ -26,16 +26,29 @@ import {
   Zap,
 } from 'lucide-react-native';
 import { BorderRadius, Colors, Spacing } from '@/constants/theme';
+import {
+  formatPublicRecapHeadline,
+  HostRecapAccent,
+  HostRoundRecapData,
+} from '@/src/components/HostRoundRecapCard';
 import { QrCodeSvg } from '@/src/components/QrCodeSvg';
 import {
   formatMysteryClock,
   MYSTERY_PHASE_META,
   NoirColors,
 } from '@/src/data/murderMysteryMeta';
-import { LUDIVIC_HOUSE_ADS, buildSpotlightMix, LudivicHouseAd } from '@/src/data/ludivicHouseAds';
+import {
+  LUDIVIC_HOUSE_ADS,
+  buildSpotlightMixWithRecap,
+  LudivicHouseAd,
+} from '@/src/data/ludivicHouseAds';
 import { getEventInviteQrValue } from '@/src/lib/qrPayloads';
 import { supabase } from '@/src/lib/supabase';
-import { EventTvState, normalizeEventTvConfig } from '@/src/types/tvStudio';
+import {
+  EventTvState,
+  TvRoundRecapPayload,
+  normalizeEventTvConfig,
+} from '@/src/types/tvStudio';
 
 const THEME_ACCENTS: Record<string, string> = {
   electric: '#5A6BFF',
@@ -44,6 +57,35 @@ const THEME_ACCENTS: Record<string, string> = {
   emerald_lounge: '#10B981',
   clean_mono: '#E2E8F0',
 };
+
+const RECAP_ACCENT_STYLES: Record<HostRecapAccent, { border: string; label: string; bg: string }> = {
+  gold: {
+    border: '#F59E0B',
+    label: '#FDE68A',
+    bg: 'rgba(245, 158, 11, 0.14)',
+  },
+  emerald: {
+    border: '#10B981',
+    label: '#6EE7B7',
+    bg: 'rgba(16, 185, 129, 0.14)',
+  },
+  copper: {
+    border: '#5A6BFF',
+    label: '#C7D2FE',
+    bg: 'rgba(90, 107, 255, 0.16)',
+  },
+  crimson: {
+    border: '#E11D48',
+    label: '#FDA4AF',
+    bg: 'rgba(225, 29, 72, 0.16)',
+  },
+};
+
+function maskVowelsForTv(phrase?: string | null): string {
+  return String(phrase || '')
+    .toUpperCase()
+    .replace(/[AEIOU]/g, '_');
+}
 
 export default function UniversalBigScreenTvRoute() {
   const params = useLocalSearchParams<{ inviteCode: string }>();
@@ -54,10 +96,12 @@ export default function UniversalBigScreenTvRoute() {
   const [liveTrivia, setLiveTrivia] = useState<any>(null);
   const [liveWord, setLiveWord] = useState<any>(null);
   const [liveParty, setLiveParty] = useState<any>(null);
+  const [liveRecap, setLiveRecap] = useState<TvRoundRecapPayload | null>(null);
   const [remainingSec, setRemainingSec] = useState(0);
   const [freezeAlert, setFreezeAlert] = useState<string | null>(null);
   const [photoIdx, setPhotoIdx] = useState(0);
   const freezeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastRecapKeyRef = useRef('');
 
   const fetchState = useCallback(async () => {
     if (!inviteCode) {
@@ -82,11 +126,87 @@ export default function UniversalBigScreenTvRoute() {
     return () => clearInterval(poll);
   }, [fetchState]);
 
-  // Auto-advance photo slideshow every 7s
+  type TvPhotoSlide = { url: string; caption: string; by: string };
+
+  const tvCfg = tvState ? normalizeEventTvConfig(tvState.event.tv_config) : null;
+  const tvMode = tvState?.event?.active_mode || 'social';
+
+  const activeRecap: HostRoundRecapData | null = (() => {
+    if (!tvState?.event) return null;
+    if (tvMode === 'trivia') {
+      if (liveTrivia?.phase !== 'round_complete') return null;
+      const cand = liveTrivia.roundRecap || (liveRecap?.mode === 'trivia' ? liveRecap.recap : null);
+      return cand && (cand.micOpener || cand.highlights?.length) ? cand : null;
+    }
+    if (tvMode === 'word_games') {
+      if (liveWord?.phase !== 'round_complete') return null;
+      const cand = liveWord.roundRecap || (liveRecap?.mode === 'word_games' ? liveRecap.recap : null);
+      return cand && (cand.micOpener || cand.highlights?.length) ? cand : null;
+    }
+    if (tvMode === 'party') {
+      const cp = liveParty || tvState.party?.catchphrase;
+      const cpPhase = cp?.phase || cp?.status;
+      if (cpPhase === 'round_over' || cpPhase === 'match_over') {
+        const cand = liveParty?.roundRecap || (liveRecap?.mode === 'party' ? liveRecap.recap : null);
+        return cand && (cand.micOpener || cand.highlights?.length) ? cand : null;
+      }
+      if (cpPhase === 'playing') return null;
+      if (tvState.party?.telestrations?.status === 'completed' && liveRecap?.mode === 'party' && liveRecap?.recap) {
+        return liveRecap.recap;
+      }
+      return null;
+    }
+    if (tvMode === 'social') {
+      if (tvState.social?.active_block?.state === 'active') return null;
+      return liveRecap?.mode === 'social' && liveRecap?.recap ? liveRecap.recap : null;
+    }
+    if (tvMode === 'photos') {
+      return liveRecap?.mode === 'photos' && liveRecap?.recap ? liveRecap.recap : null;
+    }
+    return null;
+  })();
+
+  const activeRecapKey = activeRecap
+    ? `${tvMode}|${activeRecap.gameTitle}|${activeRecap.roundLabel}|${activeRecap.micOpener}`
+    : '';
+
   useEffect(() => {
-    const t = setInterval(() => setPhotoIdx((i) => i + 1), 7000);
-    return () => clearInterval(t);
-  }, []);
+    if (!activeRecapKey) {
+      lastRecapKeyRef.current = '';
+      return;
+    }
+    if (activeRecapKey !== lastRecapKeyRef.current) {
+      lastRecapKeyRef.current = activeRecapKey;
+      setPhotoIdx(0);
+    }
+  }, [activeRecapKey]);
+
+  const allPhotos: TvPhotoSlide[] = tvState && tvCfg
+    ? [
+        ...tvState.photos.map((p) => ({
+          url: p.image_data_url,
+          caption: p.story_caption || p.slot_prompt || 'Event Photo',
+          by: p.display_name,
+        })),
+        ...tvCfg.sponsor_photos.map((sp) => ({
+          url: sp.url,
+          caption: sp.caption || tvState.event.title,
+          by: 'Host Spotlight',
+        })),
+      ]
+    : [];
+
+  const spotlightSlides = buildSpotlightMixWithRecap(allPhotos, activeRecap, LUDIVIC_HOUSE_ADS);
+  const welcomeSlides = buildSpotlightMixWithRecap(allPhotos, null, LUDIVIC_HOUSE_ADS);
+  const activeSlideIndex = spotlightSlides.length ? photoIdx % spotlightSlides.length : 0;
+  const activeSlide = spotlightSlides[activeSlideIndex];
+
+  // Auto-advance spotlight slides (12s on Round Recap, 7s on Photo/Promo slides)
+  useEffect(() => {
+    const delayMs = activeSlide?.kind === 'recap' ? 12000 : 7000;
+    const t = setTimeout(() => setPhotoIdx((i) => i + 1), delayMs);
+    return () => clearTimeout(t);
+  }, [activeSlide?.kind, photoIdx]);
 
   // Countdown clock for Murder Mystery when active
   const mysterySess = tvState?.murder_mystery?.session;
@@ -123,7 +243,14 @@ export default function UniversalBigScreenTvRoute() {
       .channel(`tv_studio:${eventId}`)
       .on('broadcast', { event: 'tv_config_updated' }, () => void fetchState())
       .on('broadcast', { event: 'mode_changed' }, () => void fetchState())
-      .subscribe();
+      .on('broadcast', { event: 'round_recap' }, ({ payload }: { payload: TvRoundRecapPayload }) => {
+        setLiveRecap(payload?.recap ? payload : null);
+      })
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          void studioCh.send({ type: 'broadcast', event: 'tv_recap_request_sync', payload: {} });
+        }
+      });
 
     const triviaCh = supabase
       .channel(`trivia:${eventId}`)
@@ -139,7 +266,7 @@ export default function UniversalBigScreenTvRoute() {
     const wordCh = supabase
       .channel(`word_game:${eventId}`)
       .on('broadcast', { event: 'word_game_state' }, ({ payload }: { payload: any }) => {
-        setLiveWord(payload);
+        setLiveWord(payload?.state || payload);
       })
       .subscribe((status) => {
         if (status === 'SUBSCRIBED') {
@@ -150,7 +277,7 @@ export default function UniversalBigScreenTvRoute() {
     const partyCh = supabase
       .channel(`party_mode:${eventId}`)
       .on('broadcast', { event: 'party_state' }, ({ payload }: { payload: any }) => {
-        setLiveParty(payload);
+        setLiveParty(payload?.state || payload);
       })
       .subscribe((status) => {
         if (status === 'SUBSCRIBED') {
@@ -216,30 +343,52 @@ export default function UniversalBigScreenTvRoute() {
   }
 
   const ev = tvState.event;
-  const cfg = normalizeEventTvConfig(ev.tv_config);
+  const cfg = tvCfg!;
   const accentColor = THEME_ACCENTS[cfg.theme_preset] || THEME_ACCENTS.electric;
   const headline = cfg.headline || ev.title;
   const activeMode = ev.active_mode || 'social';
   const effectiveScreen = cfg.screen_mode;
 
-  type TvPhotoSlide = { url: string; caption: string; by: string };
-
-  const allPhotos: TvPhotoSlide[] = [
-    ...tvState.photos.map((p) => ({
-      url: p.image_data_url,
-      caption: p.story_caption || p.slot_prompt || 'Event Photo',
-      by: p.display_name,
-    })),
-    ...cfg.sponsor_photos.map((sp) => ({
-      url: sp.url,
-      caption: sp.caption || ev.title,
-      by: 'Host Spotlight',
-    })),
-  ];
-
-  const spotlightSlides = buildSpotlightMix(allPhotos, LUDIVIC_HOUSE_ADS);
-  const activeSlideIndex = photoIdx % spotlightSlides.length;
-  const activeSlide = spotlightSlides[activeSlideIndex];
+  const renderRecapSlideContent = (recap: HostRoundRecapData) => {
+    const opener = formatPublicRecapHeadline(recap.micOpener);
+    return (
+      <View style={s.recapBox}>
+        <View style={s.recapHeadRow}>
+          <View style={s.recapPill}>
+            <Text style={s.recapPillText}>ROUND RECAP</Text>
+          </View>
+          <Text style={s.recapGameTitle}>
+            {recap.gameTitle} • {recap.roundLabel}
+          </Text>
+        </View>
+        {opener ? <Text style={s.recapOpener}>{opener}</Text> : null}
+        {recap.highlights.length > 0 ? (
+          <View style={s.recapGrid}>
+            {recap.highlights.map((item, idx) => {
+              const palette = RECAP_ACCENT_STYLES[item.accent || 'copper'];
+              return (
+                <View
+                  key={`${item.label}-${idx}`}
+                  style={[
+                    s.recapHighlightCard,
+                    { borderLeftColor: palette.border, backgroundColor: palette.bg },
+                  ]}
+                >
+                  <Text style={[s.recapHighlightLabel, { color: palette.label }]}>
+                    {item.label.toUpperCase()}
+                  </Text>
+                  <Text style={s.recapHighlightHeadline}>{item.headline}</Text>
+                  {item.detail ? (
+                    <Text style={s.recapHighlightDetail}>{item.detail}</Text>
+                  ) : null}
+                </View>
+              );
+            })}
+          </View>
+        ) : null}
+      </View>
+    );
+  };
 
   const renderHouseAdContent = (ad: LudivicHouseAd) => (
     <View style={[s.houseAdBox, { borderColor: accentColor }]}>
@@ -292,30 +441,42 @@ export default function UniversalBigScreenTvRoute() {
     </View>
   );
 
-  const renderSpotlightPanel = (title: string) => (
-    <View style={[s.rosterPanel, { borderColor: accentColor }]}>
-      <View style={s.panelHead}>
-        <Sparkles size={22} color={accentColor} />
-        <Text style={[s.panelTitle, { color: accentColor }]}>{title}</Text>
+  const renderSpotlightPanel = (title: string, options?: { includeRecap?: boolean }) => {
+    const slides = options?.includeRecap === false ? welcomeSlides : spotlightSlides;
+    const idx = slides.length ? photoIdx % slides.length : 0;
+    const slide = slides[idx];
+    return (
+      <View style={[s.rosterPanel, { borderColor: accentColor }]}>
+        <View style={s.panelHead}>
+          <Sparkles size={22} color={accentColor} />
+          <Text style={[s.panelTitle, { color: accentColor }]}>{title}</Text>
+        </View>
+        {slide.kind === 'recap' ? (
+          <View style={{ gap: 10 }}>
+            {renderRecapSlideContent(slide.recap)}
+            <Text style={s.suspectMeta}>
+              Round Recap • {idx + 1} of {slides.length} • Cycling with Spotlight
+            </Text>
+          </View>
+        ) : slide.kind === 'host' ? (
+          <View style={{ gap: 10, alignItems: 'center' }}>
+            <Image source={{ uri: slide.slide.url }} style={s.heroPhoto} resizeMode="contain" />
+            <Text style={s.clueBody}>{slide.slide.caption}</Text>
+            <Text style={s.suspectMeta}>
+              Shared by {slide.slide.by} • {idx + 1} of {slides.length}
+            </Text>
+          </View>
+        ) : (
+          <View style={{ gap: 10 }}>
+            {renderHouseAdContent(slide.ad)}
+            <Text style={s.suspectMeta}>
+              Ludivic Promo • {idx + 1} of {slides.length}
+            </Text>
+          </View>
+        )}
       </View>
-      {activeSlide.kind === 'host' ? (
-        <View style={{ gap: 10, alignItems: 'center' }}>
-          <Image source={{ uri: activeSlide.slide.url }} style={s.heroPhoto} resizeMode="contain" />
-          <Text style={s.clueBody}>{activeSlide.slide.caption}</Text>
-          <Text style={s.suspectMeta}>
-            Shared by {activeSlide.slide.by} • {activeSlideIndex + 1} of {spotlightSlides.length}
-          </Text>
-        </View>
-      ) : (
-        <View style={{ gap: 10 }}>
-          {renderHouseAdContent(activeSlide.ad)}
-          <Text style={s.suspectMeta}>
-            Ludivic Promo • {activeSlideIndex + 1} of {spotlightSlides.length}
-          </Text>
-        </View>
-      )}
-    </View>
-  );
+    );
+  };
 
   const renderLeaderboardPanel = () => (
     <View style={[s.panel, { borderColor: accentColor }]}>
@@ -555,7 +716,7 @@ export default function UniversalBigScreenTvRoute() {
             <Text style={s.codeBig}>{ev.invite_code}</Text>
             <Text style={s.subText}>{cfg.subtitle || `${tvState.attendees.length} guests checked in`}</Text>
           </View>
-          {renderSpotlightPanel('HOST & LUDIVIC SPOTLIGHT')}
+          {renderSpotlightPanel('HOST & LUDIVIC SPOTLIGHT', { includeRecap: false })}
         </View>
       );
     }
@@ -563,7 +724,7 @@ export default function UniversalBigScreenTvRoute() {
     if (effectiveScreen === 'photos' || activeMode === 'photos') {
       return (
         <View style={s.splitRow}>
-          {renderSpotlightPanel('LIVE PHOTO & PROMO WALL')}
+          {renderSpotlightPanel(activeRecap ? 'PHOTO STORY RECAP & WALL' : 'LIVE PHOTO & PROMO WALL')}
           {cfg.show_leaderboard ? renderLeaderboardPanel() : null}
         </View>
       );
@@ -601,7 +762,9 @@ export default function UniversalBigScreenTvRoute() {
           ) : (
             renderSpotlightPanel(
               triviaPhase === 'round_complete'
-                ? 'BETWEEN ROUNDS • NEXT ROUND SOON'
+                ? activeRecap
+                  ? `ROUND ${liveTrivia?.roundNumber || 1} RECAP • NEXT ROUND SOON`
+                  : 'BETWEEN ROUNDS • NEXT ROUND SOON'
                 : 'TRIVIA LOBBY • SCAN TO JOIN'
             )
           )}
@@ -611,15 +774,22 @@ export default function UniversalBigScreenTvRoute() {
     }
 
     if (activeMode === 'word_games') {
-      const prompt = liveWord?.subMode === 'WORD_ANAGRAM_BLITZ'
-        ? liveWord?.anagramPrompt?.scrambled
-        : liveWord?.vowelPrompt?.masked;
-      const wordActive =
-        (liveWord?.phase === 'playing' && Boolean(prompt)) ||
-        (liveWord?.phase === 'revealed' && Boolean(liveWord));
+      const subMode = liveWord?.subMode || 'WORD_ANAGRAM_BLITZ';
+      const wordPhase = liveWord?.phase || 'lobby';
+      const prompt =
+        subMode === 'WORD_ANAGRAM_BLITZ'
+          ? Array.isArray(liveWord?.anagramPrompt?.shuffledLetters)
+            ? liveWord.anagramPrompt.shuffledLetters.join(' ')
+            : liveWord?.anagramPrompt?.scrambled
+          : liveWord?.vowelPrompt?.masked || maskVowelsForTv(liveWord?.vowelPrompt?.phrase);
+      const wordPlaying = wordPhase === 'playing' && Boolean(prompt);
+      const wordAnswer =
+        subMode === 'WORD_ANAGRAM_BLITZ'
+          ? liveWord?.anagramPrompt?.bonusWord || liveWord?.anagramPrompt?.word
+          : liveWord?.vowelPrompt?.phrase || liveWord?.vowelPrompt?.answer;
       return (
         <View style={s.splitRow}>
-          {wordActive ? (
+          {wordPlaying ? (
             <View style={[s.rosterPanel, { borderColor: accentColor }]}>
               <View style={s.panelHead}>
                 <Type size={22} color={accentColor} />
@@ -629,7 +799,11 @@ export default function UniversalBigScreenTvRoute() {
               <Text style={s.subText}>Race to unscramble from your phone!</Text>
             </View>
           ) : (
-            renderSpotlightPanel('WORD GAMES • NEXT ROUND SOON')
+            renderSpotlightPanel(
+              wordPhase === 'round_complete' || wordPhase === 'revealed'
+                ? `ROUND COMPLETE${wordAnswer ? ` • ${wordAnswer}` : ''}`
+                : 'WORD GAMES • NEXT ROUND SOON'
+            )
           )}
           {cfg.show_leaderboard ? renderLeaderboardPanel() : null}
         </View>
@@ -638,8 +812,11 @@ export default function UniversalBigScreenTvRoute() {
 
     if (activeMode === 'party') {
       const cp = liveParty || tvState.party.catchphrase;
+      const cpPhase = cp?.phase || cp?.status || 'lobby';
       const tele = tvState.party.telestrations;
-      const partyActive = (cp && cp.status !== 'lobby') || (tele && tele.status !== 'lobby');
+      const hasCpBoard = Boolean(cp && cpPhase !== 'lobby');
+      const hasTele = Boolean(tele && tele.status !== 'lobby');
+      const partyActive = hasCpBoard || hasTele;
       return (
         <View style={s.splitRow}>
           {partyActive ? (
@@ -648,20 +825,27 @@ export default function UniversalBigScreenTvRoute() {
                 <Flame size={22} color={accentColor} />
                 <Text style={[s.panelTitle, { color: accentColor }]}>PARTY MODE</Text>
               </View>
-              {cp && cp.status !== 'lobby' ? (
+              {hasCpBoard ? (
                 <View style={{ gap: 10 }}>
                   <Text style={s.heroTitle}>
                     Team A {cp.teamAScore ?? cp.team_a_score ?? 0} — Team B {cp.teamBScore ?? cp.team_b_score ?? 0}
                   </Text>
-                  <Text style={s.subText}>First to {cp.pointsToWin ?? cp.points_to_win ?? 7} wins!</Text>
+                  <Text style={s.subText}>
+                    {cpPhase === 'match_over'
+                      ? `TEAM ${cp.winnerTeam || ''} WINS THE MATCH!`
+                      : cpPhase === 'round_over'
+                        ? `Round ${cp.roundNumber ?? cp.round_number ?? 1} Complete!`
+                        : `First to ${cp.pointsToWin ?? cp.points_to_win ?? 7} wins!`}
+                  </Text>
                 </View>
               ) : tele ? (
                 <Text style={s.heroTitle}>Telestrations • {tele.status.toUpperCase()}</Text>
               ) : null}
             </View>
-          ) : (
-            renderSpotlightPanel('UP NEXT: PARTY MODE • SPOTLIGHT')
-          )}
+          ) : null}
+          {!partyActive || activeRecap
+            ? renderSpotlightPanel(activeRecap ? 'ROUND RECAP & SPOTLIGHT' : 'UP NEXT: PARTY MODE • SPOTLIGHT')
+            : null}
           {cfg.show_leaderboard ? renderLeaderboardPanel() : null}
         </View>
       );
@@ -687,7 +871,9 @@ export default function UniversalBigScreenTvRoute() {
             ))}
           </View>
         </View>
-        {socialIdle || allPhotos.length > 0 ? renderSpotlightPanel('EVENT & LUDIVIC SPOTLIGHT') : null}
+        {socialIdle || allPhotos.length > 0 || activeRecap
+          ? renderSpotlightPanel(activeRecap ? 'ROUND RECAP & SPOTLIGHT' : 'EVENT & LUDIVIC SPOTLIGHT')
+          : null}
         {cfg.show_leaderboard ? renderLeaderboardPanel() : null}
       </View>
     );
@@ -1056,4 +1242,56 @@ const s = StyleSheet.create({
   houseAdCode: { color: '#FFFFFF', fontSize: 20, fontWeight: '900', letterSpacing: 4 },
   houseAdUrlPill: { paddingHorizontal: 12, paddingVertical: 4, borderRadius: BorderRadius.full },
   houseAdUrlText: { color: '#FFFFFF', fontSize: 12, fontWeight: '900' },
+  recapBox: {
+    backgroundColor: Colors.background.black,
+    borderWidth: 2,
+    borderColor: '#F59E0B',
+    borderRadius: BorderRadius.md,
+    padding: 18,
+    gap: 14,
+  },
+  recapHeadRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 10,
+  },
+  recapPill: {
+    backgroundColor: NoirColors.goldSoft,
+    borderColor: '#F59E0B',
+    borderWidth: 1,
+    borderRadius: BorderRadius.full,
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+  },
+  recapPillText: { color: '#FDE68A', fontSize: 12, fontWeight: '900', letterSpacing: 1 },
+  recapGameTitle: { color: '#FFFFFF', fontSize: 22, fontWeight: '900' },
+  recapOpener: {
+    backgroundColor: Colors.background.inputBg,
+    borderColor: 'rgba(245, 158, 11, 0.45)',
+    borderWidth: 1,
+    borderRadius: BorderRadius.sm,
+    padding: 14,
+    color: '#FFFBEB',
+    fontSize: 20,
+    fontWeight: '800',
+    lineHeight: 28,
+  },
+  recapGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  recapHighlightCard: {
+    minWidth: 240,
+    flex: 1,
+    borderLeftWidth: 4,
+    borderRadius: BorderRadius.sm,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    gap: 4,
+  },
+  recapHighlightLabel: { fontSize: 12, fontWeight: '900', letterSpacing: 0.7 },
+  recapHighlightHeadline: { color: '#FFFFFF', fontSize: 17, fontWeight: '800', lineHeight: 23 },
+  recapHighlightDetail: { color: Colors.text.secondary, fontSize: 14, fontWeight: '500', lineHeight: 20 },
 });

@@ -1,5 +1,12 @@
+import type { HostRoundRecapData } from '@/src/components/HostRoundRecapCard';
 import { MysteryTvState } from '@/src/types/murderMystery';
 import { DrawingStroke, RoomMode } from '@/src/types/swingset';
+
+export interface TvRoundRecapPayload {
+  mode: RoomMode;
+  recap: HostRoundRecapData | null;
+  sentAtMs: number;
+}
 
 export type EventTvScreenMode = 'auto' | 'leaderboard' | 'welcome' | 'photos';
 

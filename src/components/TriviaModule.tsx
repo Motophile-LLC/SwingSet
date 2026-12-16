@@ -86,6 +86,7 @@ interface TriviaLiveState {
   lockedAnswers: Record<string, { optionIndex: number; label: string; answeredAtMs?: number }>;
   hostPlaying?: boolean;
   hostPlayer?: { userId: string; displayName: string } | null;
+  roundRecap?: HostRoundRecapData | null;
   sentAtMs?: number;
 }
 
@@ -132,9 +133,185 @@ interface TriviaModuleProps {
   hostJoinsGame?: boolean;
   onToggleHostJoinsGame?: (value: boolean) => void;
   onRoundActiveChange?: (isActive: boolean) => void;
+  onRoundRecapChange?: (recap: HostRoundRecapData | null) => void;
 }
 
 const OPTION_LETTERS = ['A', 'B', 'C', 'D'] as const;
+
+type TriviaLeaderboardRow = { id: string; name: string; score: number; sub: string };
+
+function computeTriviaLeaderboard(
+  curState: TriviaLiveState,
+  attendees: EventAttendee[],
+  hostUserId?: string
+): TriviaLeaderboardRow[] {
+  if (curState.playMode === 'teams') {
+    return [...curState.teams]
+      .sort((a, b) => b.score - a.score)
+      .map((t) => ({ id: t.id, name: t.name, score: t.score, sub: `Capt: ${t.captainName}` }));
+  }
+
+  const merged = new Map<string, TriviaLeaderboardRow>();
+  const includeHostId = curState.hostPlaying ? curState.hostPlayer?.userId || hostUserId : null;
+  const excludeHostId = curState.hostPlaying ? null : hostUserId;
+
+  attendees
+    .filter((a) => !a.is_removed && a.user_id !== excludeHostId)
+    .forEach((a) => {
+      merged.set(a.user_id, {
+        id: a.user_id,
+        name: a.display_name,
+        score: 0,
+        sub: a.user_id === includeHostId ? 'Host (Playing)' : 'Checked In',
+      });
+    });
+
+  if (curState.hostPlaying && curState.hostPlayer && !merged.has(curState.hostPlayer.userId)) {
+    merged.set(curState.hostPlayer.userId, {
+      id: curState.hostPlayer.userId,
+      name: curState.hostPlayer.displayName,
+      score: 0,
+      sub: 'Host (Playing)',
+    });
+  }
+
+  Object.entries(curState.soloScores).forEach(([uid, val]) => {
+    if (uid === excludeHostId) return;
+    merged.set(uid, {
+      id: uid,
+      name: val.name,
+      score: val.score,
+      sub: uid === includeHostId ? 'Host (Playing)' : 'Solo Player',
+    });
+  });
+
+  return Array.from(merged.values()).sort(
+    (a, b) => b.score - a.score || a.name.localeCompare(b.name)
+  );
+}
+
+function buildTriviaRoundRecap(
+  curState: TriviaLiveState,
+  logs: TriviaQuestionLog[],
+  leaderboard: TriviaLeaderboardRow[]
+): HostRoundRecapData {
+  const highlights: HostRecapHighlight[] = [];
+  const leader = leaderboard[0];
+  const runnerUp = leaderboard[1];
+
+  if (leader && leader.score > 0) {
+    const tiedLeaders = leaderboard.filter((r) => r.score === leader.score);
+    if (tiedLeaders.length > 1) {
+      highlights.push({
+        label: 'Co-Leaders on Top',
+        headline: `${tiedLeaders.map((t) => t.name).join(' & ')} (${leader.score} pts)`,
+        detail: 'Deadlocked at the top of the board!',
+        accent: 'gold',
+      });
+    } else {
+      const marginText =
+        runnerUp && runnerUp.score > 0
+          ? `Leading ${runnerUp.name} by ${leader.score - runnerUp.score} pts`
+          : 'Holding the #1 spot';
+      highlights.push({
+        label: 'Top Scorer',
+        headline: `${leader.name} — ${leader.score} pts`,
+        detail: marginText,
+        accent: 'gold',
+      });
+    }
+  }
+
+  const allAnswers = logs.flatMap((q) =>
+    q.answers.map((a) => ({ ...a, questionPrompt: q.prompt }))
+  );
+
+  if (allAnswers.length > 0) {
+    const pickBuckets = new Map<
+      string,
+      { optionText: string; count: number; isCorrect: boolean; questionPrompt: string; names: string[] }
+    >();
+    allAnswers.forEach((a) => {
+      const key = `${a.questionPrompt}::${a.optionIndex}`;
+      const existing = pickBuckets.get(key) || {
+        optionText: a.optionText,
+        count: 0,
+        isCorrect: a.isCorrect,
+        questionPrompt: a.questionPrompt,
+        names: [],
+      };
+      existing.count += 1;
+      existing.names.push(a.name);
+      pickBuckets.set(key, existing);
+    });
+
+    const sortedBuckets = Array.from(pickBuckets.values()).sort((a, b) => b.count - a.count);
+    const mostCommon = sortedBuckets[0];
+    if (mostCommon && mostCommon.count >= 2) {
+      highlights.push({
+        label: 'Most Common Answer',
+        headline: `"${mostCommon.optionText}" (${mostCommon.count} picks)`,
+        detail: mostCommon.isCorrect
+          ? 'The room nailed this one together.'
+          : 'Crowd trap — everyone walked right into the wrong answer!',
+        accent: mostCommon.isCorrect ? 'emerald' : 'crimson',
+      });
+    }
+
+    const loneWrong = sortedBuckets.find((b) => b.count === 1 && !b.isCorrect);
+    const loneAny = sortedBuckets.find((b) => b.count === 1);
+    const oddest = loneWrong || loneAny;
+    if (oddest) {
+      highlights.push({
+        label: 'Oddest / Lone-Wolf Pick',
+        headline: `${oddest.names[0]} went rogue with "${oddest.optionText}"`,
+        detail: oddest.isCorrect
+          ? 'Only one in the room to get it right!'
+          : `Nobody else guessed that on "${oddest.questionPrompt.slice(0, 52)}${oddest.questionPrompt.length > 52 ? '...' : ''}"`,
+        accent: 'copper',
+      });
+    }
+
+    const fastestCorrect = allAnswers
+      .filter((a) => a.isCorrect && typeof a.elapsedMs === 'number')
+      .sort((a, b) => (a.elapsedMs ?? 999999) - (b.elapsedMs ?? 999999))[0];
+    if (fastestCorrect && fastestCorrect.elapsedMs !== null) {
+      highlights.push({
+        label: 'Fastest Fingers',
+        headline: `${fastestCorrect.name} locked "${fastestCorrect.optionText}" in ${(fastestCorrect.elapsedMs / 1000).toFixed(1)}s`,
+        accent: 'emerald',
+      });
+    }
+
+    const correctCount = allAnswers.filter((a) => a.isCorrect).length;
+    const accuracyPct = Math.round((correctCount / allAnswers.length) * 100);
+    highlights.push({
+      label: 'Room Accuracy',
+      headline: `${accuracyPct}% correct across ${logs.length} question${logs.length === 1 ? '' : 's'}`,
+      detail: `${correctCount} of ${allAnswers.length} locked answers scored points`,
+      accent: 'copper',
+    });
+  } else {
+    highlights.push({
+      label: 'Round Summary',
+      headline: `${logs.length} question${logs.length === 1 ? '' : 's'} played`,
+      detail: 'No locked answers were recorded this round.',
+      accent: 'copper',
+    });
+  }
+
+  const micOpener =
+    leader && leader.score > 0
+      ? `"Round ${curState.roundNumber} is in the books! ${leader.name} leads the room with ${leader.score} points — let's hear it for them!"`
+      : `"Round ${curState.roundNumber} of ${curState.genre} is wrapped! Ready to jump into the next round?"`;
+
+  return {
+    gameTitle: `Trivia (${curState.genre})`,
+    roundLabel: `Round ${curState.roundNumber}`,
+    micOpener,
+    highlights,
+  };
+}
 
 export function TriviaModule({
   eventId,
@@ -149,6 +326,7 @@ export function TriviaModule({
   hostJoinsGame,
   onToggleHostJoinsGame,
   onRoundActiveChange,
+  onRoundRecapChange,
 }: TriviaModuleProps) {
   const [localHostJoinsGame, setLocalHostJoinsGame] = useState<boolean>(true);
   const effectiveHostJoinsGame =
@@ -175,6 +353,7 @@ export function TriviaModule({
       isHost && effectiveHostJoinsGame && currentUserId
         ? { userId: currentUserId, displayName: currentDisplayName }
         : null,
+    roundRecap: null,
   }));
 
   const [customBank, setCustomBank] = useState<TriviaQuestion[]>([]);
@@ -642,6 +821,7 @@ export function TriviaModule({
         questionEndsAt: Date.now() + dur * 1000,
         teamSuggestions: {},
         lockedAnswers: {},
+        roundRecap: null,
       });
     },
     [broadcastState, genreQuestions, isHost, recordQuestionUsed, usedQuestionIds]
@@ -750,6 +930,20 @@ export function TriviaModule({
     });
   }, [broadcastState, isHost, scoreAndLogQuestion]);
 
+  const finishRoundWithRecap = useCallback(
+    (nextBase: TriviaLiveState) => {
+      const board = computeTriviaLeaderboard(nextBase, attendees, hostUserId);
+      const recap = buildTriviaRoundRecap(nextBase, roundQuestionLogsRef.current, board);
+      broadcastState({
+        ...nextBase,
+        phase: 'round_complete',
+        questionEndsAt: null,
+        roundRecap: recap,
+      });
+    },
+    [attendees, broadcastState, hostUserId]
+  );
+
   const handleStopRound = useCallback(() => {
     if (!isHost) return;
     const cur = stateRef.current;
@@ -757,7 +951,7 @@ export function TriviaModule({
 
     if (cur.phase === 'question' && cur.activeQuestion && Object.keys(cur.lockedAnswers).length > 0) {
       const { teams: nextTeams, soloScores: nextSolo } = scoreAndLogQuestion(cur);
-      broadcastState({
+      finishRoundWithRecap({
         ...cur,
         phase: 'round_complete',
         questionEndsAt: null,
@@ -767,12 +961,12 @@ export function TriviaModule({
       return;
     }
 
-    broadcastState({
+    finishRoundWithRecap({
       ...cur,
       phase: 'round_complete',
       questionEndsAt: null,
     });
-  }, [broadcastState, isHost, scoreAndLogQuestion]);
+  }, [finishRoundWithRecap, isHost, scoreAndLogQuestion]);
 
   // Auto-reveal & award points when timer hits 0s (host triggers broadcast once)
   useEffect(() => {
@@ -790,7 +984,7 @@ export function TriviaModule({
       const nextRoundQ = (cur.roundQuestionIndex || 0) + 1;
       const perRound = cur.questionsPerRound || 5;
       if (nextRoundQ >= perRound) {
-        broadcastState({
+        finishRoundWithRecap({
           ...cur,
           phase: 'round_complete',
           questionEndsAt: null,
@@ -800,14 +994,14 @@ export function TriviaModule({
       }
     }, 4000);
     return () => clearTimeout(timer);
-  }, [broadcastState, handleStartQuestion, isHost, state.phase]);
+  }, [finishRoundWithRecap, handleStartQuestion, isHost, state.phase]);
 
   const handleNextQuestion = () => {
     const cur = stateRef.current;
     const nextRoundQ = (cur.roundQuestionIndex || 0) + 1;
     const perRound = cur.questionsPerRound || 5;
     if (nextRoundQ >= perRound) {
-      broadcastState({
+      finishRoundWithRecap({
         ...cur,
         phase: 'round_complete',
         questionEndsAt: null,
@@ -833,6 +1027,7 @@ export function TriviaModule({
       soloScores: {},
       teamSuggestions: {},
       lockedAnswers: {},
+      roundRecap: null,
     });
   };
 
@@ -941,177 +1136,28 @@ export function TriviaModule({
     });
   };
 
-  const leaderboard = useMemo(() => {
-    if (state.playMode === 'teams') {
-      return [...state.teams]
-        .sort((a, b) => b.score - a.score)
-        .map((t) => ({ id: t.id, name: t.name, score: t.score, sub: `Capt: ${t.captainName}` }));
-    }
-
-    const merged = new Map<string, { id: string; name: string; score: number; sub: string }>();
-    const includeHostId = state.hostPlaying ? state.hostPlayer?.userId || hostUserId : null;
-    const excludeHostId = state.hostPlaying ? null : hostUserId;
-
-    // Seed all checked-in attendees at 0 pts (excluding host only when not playing)
-    attendees
-      .filter((a) => !a.is_removed && a.user_id !== excludeHostId)
-      .forEach((a) => {
-        merged.set(a.user_id, {
-          id: a.user_id,
-          name: a.display_name,
-          score: 0,
-          sub: a.user_id === includeHostId ? 'Host (Playing)' : 'Checked In',
-        });
-      });
-
-    if (state.hostPlaying && state.hostPlayer && !merged.has(state.hostPlayer.userId)) {
-      merged.set(state.hostPlayer.userId, {
-        id: state.hostPlayer.userId,
-        name: state.hostPlayer.displayName,
-        score: 0,
-        sub: 'Host (Playing)',
-      });
-    }
-
-    // Overlay earned solo scores
-    Object.entries(state.soloScores).forEach(([uid, val]) => {
-      if (uid === excludeHostId) return;
-      merged.set(uid, {
-        id: uid,
-        name: val.name,
-        score: val.score,
-        sub: uid === includeHostId ? 'Host (Playing)' : 'Solo Player',
-      });
-    });
-
-    return Array.from(merged.values()).sort(
-      (a, b) => b.score - a.score || a.name.localeCompare(b.name)
-    );
-  }, [state.playMode, state.teams, state.soloScores, state.hostPlaying, state.hostPlayer, attendees, hostUserId]);
+  const leaderboard = useMemo(
+    () => computeTriviaLeaderboard(state, attendees, hostUserId),
+    [state, attendees, hostUserId]
+  );
 
   const hostRecap = useMemo<HostRoundRecapData | null>(() => {
     if (!isHost || state.phase !== 'round_complete') return null;
+    if (state.roundRecap) return state.roundRecap;
+    return buildTriviaRoundRecap(state, roundQuestionLogs, leaderboard);
+  }, [isHost, leaderboard, roundQuestionLogs, state]);
 
-    const highlights: HostRecapHighlight[] = [];
-    const leader = leaderboard[0];
-    const runnerUp = leaderboard[1];
+  useEffect(() => {
+    if (!isHost) return;
+    onRoundRecapChange?.(state.phase === 'round_complete' ? hostRecap : null);
+  }, [hostRecap, isHost, onRoundRecapChange, state.phase]);
 
-    if (leader && leader.score > 0) {
-      const tiedLeaders = leaderboard.filter((r) => r.score === leader.score);
-      if (tiedLeaders.length > 1) {
-        highlights.push({
-          label: 'Co-Leaders on Top',
-          headline: `${tiedLeaders.map((t) => t.name).join(' & ')} (${leader.score} pts)`,
-          detail: 'Deadlocked at the top of the board!',
-          accent: 'gold',
-        });
-      } else {
-        const marginText =
-          runnerUp && runnerUp.score > 0
-            ? `Leading ${runnerUp.name} by ${leader.score - runnerUp.score} pts`
-            : 'Holding the #1 spot';
-        highlights.push({
-          label: 'Top Scorer',
-          headline: `${leader.name} — ${leader.score} pts`,
-          detail: marginText,
-          accent: 'gold',
-        });
-      }
-    }
-
-    const allAnswers = roundQuestionLogs.flatMap((q) =>
-      q.answers.map((a) => ({ ...a, questionPrompt: q.prompt }))
-    );
-
-    if (allAnswers.length > 0) {
-      // Most common answer across the round (grouped by question + optionText)
-      const pickBuckets = new Map<
-        string,
-        { optionText: string; count: number; isCorrect: boolean; questionPrompt: string; names: string[] }
-      >();
-      allAnswers.forEach((a) => {
-        const key = `${a.questionPrompt}::${a.optionIndex}`;
-        const existing = pickBuckets.get(key) || {
-          optionText: a.optionText,
-          count: 0,
-          isCorrect: a.isCorrect,
-          questionPrompt: a.questionPrompt,
-          names: [],
-        };
-        existing.count += 1;
-        existing.names.push(a.name);
-        pickBuckets.set(key, existing);
-      });
-
-      const sortedBuckets = Array.from(pickBuckets.values()).sort((a, b) => b.count - a.count);
-      const mostCommon = sortedBuckets[0];
-      if (mostCommon && mostCommon.count >= 2) {
-        highlights.push({
-          label: 'Most Common Answer',
-          headline: `"${mostCommon.optionText}" (${mostCommon.count} picks)`,
-          detail: mostCommon.isCorrect
-            ? 'The room nailed this one together.'
-            : 'Crowd trap — everyone walked right into the wrong answer!',
-          accent: mostCommon.isCorrect ? 'emerald' : 'crimson',
-        });
-      }
-
-      // Lone-wolf / oddest wrong pick
-      const loneWrong = sortedBuckets.find((b) => b.count === 1 && !b.isCorrect);
-      const loneAny = sortedBuckets.find((b) => b.count === 1);
-      const oddest = loneWrong || loneAny;
-      if (oddest) {
-        highlights.push({
-          label: 'Oddest / Lone-Wolf Pick',
-          headline: `${oddest.names[0]} went rogue with "${oddest.optionText}"`,
-          detail: oddest.isCorrect
-            ? 'Only one in the room to get it right!'
-            : `Nobody else guessed that on "${oddest.questionPrompt.slice(0, 52)}${oddest.questionPrompt.length > 52 ? '...' : ''}"`,
-          accent: 'copper',
-        });
-      }
-
-      // Fastest correct responder
-      const fastestCorrect = allAnswers
-        .filter((a) => a.isCorrect && typeof a.elapsedMs === 'number')
-        .sort((a, b) => (a.elapsedMs ?? 999999) - (b.elapsedMs ?? 999999))[0];
-      if (fastestCorrect && fastestCorrect.elapsedMs !== null) {
-        highlights.push({
-          label: 'Fastest Fingers',
-          headline: `${fastestCorrect.name} locked "${fastestCorrect.optionText}" in ${(fastestCorrect.elapsedMs / 1000).toFixed(1)}s`,
-          accent: 'emerald',
-        });
-      }
-
-      const correctCount = allAnswers.filter((a) => a.isCorrect).length;
-      const accuracyPct = Math.round((correctCount / allAnswers.length) * 100);
-      highlights.push({
-        label: 'Room Accuracy',
-        headline: `${accuracyPct}% correct across ${roundQuestionLogs.length} question${roundQuestionLogs.length === 1 ? '' : 's'}`,
-        detail: `${correctCount} of ${allAnswers.length} locked answers scored points`,
-        accent: 'copper',
-      });
-    } else {
-      highlights.push({
-        label: 'Round Summary',
-        headline: `${roundQuestionLogs.length} question${roundQuestionLogs.length === 1 ? '' : 's'} played`,
-        detail: 'No locked answers were recorded this round.',
-        accent: 'copper',
-      });
-    }
-
-    const micOpener =
-      leader && leader.score > 0
-        ? `"Round ${state.roundNumber} is in the books! ${leader.name} leads the room with ${leader.score} points — let's hear it for them!"`
-        : `"Round ${state.roundNumber} of ${state.genre} is wrapped! Ready to jump into the next round?"`;
-
-    return {
-      gameTitle: `Trivia (${state.genre})`,
-      roundLabel: `Round ${state.roundNumber}`,
-      micOpener,
-      highlights,
+  useEffect(() => {
+    if (!isHost) return;
+    return () => {
+      onRoundRecapChange?.(null);
     };
-  }, [isHost, leaderboard, roundQuestionLogs, state.genre, state.phase, state.roundNumber]);
+  }, [isHost, onRoundRecapChange]);
 
   const myTeamSuggestions = myTeam ? Object.values(state.teamSuggestions[myTeam.id] || {}) : [];
   const myTeamLocked = myTeam ? state.lockedAnswers[myTeam.id] : undefined;
@@ -1464,6 +1510,10 @@ export function TriviaModule({
             Check the standings below. {isHost ? 'Pick a genre or tap Start Next Round when ready.' : 'Waiting for host to start the next round.'}
           </Text>
         </View>
+      ) : null}
+
+      {!isHost && state.phase === 'round_complete' && state.roundRecap ? (
+        <HostRoundRecapCard recap={state.roundRecap} audience="guest" />
       ) : null}
 
       {/* Active Question Card */}

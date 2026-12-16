@@ -96,6 +96,7 @@ interface EventTvStudioModalProps {
   initialConfig?: Partial<EventTvConfig> | null;
   isLifestyleEvent?: boolean;
   onConfigSaved?: (cfg: EventTvConfig) => void;
+  onBroadcastTvConfig?: (cfg: EventTvConfig) => Promise<void> | void;
   onClose: () => void;
 }
 
@@ -107,6 +108,7 @@ export function EventTvStudioModal({
   initialConfig,
   isLifestyleEvent = false,
   onConfigSaved,
+  onBroadcastTvConfig,
   onClose,
 }: EventTvStudioModalProps) {
   const router = useRouter();
@@ -148,16 +150,20 @@ export function EventTvStudioModal({
       onConfigSaved?.(saved);
 
       // Push instant update to all connected Big Screen TVs
-      const ch = supabase.channel(`tv_studio:${eventId}`);
-      await ch.subscribe();
-      await ch.send({
-        type: 'broadcast',
-        event: 'tv_config_updated',
-        payload: { tv_config: saved },
-      });
-      setTimeout(() => {
-        void supabase.removeChannel(ch);
-      }, 400);
+      if (onBroadcastTvConfig) {
+        await onBroadcastTvConfig(saved);
+      } else {
+        const ch = supabase.channel(`tv_studio:${eventId}`);
+        await ch.subscribe();
+        await ch.send({
+          type: 'broadcast',
+          event: 'tv_config_updated',
+          payload: { tv_config: saved },
+        });
+        setTimeout(() => {
+          void supabase.removeChannel(ch);
+        }, 400);
+      }
 
       setStatusMsg(quietMsg || 'Live TV updated!');
       return true;

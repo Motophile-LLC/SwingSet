@@ -56,6 +56,7 @@ import { HostIntroBox } from '@/src/components/HostIntroBox';
 import { HostLiveDashboard } from '@/src/components/HostLiveDashboard';
 import {
   HostRecapHighlight,
+  HostRoundRecapCard,
   HostRoundRecapData,
 } from '@/src/components/HostRoundRecapCard';
 import { PhotoMadLibModule } from '@/src/components/PhotoMadLibModule';
@@ -79,7 +80,7 @@ import {
   RoomMode,
   TimelineBlock,
 } from '@/src/types/swingset';
-import { EventTvConfig } from '@/src/types/tvStudio';
+import { EventTvConfig, TvRoundRecapPayload } from '@/src/types/tvStudio';
 
 const SKIN_LIST: GameSkinId[] = [
   'fuse_spark',
@@ -245,6 +246,9 @@ export default function EventDetailRoomScreen() {
   const attendeesRef = React.useRef<EventAttendee[]>([]);
   attendeesRef.current = attendees;
   const modeChannelRef = React.useRef<any>(null);
+  const tvStudioChannelRef = React.useRef<any>(null);
+  const latestTvRecapRef = React.useRef<TvRoundRecapPayload | null>(null);
+  const lastSocialRecapRef = React.useRef<HostRoundRecapData | null>(null);
   const engineRef = React.useRef<CatalystGameEngine | null>(null);
   const hostScrollRef = React.useRef<any>(null);
   const guestScrollRef = React.useRef<any>(null);
@@ -353,6 +357,66 @@ export default function EventDetailRoomScreen() {
     };
   }, [isHost, isLockedInGame]);
 
+  const publishTvRecap = React.useCallback(
+    (mode: RoomMode, recap: HostRoundRecapData | null) => {
+      if (!isHost) return;
+      const payload: TvRoundRecapPayload = {
+        mode,
+        recap,
+        sentAtMs: Date.now(),
+      };
+      latestTvRecapRef.current = recap ? payload : null;
+      tvStudioChannelRef.current?.send({
+        type: 'broadcast',
+        event: 'round_recap',
+        payload,
+      });
+    },
+    [isHost]
+  );
+
+  const updateSocialRecap = React.useCallback(
+    (recap: HostRoundRecapData | null) => {
+      lastSocialRecapRef.current = recap;
+      setLastSocialRecap(recap);
+      if (!isHost) return;
+      modeChannelRef.current?.send({
+        type: 'broadcast',
+        event: 'social_recap',
+        payload: { recap },
+      });
+      publishTvRecap('social', recap);
+    },
+    [isHost, publishTvRecap]
+  );
+
+  useEffect(() => {
+    if (!isHost || !eventId) return;
+
+    const ch = supabase
+      .channel(`tv_studio:${eventId}`, {
+        config: { broadcast: { self: false } },
+      })
+      .on('broadcast', { event: 'tv_recap_request_sync' }, () => {
+        if (latestTvRecapRef.current) {
+          ch.send({
+            type: 'broadcast',
+            event: 'round_recap',
+            payload: latestTvRecapRef.current,
+          });
+        }
+      })
+      .subscribe();
+
+    tvStudioChannelRef.current = ch;
+    return () => {
+      void supabase.removeChannel(ch);
+      if (tvStudioChannelRef.current === ch) {
+        tvStudioChannelRef.current = null;
+      }
+    };
+  }, [eventId, isHost]);
+
   const handleResyncRoom = React.useCallback(async () => {
     if (!eventId || !currentUserId || resyncInFlightRef.current) return;
     resyncInFlightRef.current = true;
@@ -399,6 +463,13 @@ export default function EventDetailRoomScreen() {
         }
       }
       engineRef.current?.requestSync();
+      if (!isHost && modeChannelRef.current) {
+        modeChannelRef.current.send({
+          type: 'broadcast',
+          event: 'social_recap_request_sync',
+          payload: { requesterId: currentUserId },
+        });
+      }
       setResyncNonce((n) => n + 1);
     } catch {
       // Non-blocking resync
@@ -621,6 +692,9 @@ export default function EventDetailRoomScreen() {
             } else if (!updated) {
               socialClockOffsetRef.current = 0;
             }
+            if (!hostFlag && updated) {
+              setLastSocialRecap(null);
+            }
             setLiveRound(updated);
           }
         },
@@ -629,8 +703,26 @@ export default function EventDetailRoomScreen() {
             setBlocks((prev) =>
               prev.map((b) => (b.id === endedBlockId ? { ...b, state: 'ended' } : b))
             );
-            if (summary) {
-              setLastSocialRecap(buildSocialRecap(summary, attendeesRef.current));
+            if (hostFlag && summary) {
+              const recap = buildSocialRecap(summary, attendeesRef.current);
+              lastSocialRecapRef.current = recap;
+              setLastSocialRecap(recap);
+              modeChannelRef.current?.send({
+                type: 'broadcast',
+                event: 'social_recap',
+                payload: { recap },
+              });
+              const tvPayload: TvRoundRecapPayload = {
+                mode: 'social',
+                recap,
+                sentAtMs: Date.now(),
+              };
+              latestTvRecapRef.current = tvPayload;
+              tvStudioChannelRef.current?.send({
+                type: 'broadcast',
+                event: 'round_recap',
+                payload: tvPayload,
+              });
             }
           }
         }
@@ -699,7 +791,29 @@ export default function EventDetailRoomScreen() {
         .on('broadcast', { event: 'room_mode' }, ({ payload }: { payload: { mode: RoomMode } }) => {
           if (!cancelled && payload?.mode) setRoomMode(payload.mode);
         })
-        .subscribe();
+        .on('broadcast', { event: 'social_recap' }, ({ payload }: { payload: { recap: HostRoundRecapData | null } }) => {
+          if (!cancelled && !hostFlag) {
+            setLastSocialRecap(payload?.recap ?? null);
+          }
+        })
+        .on('broadcast', { event: 'social_recap_request_sync' }, () => {
+          if (hostFlag && lastSocialRecapRef.current) {
+            dbChannel.send({
+              type: 'broadcast',
+              event: 'social_recap',
+              payload: { recap: lastSocialRecapRef.current },
+            });
+          }
+        })
+        .subscribe((status) => {
+          if (status === 'SUBSCRIBED' && !hostFlag) {
+            dbChannel.send({
+              type: 'broadcast',
+              event: 'social_recap_request_sync',
+              payload: { requesterId: uid },
+            });
+          }
+        });
 
       modeChannelRef.current = dbChannel;
       setLoading(false);
@@ -728,23 +842,35 @@ export default function EventDetailRoomScreen() {
       );
       return;
     }
+    const modeChanged = nextMode !== roomMode;
     setRoomMode(nextMode);
     modeChannelRef.current?.send({
       type: 'broadcast',
       event: 'room_mode',
       payload: { mode: nextMode },
     });
+    if (modeChanged) {
+      publishTvRecap(nextMode, null);
+    }
     try {
-      const tvCh = supabase.channel(`tv_studio:${eventId}`);
-      await tvCh.subscribe();
-      await tvCh.send({
-        type: 'broadcast',
-        event: 'mode_changed',
-        payload: { active_mode: nextMode },
-      });
-      setTimeout(() => {
-        void supabase.removeChannel(tvCh);
-      }, 350);
+      if (tvStudioChannelRef.current) {
+        await tvStudioChannelRef.current.send({
+          type: 'broadcast',
+          event: 'mode_changed',
+          payload: { active_mode: nextMode },
+        });
+      } else {
+        const tvCh = supabase.channel(`tv_studio:${eventId}`);
+        await tvCh.subscribe();
+        await tvCh.send({
+          type: 'broadcast',
+          event: 'mode_changed',
+          payload: { active_mode: nextMode },
+        });
+        setTimeout(() => {
+          void supabase.removeChannel(tvCh);
+        }, 350);
+      }
     } catch {
       // non-fatal
     }
@@ -856,7 +982,7 @@ export default function EventDetailRoomScreen() {
     );
 
     if (nextState === 'active') {
-      setLastSocialRecap(null);
+      updateSocialRecap(null);
       const roundAttendees = hostJoinsGame
         ? await ensureHostAttendee()
         : attendeesRef.current.filter((a) => a.user_id !== currentUserId);
@@ -870,7 +996,7 @@ export default function EventDetailRoomScreen() {
     } else if (nextState === 'ended_early' || nextState === 'ended') {
       const summary = await engine.endRound(false);
       if (summary) {
-        setLastSocialRecap(buildSocialRecap(summary, attendeesRef.current));
+        updateSocialRecap(buildSocialRecap(summary, attendeesRef.current));
       }
     }
   };
@@ -889,7 +1015,7 @@ export default function EventDetailRoomScreen() {
 
     const summary = await engine.endRound(false);
     if (summary) {
-      setLastSocialRecap(buildSocialRecap(summary, attendeesRef.current));
+      updateSocialRecap(buildSocialRecap(summary, attendeesRef.current));
     }
   };
 
@@ -1360,6 +1486,7 @@ export default function EventDetailRoomScreen() {
                 hostJoinsGame={hostJoinsGame}
                 onToggleHostJoinsGame={handleToggleHostJoinsGame}
                 onRoundActiveChange={setIsTriviaRoundActive}
+                onRoundRecapChange={(recap) => publishTvRecap('trivia', recap)}
               />
             </View>
           ) : roomMode === 'word_games' ? (
@@ -1373,6 +1500,7 @@ export default function EventDetailRoomScreen() {
                 hostJoinsGame={hostJoinsGame}
                 onToggleHostJoinsGame={handleToggleHostJoinsGame}
                 onRoundActiveChange={setIsWordGameRoundActive}
+                onRoundRecapChange={(recap) => publishTvRecap('word_games', recap)}
               />
             </View>
           ) : roomMode === 'party' ? (
@@ -1389,6 +1517,7 @@ export default function EventDetailRoomScreen() {
                 onToggleHostJoinsGame={handleToggleHostJoinsGame}
                 onRoundActiveChange={setIsPartyRoundActive}
                 onScrollLockChange={setIsCanvasScrollLocked}
+                onRoundRecapChange={(recap) => publishTvRecap('party', recap)}
               />
             </View>
           ) : roomMode === 'murder_mystery' ? (
@@ -1427,6 +1556,7 @@ export default function EventDetailRoomScreen() {
                 hostJoinsGame={hostJoinsGame}
                 onReelStart={() => hostScrollRef.current?.scrollTo({ y: 0, animated: true })}
                 onRoundActiveChange={setIsPhotoReelActive}
+                onRoundRecapChange={(recap) => publishTvRecap('photos', recap)}
               />
             </View>
           ) : (
@@ -1507,7 +1637,7 @@ export default function EventDetailRoomScreen() {
                     : null
                 }
                 lastSocialRecap={lastSocialRecap}
-                onDismissRecap={() => setLastSocialRecap(null)}
+                onDismissRecap={() => updateSocialRecap(null)}
                 onStopActiveRound={handleStopActiveSocialRound}
                 onTransitionBlock={handleTransitionBlock}
                 onExtendMingle={handleExtendMingle}
@@ -1681,6 +1811,15 @@ export default function EventDetailRoomScreen() {
           onConfigSaved={(cfg: EventTvConfig) =>
             setEventData((prev: any) => (prev ? { ...prev, tv_config: cfg } : prev))
           }
+          onBroadcastTvConfig={async (cfg: EventTvConfig) => {
+            if (tvStudioChannelRef.current) {
+              await tvStudioChannelRef.current.send({
+                type: 'broadcast',
+                event: 'tv_config_updated',
+                payload: { tv_config: cfg },
+              });
+            }
+          }}
           onClose={() => setTvStudioOpen(false)}
         />
       </SafeAreaView>
@@ -1793,7 +1932,15 @@ export default function EventDetailRoomScreen() {
         ) : myAssignment && liveRound ? (
           renderSocialPlayerCard()
         ) : (
-          <View style={s.emptyCard}>
+          <>
+            {lastSocialRecap ? (
+              <HostRoundRecapCard
+                recap={lastSocialRecap}
+                audience="guest"
+                onDismiss={() => setLastSocialRecap(null)}
+              />
+            ) : null}
+            <View style={s.emptyCard}>
             <Sparkles size={24} color={Colors.accent.copper} />
             <Text style={s.emptyTitle}>Checked In & Mingling</Text>
             <Text style={s.emptySub}>
@@ -1851,7 +1998,8 @@ export default function EventDetailRoomScreen() {
                 );
               })}
             </View>
-          </View>
+            </View>
+          </>
         )}
 
         {canUseConnections ? (

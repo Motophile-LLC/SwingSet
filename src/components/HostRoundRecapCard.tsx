@@ -1,6 +1,6 @@
 import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { Mic, X } from 'lucide-react-native';
+import { Mic, Sparkles, X } from 'lucide-react-native';
 import { BorderRadius, Colors, Spacing } from '@/constants/theme';
 
 export type HostRecapAccent = 'gold' | 'emerald' | 'copper' | 'crimson';
@@ -19,8 +19,16 @@ export interface HostRoundRecapData {
   highlights: HostRecapHighlight[];
 }
 
+export function formatPublicRecapHeadline(text: string): string {
+  return String(text || '')
+    .trim()
+    .replace(/^["“]|["”]$/g, '')
+    .trim();
+}
+
 interface HostRoundRecapCardProps {
   recap: HostRoundRecapData;
+  audience?: 'host' | 'guest';
   onDismiss?: () => void;
 }
 
@@ -49,17 +57,29 @@ const ACCENT_MAP: Record<HostRecapAccent, { border: string; label: string; bg: s
 
 export const HostRoundRecapCard: React.FC<HostRoundRecapCardProps> = ({
   recap,
+  audience = 'host',
   onDismiss,
 }) => {
+  const isGuest = audience === 'guest';
+  const headlineText = isGuest
+    ? formatPublicRecapHeadline(recap.micOpener)
+    : recap.micOpener;
+
   return (
     <View style={s.card}>
       <View style={s.header}>
         <View style={s.headerLeft}>
           <View style={s.micBadge}>
-            <Mic size={17} color="#FBBF24" />
+            {isGuest ? (
+              <Sparkles size={17} color="#FBBF24" />
+            ) : (
+              <Mic size={17} color="#FBBF24" />
+            )}
           </View>
           <View style={{ flex: 1 }}>
-            <Text style={s.eyebrow}>HOST MIC RECAP — TALKING POINTS</Text>
+            <Text style={s.eyebrow}>
+              {isGuest ? 'ROUND RECAP — ROOM HIGHLIGHTS' : 'HOST MIC RECAP — TALKING POINTS'}
+            </Text>
             <Text style={s.title}>
               {recap.gameTitle} • {recap.roundLabel}
             </Text>
@@ -70,7 +90,7 @@ export const HostRoundRecapCard: React.FC<HostRoundRecapCardProps> = ({
             onPress={onDismiss}
             hitSlop={10}
             style={s.dismissBtn}
-            accessibilityLabel="Dismiss host recap"
+            accessibilityLabel={isGuest ? 'Dismiss round recap' : 'Dismiss host recap'}
           >
             <X size={18} color={Colors.text.secondary} />
           </TouchableOpacity>
@@ -78,8 +98,8 @@ export const HostRoundRecapCard: React.FC<HostRoundRecapCardProps> = ({
       </View>
 
       <View style={s.openerBox}>
-        <Text style={s.openerLabel}>SAY ON THE MIC</Text>
-        <Text style={s.openerText}>{recap.micOpener}</Text>
+        {isGuest ? null : <Text style={s.openerLabel}>SAY ON THE MIC</Text>}
+        <Text style={s.openerText}>{headlineText}</Text>
       </View>
 
       {recap.highlights.length > 0 ? (

@@ -28,6 +28,7 @@ import {
 import { BorderRadius, Colors, Spacing } from '@/constants/theme';
 import { HostActiveRoundBar } from '@/src/components/HostActiveRoundBar';
 import { HostIntroBox } from '@/src/components/HostIntroBox';
+import type { HostRoundRecapData } from '@/src/components/HostRoundRecapCard';
 import {
   DRAWING_COLORS,
   NormalizedDrawingCanvas,
@@ -72,6 +73,7 @@ interface TelestrationsModuleProps {
   onToggleHostJoinsGame?: (value: boolean) => void;
   onRoundActiveChange?: (isActive: boolean) => void;
   onScrollLockChange?: (locked: boolean) => void;
+  onRoundRecapChange?: (recap: HostRoundRecapData | null) => void;
 }
 
 interface LobbyConfigSnapshot {
@@ -122,6 +124,7 @@ export function TelestrationsModule({
   onToggleHostJoinsGame,
   onRoundActiveChange,
   onScrollLockChange,
+  onRoundRecapChange,
 }: TelestrationsModuleProps) {
   const subModeDef = PARTY_GAME_SUB_MODES.PARTY_TELESTRATIONS;
 
@@ -1840,6 +1843,7 @@ export function TelestrationsModule({
           onCompleteReveal={handleCompleteReveal}
           onToggleChainMatch={handleToggleChainMatch}
           onBackToLobby={handleBackToLobby}
+          onRoundRecapChange={onRoundRecapChange}
         />
       </View>
     );

@@ -27,6 +27,7 @@ import {
   ZoomIn,
 } from 'lucide-react-native';
 import { BorderRadius, Colors, Spacing } from '@/constants/theme';
+import type { HostRoundRecapData } from '@/src/components/HostRoundRecapCard';
 import {
   BRUSH_PRESETS,
   DRAWING_COLORS,
@@ -78,6 +79,7 @@ interface TelestrationsPlayerViewProps {
   onCompleteReveal: () => void;
   onToggleChainMatch: (chainId: string, matched: boolean) => void;
   onBackToLobby: () => void;
+  onRoundRecapChange?: (recap: HostRoundRecapData | null) => void;
 }
 
 function formatClock(sec: number): string {
@@ -108,6 +110,7 @@ export function TelestrationsPlayerView({
   onCompleteReveal,
   onToggleChainMatch,
   onBackToLobby,
+  onRoundRecapChange,
 }: TelestrationsPlayerViewProps) {
   const gameDef = PARTY_GAME_SUB_MODES.PARTY_TELESTRATIONS;
 
@@ -250,6 +253,7 @@ export function TelestrationsPlayerView({
         onToggleReaction={onToggleReaction}
         onToggleChainMatch={onToggleChainMatch}
         onBackToLobby={onBackToLobby}
+        onRoundRecapChange={onRoundRecapChange}
       />
     );
   }

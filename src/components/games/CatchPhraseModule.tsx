@@ -63,6 +63,7 @@ interface CatchPhraseModuleProps {
   hostJoinsGame?: boolean;
   onToggleHostJoinsGame?: (value: boolean) => void;
   onRoundActiveChange?: (isActive: boolean) => void;
+  onRoundRecapChange?: (recap: HostRoundRecapData | null) => void;
 }
 
 interface PendingBumpSignal {
@@ -125,6 +126,7 @@ function createInitialState(): CatchPhraseLiveState {
     roundResult: null,
     winnerTeam: null,
     sessionDbId: null,
+    roundRecap: null,
   };
 }
 
@@ -139,6 +141,7 @@ export function CatchPhraseModule({
   hostJoinsGame: hostJoinsGameProp,
   onToggleHostJoinsGame,
   onRoundActiveChange,
+  onRoundRecapChange,
 }: CatchPhraseModuleProps) {
   const [state, setState] = useState<CatchPhraseLiveState>(createInitialState);
   const [cardBank, setCardBank] = useState<CatchPhraseCard[]>(() =>
@@ -678,7 +681,7 @@ export function CatchPhraseModule({
     const isMatchWin =
       nextTeamA >= cur.pointsToWin || nextTeamB >= cur.pointsToWin;
 
-    const nextState: CatchPhraseLiveState = {
+    const nextBase: CatchPhraseLiveState = {
       ...cur,
       phase: isMatchWin ? 'match_over' : 'round_over',
       teamAScore: nextTeamA,
@@ -696,7 +699,9 @@ export function CatchPhraseModule({
       sessionDbId: sessionDbIdRef.current,
     };
 
-    setLastRoundRecap(buildCatchPhraseRecap(nextState, false));
+    const recap = buildCatchPhraseRecap(nextBase, false);
+    const nextState: CatchPhraseLiveState = { ...nextBase, roundRecap: recap };
+    setLastRoundRecap(recap);
     emitFx({ type: 'explosion' });
     broadcastState(nextState);
     void persistSessionSnapshot(nextState, usedWordIdsRef.current);
@@ -1640,6 +1645,7 @@ export function CatchPhraseModule({
       roundResult: null,
       winnerTeam: null,
       sessionDbId: sessionDbIdRef.current,
+      roundRecap: null,
     };
 
     broadcastState(nextState);
@@ -1656,7 +1662,7 @@ export function CatchPhraseModule({
       cur.roster.find((p) => p.userId === cur.activeHolderUserId) || null;
     const losingTeam: PartyTeamId = holder?.team || 'A';
     const winningTeam: PartyTeamId = losingTeam === 'A' ? 'B' : 'A';
-    const nextState: CatchPhraseLiveState = {
+    const nextBase: CatchPhraseLiveState = {
       ...cur,
       phase: 'round_over',
       bumpArmedUntil: null,
@@ -1672,7 +1678,9 @@ export function CatchPhraseModule({
       },
       sessionDbId: sessionDbIdRef.current,
     };
-    setLastRoundRecap(buildCatchPhraseRecap(nextState, true));
+    const recap = buildCatchPhraseRecap(nextBase, true);
+    const nextState: CatchPhraseLiveState = { ...nextBase, roundRecap: recap };
+    setLastRoundRecap(recap);
     broadcastState(nextState);
     void persistSessionSnapshot(nextState, usedWordIdsRef.current);
   };
@@ -1706,6 +1714,7 @@ export function CatchPhraseModule({
       roundResult: null,
       winnerTeam: null,
       sessionDbId: null,
+      roundRecap: null,
     };
     broadcastState(nextState);
   };
@@ -1713,6 +1722,22 @@ export function CatchPhraseModule({
   // ==========================================
   // RENDER: NON-HOST ATTENDEE VIEW
   // ==========================================
+  useEffect(() => {
+    if (!isHost) return;
+    const active =
+      state.phase === 'round_over' || state.phase === 'match_over'
+        ? state.roundRecap || lastRoundRecap
+        : null;
+    onRoundRecapChange?.(active);
+  }, [isHost, lastRoundRecap, onRoundRecapChange, state.phase, state.roundRecap]);
+
+  useEffect(() => {
+    if (!isHost) return;
+    return () => {
+      onRoundRecapChange?.(null);
+    };
+  }, [isHost, onRoundRecapChange]);
+
   if (!isHost) {
     return (
       <CatchPhrasePlayerView

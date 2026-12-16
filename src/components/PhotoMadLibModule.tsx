@@ -50,6 +50,8 @@ interface PhotoConfigPayload {
   storyId: string;
   autoApprove: boolean;
   screensaverActive: boolean;
+  showRecap?: boolean;
+  recap?: HostRoundRecapData | null;
 }
 
 interface PhotoLiveState extends PhotoConfigPayload {
@@ -112,6 +114,7 @@ interface PhotoMadLibModuleProps {
   hostJoinsGame?: boolean;
   onReelStart?: () => void;
   onRoundActiveChange?: (isActive: boolean) => void;
+  onRoundRecapChange?: (recap: HostRoundRecapData | null) => void;
 }
 
 export function PhotoMadLibModule({
@@ -123,11 +126,14 @@ export function PhotoMadLibModule({
   hostJoinsGame,
   onReelStart,
   onRoundActiveChange,
+  onRoundRecapChange,
 }: PhotoMadLibModuleProps) {
   const [state, setState] = useState<PhotoLiveState>({
     storyId: PHOTO_MADLIB_STORIES[0].id,
     autoApprove: false,
     screensaverActive: false,
+    showRecap: false,
+    recap: null,
     submissions: [],
   });
   const [reelIndex, setReelIndex] = useState(0);
@@ -159,11 +165,15 @@ export function PhotoMadLibModule({
     storyId: state.storyId,
     autoApprove: state.autoApprove,
     screensaverActive: state.screensaverActive,
+    showRecap: state.showRecap,
+    recap: state.recap,
   });
   configRef.current = {
     storyId: state.storyId,
     autoApprove: state.autoApprove,
     screensaverActive: state.screensaverActive,
+    showRecap: state.showRecap,
+    recap: state.recap,
   };
 
   const activeStory = useMemo(
@@ -182,6 +192,8 @@ export function PhotoMadLibModule({
         storyId: nextConfig.storyId,
         autoApprove: nextConfig.autoApprove,
         screensaverActive: nextConfig.screensaverActive,
+        showRecap: nextConfig.showRecap ?? prev.showRecap,
+        recap: nextConfig.recap !== undefined ? nextConfig.recap : prev.recap,
       }));
       channelRef.current?.send({
         type: 'broadcast',
@@ -235,6 +247,8 @@ export function PhotoMadLibModule({
         storyId: payload.storyId || prev.storyId,
         autoApprove: Boolean(payload.autoApprove),
         screensaverActive: Boolean(payload.screensaverActive),
+        showRecap: Boolean(payload.showRecap),
+        recap: payload.recap !== undefined ? payload.recap : prev.recap,
       }));
     })
       .on('broadcast', { event: 'photo_request_sync' }, () => {
@@ -506,7 +520,7 @@ export function PhotoMadLibModule({
   );
 
   const hostRecap = useMemo<HostRoundRecapData | null>(() => {
-    if (!isHost || approvedForStory.length === 0) return null;
+    if (approvedForStory.length === 0) return null;
 
     const highlights: HostRecapHighlight[] = [];
     const contribCounts = new Map<string, number>();
@@ -563,7 +577,21 @@ export function PhotoMadLibModule({
         : `"Here's our live Photo Story recap for '${activeStory.title}'!"`,
       highlights,
     };
-  }, [activeStory.slots.length, activeStory.title, approvedForStory, isHost]);
+  }, [activeStory.slots.length, activeStory.title, approvedForStory]);
+
+  useEffect(() => {
+    if (!isHost) return;
+    onRoundRecapChange?.(showRecap && !state.screensaverActive ? hostRecap : null);
+  }, [hostRecap, isHost, onRoundRecapChange, showRecap, state.screensaverActive]);
+
+  useEffect(() => {
+    if (!isHost) return;
+    return () => {
+      onRoundRecapChange?.(null);
+    };
+  }, [isHost, onRoundRecapChange]);
+
+  const guestRecap = state.recap || hostRecap;
 
   return (
     <View style={s.wrapper}>
@@ -575,18 +603,36 @@ export function PhotoMadLibModule({
           confirmTitle="Stop Live Story Reel?"
           confirmMessage="Stop broadcasting the photo reel to guests' phones and show the Host Mic Recap?"
           onStopRound={() => {
+            setShowRecap(true);
             broadcastConfig({
               storyId: state.storyId,
               autoApprove: state.autoApprove,
               screensaverActive: false,
+              showRecap: true,
+              recap: hostRecap,
             });
-            setShowRecap(true);
           }}
         />
       ) : null}
 
       {isHost && showRecap && hostRecap && !state.screensaverActive ? (
-        <HostRoundRecapCard recap={hostRecap} onDismiss={() => setShowRecap(false)} />
+        <HostRoundRecapCard
+          recap={hostRecap}
+          onDismiss={() => {
+            setShowRecap(false);
+            broadcastConfig({
+              storyId: state.storyId,
+              autoApprove: state.autoApprove,
+              screensaverActive: state.screensaverActive,
+              showRecap: false,
+              recap: null,
+            });
+          }}
+        />
+      ) : null}
+
+      {!isHost && state.showRecap && !state.screensaverActive && guestRecap ? (
+        <HostRoundRecapCard recap={guestRecap} audience="guest" />
       ) : null}
       {/* Header */}
       <View style={s.headerCard}>
@@ -631,7 +677,16 @@ export function PhotoMadLibModule({
           {approvedForStory.length > 0 && !showRecap && !state.screensaverActive ? (
             <TouchableOpacity
               style={s.recapToggleBtn}
-              onPress={() => setShowRecap(true)}
+              onPress={() => {
+                setShowRecap(true);
+                broadcastConfig({
+                  storyId: state.storyId,
+                  autoApprove: state.autoApprove,
+                  screensaverActive: false,
+                  showRecap: true,
+                  recap: hostRecap,
+                });
+              }}
             >
               <Sparkles size={15} color="#FBBF24" />
               <Text style={s.recapToggleText}>Show Host Mic Recap ({approvedForStory.length} scenes)</Text>
@@ -653,13 +708,16 @@ export function PhotoMadLibModule({
                 <TouchableOpacity
                   key={st.id}
                   style={[s.storyChip, active && s.storyChipActive]}
-                  onPress={() =>
+                  onPress={() => {
+                    setShowRecap(false);
                     broadcastConfig({
                       storyId: st.id,
                       autoApprove: state.autoApprove,
                       screensaverActive: state.screensaverActive,
-                    })
-                  }
+                      showRecap: false,
+                      recap: null,
+                    });
+                  }}
                 >
                   <Text style={[s.storyChipText, active && s.storyChipTextActive]}>
                     {st.title}
@@ -689,10 +747,13 @@ export function PhotoMadLibModule({
               style={[s.toggleBtn, state.screensaverActive && s.reelBtnActive]}
               onPress={() => {
                 const nextActive = !state.screensaverActive;
+                if (nextActive) setShowRecap(false);
                 broadcastConfig({
                   storyId: state.storyId,
                   autoApprove: state.autoApprove,
                   screensaverActive: nextActive,
+                  showRecap: nextActive ? false : state.showRecap,
+                  recap: nextActive ? null : state.recap,
                 });
                 if (nextActive) onReelStart?.();
               }}

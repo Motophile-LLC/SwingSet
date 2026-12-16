@@ -1292,6 +1292,140 @@ button {
   letter-spacing: 0.04em;
 }
 
+/* Round Recap TV Slides */
+.recap-slide-card {
+  container: recap-card / inline-size;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: clamp(0.7rem, 1.4dvh, 1.15rem);
+  background:
+    radial-gradient(circle at 12% 12%, var(--gold-soft), transparent 46%),
+    radial-gradient(circle at 88% 86%, var(--accent-soft), transparent 44%),
+    var(--bg-obsidian);
+  border: 2px solid var(--gold);
+  border-radius: 1rem;
+  padding: clamp(1rem, 2.2cqi, 1.75rem);
+}
+
+.recap-slide-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.recap-eyebrow-pill {
+  display: inline-flex;
+  padding: 0.3rem 0.8rem;
+  border-radius: 999px;
+  background: var(--gold-soft);
+  border: 1px solid var(--gold);
+  color: #fde68a;
+  font-size: clamp(0.75rem, 1.25cqi, 0.95rem);
+  font-weight: 900;
+  letter-spacing: 0.1em;
+}
+
+.recap-game-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(1.25rem, 2.4cqi, 2.05rem);
+  font-weight: 900;
+  color: #ffffff;
+}
+
+.recap-opener-banner {
+  margin: 0;
+  padding: clamp(0.75rem, 1.5cqi, 1.15rem) clamp(0.95rem, 1.9cqi, 1.35rem);
+  border-radius: 0.85rem;
+  background: var(--bg-elevated);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  color: #fffbeb;
+  font-size: clamp(1.15rem, 2.2cqi, 1.85rem);
+  font-weight: 800;
+  line-height: 1.28;
+}
+
+.recap-highlights-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: clamp(0.6rem, 1.2cqi, 0.95rem);
+}
+
+@container recap-card (inline-size > 34rem) {
+  .recap-highlights-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.recap-highlight-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.22rem;
+  padding: clamp(0.7rem, 1.4cqi, 1.05rem) clamp(0.85rem, 1.6cqi, 1.2rem);
+  border-radius: 0.8rem;
+  border: 1px solid var(--border-subtle);
+  border-left-width: 4px;
+  background: var(--bg-elevated);
+}
+
+.recap-highlight-card.accent-gold {
+  border-left-color: var(--gold);
+  background: rgba(245, 158, 11, 0.12);
+}
+
+.recap-highlight-card.accent-emerald {
+  border-left-color: var(--emerald);
+  background: rgba(16, 185, 129, 0.12);
+}
+
+.recap-highlight-card.accent-copper {
+  border-left-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.recap-highlight-card.accent-crimson {
+  border-left-color: var(--crimson);
+  background: rgba(225, 29, 72, 0.14);
+}
+
+.recap-highlight-label {
+  font-size: clamp(0.72rem, 1.15cqi, 0.88rem);
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  color: #fde68a;
+}
+
+.recap-highlight-card.accent-emerald .recap-highlight-label {
+  color: #6ee7b7;
+}
+
+.recap-highlight-card.accent-copper .recap-highlight-label {
+  color: #c7d2fe;
+}
+
+.recap-highlight-card.accent-crimson .recap-highlight-label {
+  color: #fda4af;
+}
+
+.recap-highlight-headline {
+  margin: 0;
+  font-size: clamp(1rem, 1.75cqi, 1.45rem);
+  font-weight: 900;
+  line-height: 1.24;
+  color: #ffffff;
+}
+
+.recap-highlight-detail {
+  margin: 0;
+  font-size: clamp(0.86rem, 1.35cqi, 1.1rem);
+  font-weight: 600;
+  line-height: 1.32;
+  color: var(--text-secondary);
+}
+
 /* Murder Mystery Existing Styles */
 .hero-spotlight {
   background: var(--bg-card);

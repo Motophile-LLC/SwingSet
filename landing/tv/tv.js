@@ -61,6 +61,8 @@ let tvState = null;
 let liveTrivia = null;
 let liveWord = null;
 let liveParty = null;
+let liveRecap = null;
+let lastRecapKey = '';
 let lastMysteryPhase = null;
 let slideIndex = 0;
 
@@ -529,8 +531,99 @@ const LUDIVIC_HOUSE_ADS = [
   },
 ];
 
+function formatPublicRecapHeadline(text) {
+  return String(text || '')
+    .trim()
+    .replace(/^["“]|["”]$/g, '')
+    .trim();
+}
+
+function getActiveRoundRecap() {
+  if (!tvState?.event) return null;
+  const mode = tvState.event.active_mode || 'social';
+
+  if (mode === 'trivia') {
+    if (liveTrivia?.phase !== 'round_complete') return null;
+    const candidate = liveTrivia.roundRecap || (liveRecap?.mode === 'trivia' ? liveRecap.recap : null);
+    return candidate && (candidate.micOpener || (candidate.highlights && candidate.highlights.length))
+      ? candidate
+      : null;
+  }
+
+  if (mode === 'word_games') {
+    if (liveWord?.phase !== 'round_complete') return null;
+    const candidate = liveWord.roundRecap || (liveRecap?.mode === 'word_games' ? liveRecap.recap : null);
+    return candidate && (candidate.micOpener || (candidate.highlights && candidate.highlights.length))
+      ? candidate
+      : null;
+  }
+
+  if (mode === 'party') {
+    const cp = liveParty || tvState.party?.catchphrase;
+    const cpPhase = cp?.phase || cp?.status;
+    if (cpPhase === 'round_over' || cpPhase === 'match_over') {
+      const candidate = liveParty?.roundRecap || (liveRecap?.mode === 'party' ? liveRecap.recap : null);
+      return candidate && (candidate.micOpener || (candidate.highlights && candidate.highlights.length))
+        ? candidate
+        : null;
+    }
+    const teleStatus = tvState.party?.telestrations?.status;
+    if (cpPhase === 'playing') return null;
+    if (teleStatus === 'completed' && liveRecap?.mode === 'party' && liveRecap?.recap) {
+      return liveRecap.recap;
+    }
+    return null;
+  }
+
+  if (mode === 'social') {
+    if (tvState.social?.active_block?.state === 'active') return null;
+    return liveRecap?.mode === 'social' && liveRecap?.recap ? liveRecap.recap : null;
+  }
+
+  if (mode === 'photos') {
+    return liveRecap?.mode === 'photos' && liveRecap?.recap ? liveRecap.recap : null;
+  }
+
+  return null;
+}
+
+function handlePossibleRecapChange() {
+  const mode = tvState?.event?.active_mode || 'social';
+  const recap = getActiveRoundRecap();
+  if (!recap) {
+    lastRecapKey = '';
+    return;
+  }
+  const key = `${mode}|${recap.gameTitle || ''}|${recap.roundLabel || ''}|${recap.micOpener || ''}`;
+  if (key !== lastRecapKey) {
+    lastRecapKey = key;
+    slideIndex = 0;
+    scheduleNextSlide();
+  }
+}
+
+function scheduleNextSlide() {
+  if (slideTimer) {
+    clearTimeout(slideTimer);
+    slideTimer = null;
+  }
+  if (!currentCode) return;
+
+  const slides = isSpotlightCurrentlyVisible() ? getSpotlightSlides() : [];
+  const activeSlide = slides.length ? slides[slideIndex % slides.length] : null;
+  const delayMs = activeSlide?.kind === 'recap' ? 12000 : 7000;
+
+  slideTimer = setTimeout(() => {
+    if (isSpotlightCurrentlyVisible() && getSpotlightSlides().length > 1) {
+      slideIndex += 1;
+      renderTvState();
+    }
+    scheduleNextSlide();
+  }, delayMs);
+}
+
 function getSpotlightSlides(options = {}) {
-  const { includeGuestPhotos = true } = options;
+  const { includeGuestPhotos = true, includeRecap = true } = options;
   const cfg = getTvConfig();
   const guestPhotos = includeGuestPhotos
     ? (tvState?.photos || [])
@@ -552,29 +645,84 @@ function getSpotlightSlides(options = {}) {
   const hostSlides = [...sponsorPhotos, ...guestPhotos];
   const houseSlides = LUDIVIC_HOUSE_ADS.map((ad) => ({ kind: 'house_ad', ad }));
 
+  let baseSlides;
   if (!hostSlides.length) {
-    return houseSlides;
-  }
+    baseSlides = houseSlides;
+  } else {
+    baseSlides = [];
+    const interval = hostSlides.length <= 3 ? 1 : 2;
+    let adIdx = 0;
 
-  const out = [];
-  const interval = hostSlides.length <= 3 ? 1 : 2;
-  let adIdx = 0;
+    hostSlides.forEach((slide, idx) => {
+      baseSlides.push(slide);
+      if ((idx + 1) % interval === 0 && adIdx < houseSlides.length) {
+        baseSlides.push(houseSlides[adIdx++]);
+      }
+    });
 
-  hostSlides.forEach((slide, idx) => {
-    out.push(slide);
-    if ((idx + 1) % interval === 0 && adIdx < houseSlides.length) {
-      out.push(houseSlides[adIdx++]);
+    while (adIdx < houseSlides.length) {
+      baseSlides.push(houseSlides[adIdx++]);
     }
-  });
-
-  while (adIdx < houseSlides.length) {
-    out.push(houseSlides[adIdx++]);
   }
 
-  return out;
+  if (!includeRecap) return baseSlides;
+  const activeRecap = getActiveRoundRecap();
+  if (!activeRecap) return baseSlides;
+
+  const recapSlide = { kind: 'recap', recap: activeRecap };
+  if (!baseSlides.length) return [recapSlide];
+
+  const mixed = [];
+  for (const item of baseSlides) {
+    mixed.push(recapSlide, item);
+  }
+  return mixed;
+}
+
+function renderRecapSlideBody(recap, slidePos, totalCount) {
+  const wrap = el('div', 'recap-slide-card');
+
+  const head = el('div', 'recap-slide-head');
+  head.appendChild(el('span', 'recap-eyebrow-pill', 'ROUND RECAP'));
+  head.appendChild(
+    el('h3', 'recap-game-title', `${recap.gameTitle || 'Round'} • ${recap.roundLabel || 'Recap'}`)
+  );
+  wrap.appendChild(head);
+
+  const opener = formatPublicRecapHeadline(recap.micOpener);
+  if (opener) {
+    wrap.appendChild(el('p', 'recap-opener-banner', opener));
+  }
+
+  const highlights = Array.isArray(recap.highlights) ? recap.highlights : [];
+  if (highlights.length) {
+    const grid = el('div', 'recap-highlights-grid');
+    for (const item of highlights) {
+      const accent = ['gold', 'emerald', 'copper', 'crimson'].includes(item?.accent)
+        ? item.accent
+        : 'copper';
+      const card = el('article', `recap-highlight-card accent-${accent}`);
+      card.appendChild(el('span', 'recap-highlight-label', String(item?.label || 'HIGHLIGHT').toUpperCase()));
+      card.appendChild(el('p', 'recap-highlight-headline', item?.headline || ''));
+      if (item?.detail) {
+        card.appendChild(el('p', 'recap-highlight-detail', item.detail));
+      }
+      grid.appendChild(card);
+    }
+    wrap.appendChild(grid);
+  }
+
+  wrap.appendChild(
+    el('p', 'photo-meta', `Round Recap • ${slidePos} of ${totalCount} • Cycling with Spotlight`)
+  );
+  return wrap;
 }
 
 function renderSpotlightSlideBody(slide, inviteCode, slidePos, totalCount) {
+  if (slide.kind === 'recap') {
+    return renderRecapSlideBody(slide.recap, slidePos, totalCount);
+  }
+
   if (slide.kind === 'photo') {
     const wrap = el('div', 'spotlight-photo-wrap');
     const img = el('img', 'spotlight-photo');
@@ -702,7 +850,7 @@ function buildWelcomeView() {
     el('p', 'welcome-subtitle', cfg.subtitle || `${(tvState.attendees || []).length} guests checked in`)
   );
 
-  const rightNode = buildPhotoWallPanel('Host & Ludivic Spotlight');
+  const rightNode = buildPhotoWallPanel('Host & Ludivic Spotlight', { includeRecap: false });
 
   split.appendChild(qrPanel);
   split.appendChild(rightNode);
@@ -713,7 +861,8 @@ function buildSocialView() {
   const cfg = getTvConfig();
   const social = tvState.social || {};
   const isIdle = social.active_block?.state !== 'active';
-  const showSpotlight = isIdle || cfg.sponsor_photos.length > 0;
+  const hasRecap = Boolean(getActiveRoundRecap());
+  const showSpotlight = isIdle || cfg.sponsor_photos.length > 0 || hasRecap;
   const split = el('div', 'stage-split');
 
   const mainPanel = el('section', 'tv-panel accent-border');
@@ -739,7 +888,9 @@ function buildSocialView() {
 
   if (showSpotlight) {
     split.appendChild(mainPanel);
-    split.appendChild(buildPhotoWallPanel('Event & Ludivic Spotlight'));
+    split.appendChild(
+      buildPhotoWallPanel(hasRecap ? 'Round Recap & Spotlight' : 'Event & Ludivic Spotlight')
+    );
     return [split, ...(cfg.show_leaderboard ? [buildLeaderboardPanel(10)] : [])];
   }
 
@@ -912,6 +1063,7 @@ function buildTriviaView() {
     });
     qPanel.appendChild(opts);
   } else {
+    const hasRecap = Boolean(getActiveRoundRecap());
     const banner = el('div', 'idle-stage-banner');
     banner.appendChild(
       el('span', 'eyebrow', phase === 'round_complete' ? 'ROUND COMPLETE' : 'BETWEEN ROUNDS • GET READY')
@@ -921,7 +1073,9 @@ function buildTriviaView() {
         'span',
         'idle-stage-title',
         phase === 'round_complete'
-          ? `Round ${liveTrivia?.roundNumber || 1} Complete — Next Round Starting Soon!`
+          ? hasRecap
+            ? `Round ${liveTrivia?.roundNumber || 1} Recap • Next Round Starting Soon`
+            : `Round ${liveTrivia?.roundNumber || 1} Complete — Next Round Starting Soon!`
           : 'Trivia Night Is Live — Scan QR to Join on Your Phone'
       )
     );
@@ -948,6 +1102,12 @@ function buildTriviaView() {
   return [layout];
 }
 
+function maskVowelsForTv(phrase) {
+  return String(phrase || '')
+    .toUpperCase()
+    .replace(/[AEIOU]/g, '_');
+}
+
 function buildWordGamesView() {
   const cfg = getTvConfig();
   const split = el('div', 'stage-split');
@@ -959,29 +1119,46 @@ function buildWordGamesView() {
     el('h2', 'panel-heading', subMode === 'WORD_ANAGRAM_BLITZ' ? 'Word Game • Anagram Blitz' : 'Word Game • Missing Vowels')
   );
 
-  const promptText =
-    subMode === 'WORD_ANAGRAM_BLITZ'
-      ? liveWord?.anagramPrompt?.scrambled
-      : liveWord?.vowelPrompt?.masked;
+  const anagramLetters = Array.isArray(liveWord?.anagramPrompt?.shuffledLetters)
+    ? liveWord.anagramPrompt.shuffledLetters.join('')
+    : liveWord?.anagramPrompt?.scrambled || '';
+  const vowelMasked = liveWord?.vowelPrompt?.masked || maskVowelsForTv(liveWord?.vowelPrompt?.phrase);
+  const promptText = subMode === 'WORD_ANAGRAM_BLITZ' ? anagramLetters : vowelMasked;
   const category =
     subMode === 'WORD_ANAGRAM_BLITZ'
-      ? liveWord?.anagramPrompt?.category
+      ? liveWord?.anagramPrompt?.hint || liveWord?.anagramPrompt?.category
       : liveWord?.vowelPrompt?.category;
 
   if (phase === 'playing' && promptText) {
-    if (category) panel.appendChild(el('span', 'progress-banner', `CATEGORY: ${category}`));
+    if (category) {
+      panel.appendChild(
+        el(
+          'span',
+          'progress-banner',
+          subMode === 'WORD_ANAGRAM_BLITZ' ? `HINT: ${category}` : `CATEGORY: ${category}`
+        )
+      );
+    }
     const tiles = el('div', 'word-tiles');
     for (const ch of String(promptText).split('')) {
       tiles.appendChild(el('span', 'word-tile', ch === ' ' ? '·' : ch));
     }
     panel.appendChild(tiles);
-  } else if (phase === 'revealed' && liveWord) {
+  } else if (phase === 'round_complete' || phase === 'revealed') {
     const answer =
       subMode === 'WORD_ANAGRAM_BLITZ'
-        ? liveWord?.anagramPrompt?.word
-        : liveWord?.vowelPrompt?.answer;
-    panel.appendChild(el('span', 'progress-banner', 'ROUND ANSWER'));
-    panel.appendChild(el('p', 'big-code', answer || 'REVEALED'));
+        ? liveWord?.anagramPrompt?.bonusWord || liveWord?.anagramPrompt?.word
+        : liveWord?.vowelPrompt?.phrase || liveWord?.vowelPrompt?.answer;
+    const banner = el('div', 'idle-stage-banner');
+    banner.appendChild(
+      el('span', 'eyebrow', subMode === 'WORD_ANAGRAM_BLITZ' ? 'MASTER BONUS WORD' : 'THE PHRASE WAS')
+    );
+    banner.appendChild(el('span', 'idle-stage-title', answer || 'ROUND COMPLETE'));
+    panel.appendChild(banner);
+
+    const all = getSpotlightSlides({ includeGuestPhotos: true });
+    const pos = slideIndex % all.length;
+    panel.appendChild(renderSpotlightSlideBody(all[pos], tvState?.event?.invite_code || '', pos + 1, all.length));
   } else {
     const banner = el('div', 'idle-stage-banner');
     banner.appendChild(el('span', 'eyebrow', 'WORD GAMES • NEXT ROUND STARTING SOON'));
@@ -1031,12 +1208,16 @@ function buildTelestrationsSvg(strokes) {
 function buildPartyModeView() {
   const cfg = getTvConfig();
   const cp = liveParty || tvState.party?.catchphrase;
+  const cpPhase = cp?.phase || cp?.status || 'lobby';
   const tele = tvState.party?.telestrations;
   const nodes = [];
 
-  const partyActive = (cp && cp.status !== 'lobby') || (tele && tele.status !== 'lobby');
+  const hasCpBoard = Boolean(cp && cpPhase !== 'lobby');
+  const hasTele = Boolean(tele && tele.status !== 'lobby');
+  const partyActive = hasCpBoard || hasTele;
+  const hasRecap = Boolean(getActiveRoundRecap());
 
-  if (cp && cp.status !== 'lobby') {
+  if (hasCpBoard) {
     const board = el('section', 'tv-panel accent-border');
     board.appendChild(
       el('h2', 'panel-heading', `Party Catchphrase • First to ${cp.pointsToWin ?? cp.points_to_win ?? 7}`)
@@ -1054,18 +1235,24 @@ function buildPartyModeView() {
     versus.appendChild(teamB);
     board.appendChild(versus);
 
-    const holder = cp.active_holder_name || cp.activeHolderName;
-    board.appendChild(
-      el(
-        'p',
-        'subtle-copy',
-        holder ? `Hot Device Holder: ${holder}` : `Round ${cp.roundNumber ?? cp.round_number ?? 1} • Secret words stay phone-only!`
-      )
-    );
+    let holderName = cp.active_holder_name || null;
+    if (!holderName && cp.activeHolderUserId && Array.isArray(cp.roster)) {
+      const found = cp.roster.find((p) => p.userId === cp.activeHolderUserId);
+      holderName = found?.displayName || null;
+    }
+    const statusLine =
+      cpPhase === 'match_over'
+        ? `TEAM ${cp.winnerTeam || ''} WINS THE MATCH!`
+        : cpPhase === 'round_over'
+          ? `Round ${cp.roundNumber ?? cp.round_number ?? 1} Complete!`
+          : holderName
+            ? `Hot Device Holder: ${holderName}`
+            : `Round ${cp.roundNumber ?? cp.round_number ?? 1} • Secret words stay phone-only!`;
+    board.appendChild(el('p', 'subtle-copy', statusLine));
     nodes.push(board);
   }
 
-  if (tele && tele.status !== 'lobby') {
+  if (hasTele) {
     const tPanel = el('section', 'tv-panel accent-border');
     tPanel.appendChild(el('h2', 'panel-heading', `Telestrations Sketch • ${String(tele.status || 'lobby').toUpperCase()}`));
 
@@ -1099,8 +1286,8 @@ function buildPartyModeView() {
     nodes.push(tPanel);
   }
 
-  if (!partyActive) {
-    nodes.push(buildPhotoWallPanel('Up Next: Party Mode • Spotlight'));
+  if (!partyActive || hasRecap) {
+    nodes.push(buildPhotoWallPanel(hasRecap ? 'Round Recap & Spotlight' : 'Up Next: Party Mode • Spotlight'));
   }
 
   if (cfg.show_leaderboard) nodes.push(buildLeaderboardPanel(8));
@@ -1279,6 +1466,7 @@ function isSpotlightCurrentlyVisible() {
   const cfg = getTvConfig();
   if (cfg.screen_mode === 'leaderboard') return false;
   if (cfg.screen_mode === 'welcome' || cfg.screen_mode === 'photos') return true;
+  if (getActiveRoundRecap()) return true;
 
   const mode = tvState.event.active_mode || 'social';
   if (mode === 'photos') return true;
@@ -1292,18 +1480,22 @@ function isSpotlightCurrentlyVisible() {
   if (mode === 'word_games') {
     const subMode = liveWord?.subMode || 'WORD_ANAGRAM_BLITZ';
     const phase = liveWord?.phase || 'lobby';
-    const promptText =
+    const hasPrompt =
       subMode === 'WORD_ANAGRAM_BLITZ'
-        ? liveWord?.anagramPrompt?.scrambled
-        : liveWord?.vowelPrompt?.masked;
-    const active = (phase === 'playing' && Boolean(promptText)) || (phase === 'revealed' && Boolean(liveWord));
-    return !active;
+        ? Boolean(liveWord?.anagramPrompt)
+        : Boolean(liveWord?.vowelPrompt);
+    return phase !== 'playing' || !hasPrompt;
   }
 
   if (mode === 'party') {
     const cp = liveParty || tvState.party?.catchphrase;
+    const cpPhase = cp?.phase || cp?.status || 'lobby';
     const tele = tvState.party?.telestrations;
-    const partyActive = (cp && cp.status !== 'lobby') || (tele && tele.status !== 'lobby');
+    if (cp && cpPhase === 'playing') return false;
+    if (cp && (cpPhase === 'round_over' || cpPhase === 'match_over')) {
+      return Boolean(getActiveRoundRecap());
+    }
+    const partyActive = (cp && cpPhase !== 'lobby') || (tele && tele.status !== 'lobby');
     return !partyActive;
   }
 
@@ -1337,8 +1529,10 @@ function renderTvState() {
   } else if (cfg.screen_mode === 'leaderboard') {
     nodes = [buildLeaderboardPanel(15)];
   } else if (cfg.screen_mode === 'photos' || mode === 'photos') {
-    const split = el('div', cfg.show_leaderboard ? 'stage-split' : 'stage-split');
-    split.appendChild(buildPhotoWallPanel('Live Event Photo Wall'));
+    const split = el('div', 'stage-split');
+    split.appendChild(
+      buildPhotoWallPanel(getActiveRoundRecap() ? 'Photo Story Recap & Wall' : 'Live Event Photo Wall')
+    );
     if (cfg.show_leaderboard) split.appendChild(buildLeaderboardPanel(10));
     nodes = [split];
   } else if (mode === 'murder_mystery') {
@@ -1390,10 +1584,16 @@ async function syncRealtimeSubscriptions() {
       .channel(`tv_studio:${eventId}`)
       .on('broadcast', { event: 'tv_config_updated' }, () => void refreshState())
       .on('broadcast', { event: 'mode_changed' }, () => void refreshState())
+      .on('broadcast', { event: 'round_recap' }, ({ payload }) => {
+        liveRecap = payload?.recap ? payload : null;
+        handlePossibleRecapChange();
+        renderTvState();
+      })
       .subscribe((status) => {
         if (status === 'SUBSCRIBED') {
           tvConnDot.textContent = 'LIVE SYNC';
           tvConnDot.classList.remove('offline');
+          void studioCh.send({ type: 'broadcast', event: 'tv_recap_request_sync', payload: {} });
         }
       });
 
@@ -1401,6 +1601,7 @@ async function syncRealtimeSubscriptions() {
       .channel(`trivia:${eventId}`)
       .on('broadcast', { event: 'trivia_state' }, ({ payload }) => {
         liveTrivia = payload;
+        handlePossibleRecapChange();
         renderTvState();
         if (payload?.phase === 'revealed' || payload?.phase === 'round_complete') {
           void refreshState();
@@ -1415,8 +1616,12 @@ async function syncRealtimeSubscriptions() {
     const wordCh = client
       .channel(`word_game:${eventId}`)
       .on('broadcast', { event: 'word_game_state' }, ({ payload }) => {
-        liveWord = payload;
+        liveWord = payload?.state || payload;
+        handlePossibleRecapChange();
         renderTvState();
+        if (liveWord?.phase === 'round_complete') {
+          void refreshState();
+        }
       })
       .subscribe((status) => {
         if (status === 'SUBSCRIBED') {
@@ -1427,8 +1632,13 @@ async function syncRealtimeSubscriptions() {
     const partyCh = client
       .channel(`party_mode:${eventId}`)
       .on('broadcast', { event: 'party_state' }, ({ payload }) => {
-        liveParty = payload;
+        liveParty = payload?.state || payload;
+        handlePossibleRecapChange();
         renderTvState();
+        const cpPhase = liveParty?.phase || liveParty?.status;
+        if (cpPhase === 'round_over' || cpPhase === 'match_over') {
+          void refreshState();
+        }
       })
       .subscribe((status) => {
         if (status === 'SUBSCRIBED') {
@@ -1470,6 +1680,7 @@ async function refreshState() {
     const data = await fetchEventTvState(currentCode);
     if (data?.event) {
       tvState = data;
+      handlePossibleRecapChange();
       renderTvState();
       void syncRealtimeSubscriptions();
     }
@@ -1501,6 +1712,8 @@ async function connectToRoom(rawCode) {
     liveTrivia = null;
     liveWord = null;
     liveParty = null;
+    liveRecap = null;
+    lastRecapKey = '';
     lastMysteryPhase = data.murder_mystery?.session?.phase || 'lobby';
     saveRecentCode(currentCode);
     try {
@@ -1520,13 +1733,7 @@ async function connectToRoom(rawCode) {
     pollTimer = setInterval(() => void refreshState(), 4000);
     if (clockTimer) clearInterval(clockTimer);
     clockTimer = setInterval(updateClockDisplay, 1000);
-    if (slideTimer) clearInterval(slideTimer);
-    slideTimer = setInterval(() => {
-      if (isSpotlightCurrentlyVisible() && getSpotlightSlides().length > 1) {
-        slideIndex += 1;
-        renderTvState();
-      }
-    }, 7000);
+    scheduleNextSlide();
   } catch (err) {
     setEntryError(`Could not reach Ludivic live server (${err?.message || 'network error'}).`);
   } finally {
@@ -1538,7 +1745,7 @@ async function connectToRoom(rawCode) {
 function disconnectToEntry() {
   if (pollTimer) clearInterval(pollTimer);
   if (clockTimer) clearInterval(clockTimer);
-  if (slideTimer) clearInterval(slideTimer);
+  if (slideTimer) clearTimeout(slideTimer);
   pollTimer = null;
   clockTimer = null;
   slideTimer = null;
@@ -1548,6 +1755,8 @@ function disconnectToEntry() {
   liveTrivia = null;
   liveWord = null;
   liveParty = null;
+  liveRecap = null;
+  lastRecapKey = '';
   lastMysteryPhase = null;
   lastQrCodeRendered = '';
   document.body.setAttribute('data-theme', 'electric');

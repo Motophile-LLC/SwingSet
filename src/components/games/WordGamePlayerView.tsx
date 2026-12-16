@@ -18,6 +18,7 @@ import {
   Zap,
 } from 'lucide-react-native';
 import { BorderRadius, Colors, Spacing } from '@/constants/theme';
+import { HostRoundRecapCard } from '@/src/components/HostRoundRecapCard';
 import { WORD_GAME_SUB_MODES } from '@/src/config/gameCategories';
 import {
   buildProgressiveVowelDisplay,
@@ -254,6 +255,10 @@ export function WordGamePlayerView({
           <Text style={s.myScoreLabel}>YOUR SCORE</Text>
           <Text style={s.myScoreValue}>{myScoreEntry?.score || 0} pts</Text>
         </View>
+
+        {state.roundRecap ? (
+          <HostRoundRecapCard recap={state.roundRecap} audience="guest" />
+        ) : null}
 
         <View style={s.leaderList}>
           <Text style={s.leaderHeader}>ROOM LEADERBOARD</Text>

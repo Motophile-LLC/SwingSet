@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Flame, Palette } from 'lucide-react-native';
 import { BorderRadius, Colors } from '@/constants/theme';
+import type { HostRoundRecapData } from '@/src/components/HostRoundRecapCard';
 import { CatchPhraseModule } from '@/src/components/games/CatchPhraseModule';
 import { TelestrationsModule } from '@/src/components/games/TelestrationsModule';
 import {
@@ -23,6 +24,7 @@ interface PartyModeModuleProps {
   onToggleHostJoinsGame?: (value: boolean) => void;
   onRoundActiveChange?: (isActive: boolean) => void;
   onScrollLockChange?: (locked: boolean) => void;
+  onRoundRecapChange?: (recap: HostRoundRecapData | null) => void;
 }
 
 export function PartyModeModule({
@@ -37,6 +39,7 @@ export function PartyModeModule({
   onToggleHostJoinsGame,
   onRoundActiveChange,
   onScrollLockChange,
+  onRoundRecapChange,
 }: PartyModeModuleProps) {
   const [selectedSubMode, setSelectedSubMode] = useState<PartyGameSubModeId>(
     'PARTY_CATCHPHRASE_TABOO'
@@ -153,6 +156,7 @@ export function PartyModeModule({
     hasReceivedHostBroadcastRef.current = true;
     onScrollLockChange?.(false);
     handleSubRoundActiveChange(false);
+    onRoundRecapChange?.(null);
     setSelectedSubMode(nextMode);
     channelRef.current?.send({
       type: 'broadcast',
@@ -207,6 +211,7 @@ export function PartyModeModule({
           onToggleHostJoinsGame={onToggleHostJoinsGame}
           onRoundActiveChange={handleSubRoundActiveChange}
           onScrollLockChange={onScrollLockChange}
+          onRoundRecapChange={onRoundRecapChange}
         />
       ) : (
         <CatchPhraseModule
@@ -220,6 +225,7 @@ export function PartyModeModule({
           hostJoinsGame={hostJoinsGame}
           onToggleHostJoinsGame={onToggleHostJoinsGame}
           onRoundActiveChange={handleSubRoundActiveChange}
+          onRoundRecapChange={onRoundRecapChange}
         />
       )}
     </View>

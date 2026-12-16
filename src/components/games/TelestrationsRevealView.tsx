@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -50,6 +50,7 @@ interface TelestrationsRevealViewProps {
   onToggleReaction: (entryId: string, awardType: TelestrationsAwardType) => void;
   onToggleChainMatch: (chainId: string, matched: boolean) => void;
   onBackToLobby: () => void;
+  onRoundRecapChange?: (recap: HostRoundRecapData | null) => void;
 }
 
 const AWARD_META: {
@@ -75,6 +76,7 @@ export function TelestrationsRevealView({
   onToggleReaction,
   onToggleChainMatch,
   onBackToLobby,
+  onRoundRecapChange,
 }: TelestrationsRevealViewProps) {
   const [localReplayNonce, setLocalReplayNonce] = useState(0);
   const [selectedGalleryChainIdx, setSelectedGalleryChainIdx] = useState(0);
@@ -212,7 +214,7 @@ export function TelestrationsRevealView({
   }, [awardSummary, entries, session.scoring_mode, session.player_roster, session.chain_matches, sortedChains]);
 
   const hostRecap = useMemo<HostRoundRecapData | null>(() => {
-    if (!isHost || session.status !== 'completed') return null;
+    if (session.status !== 'completed') return null;
 
     const highlights: HostRecapHighlight[] = [];
     const matchedCount = sortedChains.filter((c) => isChainMatched(c)).length;
@@ -281,7 +283,19 @@ export function TelestrationsRevealView({
       micOpener,
       highlights,
     };
-  }, [awardSummary, competitiveLeaderboard, isHost, session.scoring_mode, session.status, sortedChains]);
+  }, [awardSummary, competitiveLeaderboard, session.scoring_mode, session.status, sortedChains]);
+
+  useEffect(() => {
+    if (!isHost) return;
+    onRoundRecapChange?.(session.status === 'completed' ? hostRecap : null);
+  }, [hostRecap, isHost, onRoundRecapChange, session.status]);
+
+  useEffect(() => {
+    if (!isHost) return;
+    return () => {
+      onRoundRecapChange?.(null);
+    };
+  }, [isHost, onRoundRecapChange]);
 
   // ==========================================
   // COMPLETED STATE: AWARDS PODIUM + GALLERY
@@ -298,7 +312,12 @@ export function TelestrationsRevealView({
 
     return (
       <View style={s.wrap}>
-        {hostRecap ? <HostRoundRecapCard recap={hostRecap} /> : null}
+        {hostRecap ? (
+          <HostRoundRecapCard
+            recap={hostRecap}
+            audience={isHost ? 'host' : 'guest'}
+          />
+        ) : null}
 
         {/* Awards Podium */}
         <View style={s.card}>

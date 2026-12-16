@@ -1,3 +1,5 @@
+import type { HostRoundRecapData } from '@/src/components/HostRoundRecapCard';
+
 export type EventStatus = 'draft' | 'scheduled' | 'active' | 'ended';
 export type HostRole = 'owner' | 'co_host';
 export type BlockType = 'activity' | 'travel_transition' | 'couple_reconnect';
@@ -231,6 +233,7 @@ export interface WordGameLiveState {
   anagramPrompt: WordGameAnagramPrompt | null;
   vowelPrompt: WordGameVowelRevealPrompt | null;
   scores: Record<string, WordGamePlayerScore>;
+  roundRecap?: HostRoundRecapData | null;
 }
 
 // ==========================================
@@ -307,6 +310,7 @@ export interface CatchPhraseLiveState {
   } | null;
   winnerTeam: PartyTeamId | null;
   sessionDbId: string | null;
+  roundRecap?: HostRoundRecapData | null;
 }
 
 // ==========================================

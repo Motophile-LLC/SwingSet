@@ -25,6 +25,7 @@ import {
   Zap,
 } from 'lucide-react-native';
 import { BorderRadius, Colors, Spacing } from '@/constants/theme';
+import { HostRoundRecapCard } from '@/src/components/HostRoundRecapCard';
 import { PARTY_GAME_SUB_MODES } from '@/src/config/gameCategories';
 import { CATCHPHRASE_DECKS } from '@/src/data/catchphraseBank';
 import { CatchPhraseLiveState } from '@/src/types/swingset';
@@ -432,6 +433,10 @@ export function CatchPhrasePlayerView({
             </Text>
           </View>
 
+          {state.roundRecap ? (
+            <HostRoundRecapCard recap={state.roundRecap} audience="guest" />
+          ) : null}
+
           <View style={s.waitingPill}>
             <Sparkles size={14} color={Colors.text.copper} />
             <Text style={s.waitingText}>
@@ -472,6 +477,10 @@ export function CatchPhrasePlayerView({
                   : 'GOOD FIGHT — RUN IT BACK!'}
               </Text>
             </View>
+          ) : null}
+
+          {state.roundRecap ? (
+            <HostRoundRecapCard recap={state.roundRecap} audience="guest" />
           ) : null}
 
           <View style={s.waitingPill}>

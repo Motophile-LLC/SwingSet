@@ -46,6 +46,135 @@ interface WordGameModuleProps {
   hostJoinsGame?: boolean;
   onToggleHostJoinsGame?: (value: boolean) => void;
   onRoundActiveChange?: (isActive: boolean) => void;
+  onRoundRecapChange?: (recap: HostRoundRecapData | null) => void;
+}
+
+function buildWordGameRecap(
+  curState: WordGameLiveState,
+  wrongGuessesList: { userId: string; displayName: string; guess: string }[]
+): HostRoundRecapData {
+  const sortedLeaderboard = Object.values(curState.scores).sort((a, b) => b.score - a.score);
+  const subModeDef = WORD_GAME_SUB_MODES[curState.subMode];
+  const highlights: HostRecapHighlight[] = [];
+  const leader = sortedLeaderboard[0];
+
+  if (leader && leader.score > 0) {
+    highlights.push({
+      label: 'Top Scorer',
+      headline: `${leader.displayName} — ${leader.score} pts`,
+      detail:
+        curState.subMode === 'WORD_ANAGRAM_BLITZ' && leader.wordsFound
+          ? `Found ${leader.wordsFound.length} valid words`
+          : leader.solvedAtMs
+          ? `Solved in ${(leader.solvedAtMs / 1000).toFixed(1)}s`
+          : undefined,
+      accent: 'gold',
+    });
+  }
+
+  if (curState.subMode === 'WORD_ANAGRAM_BLITZ' && curState.anagramPrompt) {
+    const bonus = curState.anagramPrompt.bonusWord.toUpperCase();
+    const wordCounts = new Map<string, { count: number; finders: string[] }>();
+    let longestWord = '';
+    let longestFinder = '';
+
+    sortedLeaderboard.forEach((entry) => {
+      (entry.wordsFound || []).forEach((w) => {
+        const clean = w.toUpperCase();
+        const prev = wordCounts.get(clean) || { count: 0, finders: [] };
+        prev.count += 1;
+        prev.finders.push(entry.displayName);
+        wordCounts.set(clean, prev);
+        if (clean.length > longestWord.length) {
+          longestWord = clean;
+          longestFinder = entry.displayName;
+        }
+      });
+    });
+
+    const byFreq = Array.from(wordCounts.entries()).sort((a, b) => b[1].count - a[1].count);
+    const mostCommon = byFreq[0];
+    if (mostCommon) {
+      highlights.push({
+        label: 'Most Common Word',
+        headline: `"${mostCommon[0]}" (found by ${mostCommon[1].count} player${mostCommon[1].count === 1 ? '' : 's'})`,
+        accent: 'copper',
+      });
+    }
+
+    const uniqueLongest = Array.from(wordCounts.entries())
+      .filter(([, meta]) => meta.count === 1)
+      .sort((a, b) => b[0].length - a[0].length)[0];
+    if (uniqueLongest) {
+      highlights.push({
+        label: 'Oddest / Unique Find',
+        headline: `${uniqueLongest[1].finders[0]} was the ONLY one to spot "${uniqueLongest[0]}"`,
+        accent: 'emerald',
+      });
+    }
+
+    const bonusFinders = wordCounts.get(bonus)?.finders || [];
+    highlights.push({
+      label: 'Bonus 7-Letter Word',
+      headline:
+        bonusFinders.length > 0
+          ? `${bonusFinders.join(', ')} cracked "${bonus}"!`
+          : `Nobody cracked the full word "${bonus}"!`,
+      detail: longestWord && bonusFinders.length === 0 ? `Longest word found: "${longestWord}" (${longestFinder})` : undefined,
+      accent: bonusFinders.length > 0 ? 'emerald' : 'crimson',
+    });
+  } else if (curState.subMode === 'WORD_VOWEL_REVEAL' && curState.vowelPrompt) {
+    const solvers = sortedLeaderboard
+      .filter((e) => typeof e.solvedAtMs === 'number')
+      .sort((a, b) => (a.solvedAtMs || 0) - (b.solvedAtMs || 0));
+
+    if (solvers.length > 0) {
+      const fastest = solvers[0];
+      const slowest = solvers[solvers.length - 1];
+      highlights.push({
+        label: 'Fastest Solve',
+        headline: `${fastest.displayName} got "${curState.vowelPrompt.phrase}" in ${((fastest.solvedAtMs || 0) / 1000).toFixed(1)}s`,
+        accent: 'emerald',
+      });
+      if (solvers.length > 1) {
+        highlights.push({
+          label: 'Clutch Last-Second Solve',
+          headline: `${slowest.displayName} squeaked in at ${((slowest.solvedAtMs || 0) / 1000).toFixed(1)}s`,
+          detail: `${solvers.length} player${solvers.length === 1 ? '' : 's'} solved it total`,
+          accent: 'copper',
+        });
+      }
+    } else {
+      highlights.push({
+        label: 'Stumper Alert',
+        headline: `Nobody guessed "${curState.vowelPrompt.phrase}"!`,
+        detail: `Category: ${curState.vowelPrompt.category}`,
+        accent: 'crimson',
+      });
+    }
+  }
+
+  if (wrongGuessesList.length > 0) {
+    const wildest = [...wrongGuessesList].sort((a, b) => b.guess.length - a.guess.length)[0];
+    highlights.push({
+      label: 'Wildest Guess',
+      headline: `${wildest.displayName} tried "${wildest.guess}"`,
+      detail: `${wrongGuessesList.length} funny miss${wrongGuessesList.length === 1 ? '' : 'es'} this round`,
+      accent: 'crimson',
+    });
+  }
+
+  const micOpener =
+    leader && leader.score > 0
+      ? `"${subModeDef.shortLabel} Round ${curState.roundNumber} wrapped! ${leader.displayName} takes the round with ${leader.score} points!"`
+      : `"Round ${curState.roundNumber} of ${subModeDef.shortLabel} is done — let's check the board!"`;
+
+  return {
+    gameTitle: subModeDef.name,
+    roundLabel: `Round ${curState.roundNumber}`,
+    micOpener,
+    highlights,
+  };
 }
 
 export function WordGameModule({
@@ -57,6 +186,7 @@ export function WordGameModule({
   hostJoinsGame,
   onToggleHostJoinsGame: _onToggleHostJoinsGame,
   onRoundActiveChange,
+  onRoundRecapChange,
 }: WordGameModuleProps) {
   const effectiveHostJoinsGame = hostJoinsGame !== undefined ? hostJoinsGame : true;
   const [state, setState] = useState<WordGameLiveState>({
@@ -69,6 +199,7 @@ export function WordGameModule({
     anagramPrompt: ANAGRAM_BLITZ_STARTER_ROUNDS[0],
     vowelPrompt: null,
     scores: {},
+    roundRecap: null,
   });
 
   const [usedAnagramIds, setUsedAnagramIds] = useState<string[]>([]);
@@ -78,6 +209,8 @@ export function WordGameModule({
   const [wrongGuesses, setWrongGuesses] = useState<
     { userId: string; displayName: string; guess: string }[]
   >([]);
+  const wrongGuessesRef = useRef<{ userId: string; displayName: string; guess: string }[]>([]);
+  wrongGuessesRef.current = wrongGuesses;
 
   const channelRef = useRef<any>(null);
   const stateRef = useRef(state);
@@ -194,7 +327,9 @@ export function WordGameModule({
           if (!isHost || !payload?.guess) return;
           setWrongGuesses((prev) => {
             if (prev.length >= 40) return prev;
-            return [...prev, payload];
+            const next = [...prev, payload];
+            wrongGuessesRef.current = next;
+            return next;
           });
         }
       )
@@ -239,9 +374,14 @@ export function WordGameModule({
         scoreBroadcastTimerRef.current = null;
       }
       pendingScoreBroadcastRef.current = null;
-      broadcastState({
+      const nextBase: WordGameLiveState = {
         ...stateRef.current,
         phase: 'round_complete',
+      };
+      const recap = buildWordGameRecap(nextBase, wrongGuessesRef.current);
+      broadcastState({
+        ...nextBase,
+        roundRecap: recap,
       });
     }
   }, [isHost, state.phase, state.roundEndsAt, secondsLeft, broadcastState]);
@@ -264,6 +404,7 @@ export function WordGameModule({
 
   const handleHostSelectSubMode = (subMode: WordGameSubModeId) => {
     if (!isHost || state.phase === 'playing') return;
+    wrongGuessesRef.current = [];
     setWrongGuesses([]);
     const def = WORD_GAME_SUB_MODES[subMode];
     broadcastState({
@@ -282,11 +423,13 @@ export function WordGameModule({
           ? pickRandomRound(VOWEL_REVEAL_STARTER_ROUNDS, usedVowelIds).chosen
           : null,
       scores: {},
+      roundRecap: null,
     });
   };
 
   const handleHostStartRound = (subModeOverride?: WordGameSubModeId) => {
     if (!isHost) return;
+    wrongGuessesRef.current = [];
     setWrongGuesses([]);
     const targetSubMode = subModeOverride || state.subMode;
     const def = WORD_GAME_SUB_MODES[targetSubMode];
@@ -324,6 +467,7 @@ export function WordGameModule({
       anagramPrompt: nextAnagram,
       vowelPrompt: nextVowel,
       scores: {},
+      roundRecap: null,
     });
   };
 
@@ -334,14 +478,20 @@ export function WordGameModule({
       scoreBroadcastTimerRef.current = null;
     }
     pendingScoreBroadcastRef.current = null;
-    broadcastState({
+    const nextBase: WordGameLiveState = {
       ...stateRef.current,
       phase: 'round_complete',
+    };
+    const recap = buildWordGameRecap(nextBase, wrongGuessesRef.current);
+    broadcastState({
+      ...nextBase,
+      roundRecap: recap,
     });
   };
 
   const handleHostResetLobby = () => {
     if (!isHost) return;
+    wrongGuessesRef.current = [];
     setWrongGuesses([]);
     const def = WORD_GAME_SUB_MODES[stateRef.current.subMode];
     broadcastState({
@@ -351,6 +501,7 @@ export function WordGameModule({
       roundStartedAt: null,
       roundEndsAt: null,
       scores: {},
+      roundRecap: null,
     });
   };
 
@@ -439,7 +590,9 @@ export function WordGameModule({
       if (isHost) {
         setWrongGuesses((prev) => {
           if (prev.length >= 40) return prev;
-          return [...prev, payload];
+          const next = [...prev, payload];
+          wrongGuessesRef.current = next;
+          return next;
         });
         return;
       }
@@ -459,129 +612,20 @@ export function WordGameModule({
 
   const hostRecap = useMemo<HostRoundRecapData | null>(() => {
     if (!isHost || state.phase !== 'round_complete') return null;
+    return state.roundRecap || buildWordGameRecap(state, wrongGuesses);
+  }, [isHost, state, wrongGuesses]);
 
-    const subModeDef = WORD_GAME_SUB_MODES[state.subMode];
-    const highlights: HostRecapHighlight[] = [];
-    const leader = sortedLeaderboard[0];
+  useEffect(() => {
+    if (!isHost) return;
+    onRoundRecapChange?.(state.phase === 'round_complete' ? hostRecap : null);
+  }, [hostRecap, isHost, onRoundRecapChange, state.phase]);
 
-    if (leader && leader.score > 0) {
-      highlights.push({
-        label: 'Top Scorer',
-        headline: `${leader.displayName} — ${leader.score} pts`,
-        detail:
-          state.subMode === 'WORD_ANAGRAM_BLITZ' && leader.wordsFound
-            ? `Found ${leader.wordsFound.length} valid words`
-            : leader.solvedAtMs
-            ? `Solved in ${(leader.solvedAtMs / 1000).toFixed(1)}s`
-            : undefined,
-        accent: 'gold',
-      });
-    }
-
-    if (state.subMode === 'WORD_ANAGRAM_BLITZ' && state.anagramPrompt) {
-      const bonus = state.anagramPrompt.bonusWord.toUpperCase();
-      const wordCounts = new Map<string, { count: number; finders: string[] }>();
-      let longestWord = '';
-      let longestFinder = '';
-
-      sortedLeaderboard.forEach((entry) => {
-        (entry.wordsFound || []).forEach((w) => {
-          const clean = w.toUpperCase();
-          const prev = wordCounts.get(clean) || { count: 0, finders: [] };
-          prev.count += 1;
-          prev.finders.push(entry.displayName);
-          wordCounts.set(clean, prev);
-          if (clean.length > longestWord.length) {
-            longestWord = clean;
-            longestFinder = entry.displayName;
-          }
-        });
-      });
-
-      const byFreq = Array.from(wordCounts.entries()).sort((a, b) => b[1].count - a[1].count);
-      const mostCommon = byFreq[0];
-      if (mostCommon) {
-        highlights.push({
-          label: 'Most Common Word',
-          headline: `"${mostCommon[0]}" (found by ${mostCommon[1].count} player${mostCommon[1].count === 1 ? '' : 's'})`,
-          accent: 'copper',
-        });
-      }
-
-      const uniqueLongest = Array.from(wordCounts.entries())
-        .filter(([, meta]) => meta.count === 1)
-        .sort((a, b) => b[0].length - a[0].length)[0];
-      if (uniqueLongest) {
-        highlights.push({
-          label: 'Oddest / Unique Find',
-          headline: `${uniqueLongest[1].finders[0]} was the ONLY one to spot "${uniqueLongest[0]}"`,
-          accent: 'emerald',
-        });
-      }
-
-      const bonusFinders = wordCounts.get(bonus)?.finders || [];
-      highlights.push({
-        label: 'Bonus 7-Letter Word',
-        headline:
-          bonusFinders.length > 0
-            ? `${bonusFinders.join(', ')} cracked "${bonus}"!`
-            : `Nobody cracked the full word "${bonus}"!`,
-        detail: longestWord && bonusFinders.length === 0 ? `Longest word found: "${longestWord}" (${longestFinder})` : undefined,
-        accent: bonusFinders.length > 0 ? 'emerald' : 'crimson',
-      });
-    } else if (state.subMode === 'WORD_VOWEL_REVEAL' && state.vowelPrompt) {
-      const solvers = sortedLeaderboard
-        .filter((e) => typeof e.solvedAtMs === 'number')
-        .sort((a, b) => (a.solvedAtMs || 0) - (b.solvedAtMs || 0));
-
-      if (solvers.length > 0) {
-        const fastest = solvers[0];
-        const slowest = solvers[solvers.length - 1];
-        highlights.push({
-          label: 'Fastest Solve',
-          headline: `${fastest.displayName} got "${state.vowelPrompt.phrase}" in ${((fastest.solvedAtMs || 0) / 1000).toFixed(1)}s`,
-          accent: 'emerald',
-        });
-        if (solvers.length > 1) {
-          highlights.push({
-            label: 'Clutch Last-Second Solve',
-            headline: `${slowest.displayName} squeaked in at ${((slowest.solvedAtMs || 0) / 1000).toFixed(1)}s`,
-            detail: `${solvers.length} player${solvers.length === 1 ? '' : 's'} solved it total`,
-            accent: 'copper',
-          });
-        }
-      } else {
-        highlights.push({
-          label: 'Stumper Alert',
-          headline: `Nobody guessed "${state.vowelPrompt.phrase}"!`,
-          detail: `Category: ${state.vowelPrompt.category}`,
-          accent: 'crimson',
-        });
-      }
-    }
-
-    if (wrongGuesses.length > 0) {
-      const wildest = [...wrongGuesses].sort((a, b) => b.guess.length - a.guess.length)[0];
-      highlights.push({
-        label: 'Wildest Guess',
-        headline: `${wildest.displayName} tried "${wildest.guess}"`,
-        detail: `${wrongGuesses.length} funny miss${wrongGuesses.length === 1 ? '' : 'es'} this round`,
-        accent: 'crimson',
-      });
-    }
-
-    const micOpener =
-      leader && leader.score > 0
-        ? `"${subModeDef.shortLabel} Round ${state.roundNumber} wrapped! ${leader.displayName} takes the round with ${leader.score} points!"`
-        : `"Round ${state.roundNumber} of ${subModeDef.shortLabel} is done — let's check the board!"`;
-
-    return {
-      gameTitle: subModeDef.name,
-      roundLabel: `Round ${state.roundNumber}`,
-      micOpener,
-      highlights,
+  useEffect(() => {
+    if (!isHost) return;
+    return () => {
+      onRoundRecapChange?.(null);
     };
-  }, [isHost, sortedLeaderboard, state.anagramPrompt, state.phase, state.roundNumber, state.subMode, state.vowelPrompt, wrongGuesses]);
+  }, [isHost, onRoundRecapChange]);
 
   if (!isHost) {
     return (

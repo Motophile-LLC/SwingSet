@@ -1,3 +1,5 @@
+import type { HostRoundRecapData } from '@/src/components/HostRoundRecapCard';
+
 export interface LudivicLatinRoot {
   word: string;
   meaning: string;
@@ -52,7 +54,8 @@ export const LUDIVIC_HOUSE_ADS: LudivicHouseAd[] = [
 
 export type SpotlightMixItem<T> =
   | { kind: 'host'; slide: T }
-  | { kind: 'house_ad'; ad: LudivicHouseAd };
+  | { kind: 'house_ad'; ad: LudivicHouseAd }
+  | { kind: 'recap'; recap: HostRoundRecapData };
 
 /**
  * Interleaves host/venue/guest slides with the 3 built-in Ludivic house ads.
@@ -81,5 +84,27 @@ export function buildSpotlightMix<T>(
     out.push({ kind: 'house_ad', ad: houseAds[adIdx++] });
   }
 
+  return out;
+}
+
+/**
+ * Interleaves an active Round Recap at index 0 and after every photo/promo slide
+ * so the recap takes center stage immediately and keeps cycling with spotlight slides.
+ */
+export function buildSpotlightMixWithRecap<T>(
+  hostSlides: T[],
+  activeRecap: HostRoundRecapData | null,
+  houseAds: LudivicHouseAd[] = LUDIVIC_HOUSE_ADS
+): Array<SpotlightMixItem<T>> {
+  const base = buildSpotlightMix(hostSlides, houseAds);
+  if (!activeRecap) return base;
+
+  const recapItem: SpotlightMixItem<T> = { kind: 'recap', recap: activeRecap };
+  if (!base.length) return [recapItem];
+
+  const out: Array<SpotlightMixItem<T>> = [];
+  for (const item of base) {
+    out.push(recapItem, item);
+  }
   return out;
 }
