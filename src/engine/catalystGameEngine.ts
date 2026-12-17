@@ -7,6 +7,7 @@ import {
   GameSkinId,
   GenderType,
   LiveRoundBroadcast,
+  LiveRoundTapEvent,
   PlayerRoundAssignment,
   VerificationMethod,
 } from '../types/swingset';
@@ -25,6 +26,9 @@ export interface SocialRoundSummary {
 
 const SHORT_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // Excludes 0, O, 1, I
 const ANTI_STALL_MS = 18_000;
+const BUMP_MATCH_MS = 900;
+const BUMP_PRUNE_MS = 1600;
+const BUMP_DEDUPE_MS = 250;
 
 export function isAttendeeInterestedIn(
   att: EventAttendee,
@@ -93,6 +97,7 @@ export class CatalystGameEngine {
   private totalTapsCount = 0;
   private firstMatch: { idA: string; idB: string; elapsedSec: number } | null = null;
   private totalPairsCount = 0;
+  private recentBumps: Array<{ attendeeId: string; receivedAt: number }> = [];
 
   constructor(
     supabase: SupabaseClient,
@@ -139,6 +144,10 @@ export class CatalystGameEngine {
           payload.method as VerificationMethod
         );
       })
+      .on('broadcast', { event: 'bump_signal' }, async ({ payload }) => {
+        if (!this.isHost || !payload?.attendeeId) return;
+        await this.processBumpSignal(String(payload.attendeeId));
+      })
       .on('broadcast', { event: 'request_round_sync' }, async () => {
         if (this.isHost && this.state) {
           await this.broadcastState();
@@ -161,6 +170,7 @@ export class CatalystGameEngine {
     this.clearTimers();
     this.pausedAt = null;
     this.remainingPhaseMs = null;
+    this.recentBumps = [];
     if (this.channel) {
       this.supabase.removeChannel(this.channel);
       this.channel = null;
@@ -198,6 +208,7 @@ export class CatalystGameEngine {
     this.clearTimers();
     this.pausedAt = null;
     this.remainingPhaseMs = null;
+    this.recentBumps = [];
     this.currentMingleDurationSec = params.config.mingle_duration_sec ?? 180;
 
     const skin = pickSkin(params.config.skin_id);
@@ -326,6 +337,7 @@ export class CatalystGameEngine {
       phase_started_at: now,
       phase_ends_at: now + randomDurationMs,
       promo_reward_text: params.config.promo_reward_text,
+      last_tap: null,
       assignments,
     };
 
@@ -361,6 +373,7 @@ export class CatalystGameEngine {
     this.clearTimers();
     this.pausedAt = null;
     this.remainingPhaseMs = null;
+    this.recentBumps = [];
     this.state = null;
     this.onStateUpdate?.(null);
 
@@ -407,6 +420,123 @@ export class CatalystGameEngine {
   }
 
   /**
+   * ATTENDEE ACTION: Broadcast an accelerometer phone-bump signal to the Host arbiter
+   */
+  public async submitBump(attendeeId: string): Promise<void> {
+    if (this.isHost) {
+      await this.processBumpSignal(attendeeId);
+      return;
+    }
+    if (!this.channel) return;
+    await this.channel.send({
+      type: 'broadcast',
+      event: 'bump_signal',
+      payload: { attendeeId },
+    });
+  }
+
+  private resolveBumpMatch(
+    a: PlayerRoundAssignment,
+    b: PlayerRoundAssignment
+  ): { initiatorId: string; targetId: string; priority: number } | null {
+    if (
+      a.attendee_id === b.attendee_id ||
+      a.role_label === 'LOUNGE BREAK' ||
+      b.role_label === 'LOUNGE BREAK'
+    ) {
+      return null;
+    }
+
+    // Catalyst -> Target Hunter (highest priority; overrides existing hunter pairing)
+    if (a.is_catalyst && !b.is_catalyst && b.role_label === a.target_label) {
+      return { initiatorId: a.attendee_id, targetId: b.attendee_id, priority: 3 };
+    }
+    if (b.is_catalyst && !a.is_catalyst && a.role_label === b.target_label) {
+      return { initiatorId: b.attendee_id, targetId: a.attendee_id, priority: 3 };
+    }
+
+    // Hunter <-> Complementary Hunter (at least one unpaired so already-matched players don't cross-pair)
+    if (
+      !a.is_catalyst &&
+      !b.is_catalyst &&
+      a.target_label === b.role_label &&
+      !a.paired_with_ids.includes(b.attendee_id) &&
+      (a.paired_with_ids.length === 0 || b.paired_with_ids.length === 0)
+    ) {
+      const priority =
+        a.paired_with_ids.length === 0 && b.paired_with_ids.length === 0 ? 2 : 1;
+      return { initiatorId: a.attendee_id, targetId: b.attendee_id, priority };
+    }
+
+    return null;
+  }
+
+  /**
+   * HOST ARBITER: Correlates simultaneous phone bumps within BUMP_MATCH_MS
+   */
+  public async processBumpSignal(attendeeId: string): Promise<boolean> {
+    if (!this.isHost || !this.state || this.state.phase !== 'scramble' || this.state.is_paused) {
+      return false;
+    }
+
+    const self = this.state.assignments[attendeeId];
+    if (!self || self.role_label === 'LOUNGE BREAK') {
+      return false;
+    }
+
+    const now = Date.now();
+    this.recentBumps = this.recentBumps.filter((b) => now - b.receivedAt <= BUMP_PRUNE_MS);
+
+    let bestMatch: {
+      partnerId: string;
+      initiatorId: string;
+      targetId: string;
+      priority: number;
+      receivedAt: number;
+    } | null = null;
+
+    for (const candidateBump of this.recentBumps) {
+      if (candidateBump.attendeeId === attendeeId) continue;
+      if (now - candidateBump.receivedAt > BUMP_MATCH_MS) continue;
+
+      const candidate = this.state.assignments[candidateBump.attendeeId];
+      if (!candidate) continue;
+
+      const match = this.resolveBumpMatch(self, candidate);
+      if (!match) continue;
+
+      if (
+        !bestMatch ||
+        match.priority > bestMatch.priority ||
+        (match.priority === bestMatch.priority && candidateBump.receivedAt > bestMatch.receivedAt)
+      ) {
+        bestMatch = {
+          partnerId: candidateBump.attendeeId,
+          initiatorId: match.initiatorId,
+          targetId: match.targetId,
+          priority: match.priority,
+          receivedAt: candidateBump.receivedAt,
+        };
+      }
+    }
+
+    if (bestMatch) {
+      this.recentBumps = this.recentBumps.filter(
+        (b) => b.attendeeId !== attendeeId && b.attendeeId !== bestMatch!.partnerId
+      );
+      return await this.processTapAttempt(bestMatch.initiatorId, bestMatch.targetId, 'nfc');
+    }
+
+    const alreadyBuffered = this.recentBumps.some(
+      (b) => b.attendeeId === attendeeId && now - b.receivedAt < BUMP_DEDUPE_MS
+    );
+    if (!alreadyBuffered) {
+      this.recentBumps.push({ attendeeId, receivedAt: now });
+    }
+    return false;
+  }
+
+  /**
    * HOST ARBITER: Validates tap rules, transfers Catalyst or pairs Hunters, and logs Taps Tonight
    */
   public async processTapAttempt(
@@ -428,10 +558,12 @@ export class CatalystGameEngine {
     const skin = GAME_SKINS[this.state.skin_id];
     const now = Date.now();
     let interactionContext = '';
+    let tapKind: 'catalyst_pass' | 'hunter_pair';
 
     // CASE A: Catalyst transfers the heat to a Hunter (overrides Hunter's current pair)
     if (initiator.is_catalyst && !target.is_catalyst) {
       if (target.role_label !== initiator.target_label) return false;
+      tapKind = 'catalyst_pass';
 
       // Clear target's old hunter pairing if they had one
       target.paired_with_ids.forEach((oldPartnerId) => {
@@ -481,6 +613,7 @@ export class CatalystGameEngine {
     else if (!initiator.is_catalyst && !target.is_catalyst) {
       if (initiator.target_label !== target.role_label) return false;
       if (initiator.paired_with_ids.includes(targetId)) return false;
+      tapKind = 'hunter_pair';
 
       initiator.paired_with_ids = Array.from(new Set([...initiator.paired_with_ids, targetId]));
       target.paired_with_ids = Array.from(new Set([...target.paired_with_ids, initiatorId]));
@@ -501,6 +634,20 @@ export class CatalystGameEngine {
     this.tapCountsByAttendee[initiatorId] = (this.tapCountsByAttendee[initiatorId] || 0) + 1;
     this.tapCountsByAttendee[targetId] = (this.tapCountsByAttendee[targetId] || 0) + 1;
 
+    if (method === 'nfc' || method === 'ble_code') {
+      const tapEvent: LiveRoundTapEvent = {
+        id: `${now}-${initiatorId}-${targetId}`,
+        initiator_id: initiatorId,
+        initiator_name: initiator.display_name || 'A guest',
+        target_id: targetId,
+        target_name: target.display_name || 'A guest',
+        kind: tapKind,
+        method: method === 'nfc' ? 'bump' : 'code',
+        at_ms: now,
+      };
+      this.state.last_tap = tapEvent;
+    }
+
     await this.recordTapToDatabase(initiatorId, targetId, interactionContext, method);
     await this.broadcastState();
     return true;
@@ -516,6 +663,8 @@ export class CatalystGameEngine {
   ): Promise<void> {
     if (!this.state) return;
     this.clearTimers();
+    this.recentBumps = [];
+    this.state.last_tap = null;
 
     const skin = GAME_SKINS[this.state.skin_id];
     const allAssignments = Object.values(this.state.assignments).filter(
@@ -659,6 +808,7 @@ export class CatalystGameEngine {
 
     if (paused && !this.state.is_paused) {
       this.clearTimers();
+      this.recentBumps = [];
       this.pausedAt = Date.now();
       this.remainingPhaseMs = Math.max(1000, this.state.phase_ends_at - Date.now());
       this.state.is_paused = true;

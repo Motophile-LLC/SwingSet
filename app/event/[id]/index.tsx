@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, AppState, BackHandler, Modal, Platform, Pressable, ScrollView, Share, StyleSheet, Switch, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import * as Haptics from 'expo-haptics';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import {
@@ -68,6 +69,7 @@ import { MurderMysteryModule } from '@/src/components/games/MurderMysteryModule'
 import { WordGameModule } from '@/src/components/games/WordGameModule';
 import { GAME_SKINS } from '@/src/config/gameSkins';
 import { CatalystGameEngine, SocialRoundSummary } from '@/src/engine/catalystGameEngine';
+import { useBumpDetector } from '@/src/hooks/useBumpDetector';
 import { getEventInviteUrl } from '@/src/lib/inviteLinks';
 import { getEventDoorPinQrValue, getEventInviteQrValue } from '@/src/lib/qrPayloads';
 import { supabase } from '@/src/lib/supabase';
@@ -220,6 +222,9 @@ export default function EventDetailRoomScreen() {
   // Attendee tap & mission state
   const [tapCodeInput, setTapCodeInput] = useState('');
   const [tapStatus, setTapStatus] = useState('');
+  const [tapStatusTone, setTapStatusTone] = useState<'info' | 'success' | 'warning'>('info');
+  const [showTapCodeFallback, setShowTapCodeFallback] = useState(false);
+  const [bumpPulseActive, setBumpPulseActive] = useState(false);
   const [completedMissions, setCompletedMissions] = useState<number[]>([]);
   const [tapsDrawerOpen, setTapsDrawerOpen] = useState(false);
   const [roomMode, setRoomMode] = useState<RoomMode>('social');
@@ -258,6 +263,9 @@ export default function EventDetailRoomScreen() {
   const resyncInFlightRef = React.useRef(false);
   const appStateRef = React.useRef<string>(AppState.currentState || 'active');
   const allowExitRef = React.useRef(false);
+  const bumpPulseTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const catalystHapticTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastHandledTapIdRef = React.useRef<string | null>(null);
 
   const isLifestyleEvent = Boolean(
     eventData?.is_lifestyle || eventData?.category === 'Lifestyle'
@@ -508,8 +516,25 @@ export default function EventDetailRoomScreen() {
 
   useEffect(() => {
     setTapStatus('');
+    setTapStatusTone('info');
     setTapCodeInput('');
+    setShowTapCodeFallback(false);
+    setBumpPulseActive(false);
+    lastHandledTapIdRef.current = null;
   }, [liveRound?.block_id, liveRound?.phase]);
+
+  useEffect(() => {
+    return () => {
+      if (bumpPulseTimerRef.current) {
+        clearTimeout(bumpPulseTimerRef.current);
+        bumpPulseTimerRef.current = null;
+      }
+      if (catalystHapticTimerRef.current) {
+        clearTimeout(catalystHapticTimerRef.current);
+        catalystHapticTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const ensureHostAttendee = React.useCallback(async (): Promise<EventAttendee[]> => {
     if (!eventId || !currentUserId || !eventData) {
@@ -1044,15 +1069,40 @@ export default function EventDetailRoomScreen() {
     if (code.length !== 3 || !myAttendee) return;
 
     if (liveRound && liveRound.phase === 'scramble' && engine) {
+      if (myAssignment?.role_label === 'LOUNGE BREAK') {
+        setTapStatusTone('info');
+        setTapStatus('You are on a Lounge Break this round.');
+        return;
+      }
       const targetAssignment = Object.values(liveRound.assignments || {}).find(
         (a) => a.attendee_id !== myAttendee.id && a.short_code_3?.toUpperCase() === code
       );
       if (!targetAssignment) {
+        setTapStatusTone('warning');
         setTapStatus('No active guest matches that 3-character code.');
+        return;
+      }
+      if (
+        !myAssignment?.is_catalyst &&
+        myAssignment?.paired_with_ids.includes(targetAssignment.attendee_id)
+      ) {
+        setTapStatusTone('info');
+        setTapStatus(`Already paired with ${targetAssignment.display_name || 'that guest'}!`);
+        return;
+      }
+      if (
+        targetAssignment.is_catalyst ||
+        targetAssignment.role_label !== myAssignment?.target_label
+      ) {
+        setTapStatusTone('warning');
+        setTapStatus(
+          `${targetAssignment.display_name || 'That guest'} isn't your match (${myAssignment?.target_label}).`
+        );
         return;
       }
       await engine.submitTap(myAttendee.id, targetAssignment.attendee_id, 'ble_code');
       setTapCodeInput('');
+      setTapStatusTone('info');
       setTapStatus(
         `Tap submitted for ${targetAssignment.display_name || 'your match'}! Checking match...`
       );
@@ -1088,6 +1138,7 @@ export default function EventDetailRoomScreen() {
 
       if (existingTap?.id) {
         setTapCodeInput('');
+        setTapStatusTone('info');
         setTapStatus(
           canUseConnections
             ? `Already connected with ${partner.display_name}!`
@@ -1105,6 +1156,7 @@ export default function EventDetailRoomScreen() {
         verification_method: 'ble_code',
       });
       if (insertErr) {
+        setTapStatusTone('warning');
         setTapStatus(`Could not record tap: ${insertErr.message}`);
         return;
       }
@@ -1123,12 +1175,14 @@ export default function EventDetailRoomScreen() {
         { onConflict: 'event_id,block_id,attendee_a_id,attendee_b_id' }
       );
       if (upsertErr) {
+        setTapStatusTone('warning');
         setTapStatus(`Could not record tap: ${upsertErr.message}`);
         return;
       }
     }
 
     setTapCodeInput('');
+    setTapStatusTone('success');
     setTapStatus(
       canUseConnections
         ? `Connected with ${partner.display_name}! Added to Taps Tonight.`
@@ -1141,6 +1195,97 @@ export default function EventDetailRoomScreen() {
       prev.includes(idx) ? prev.filter((i) => i !== idx) : [...prev, idx]
     );
   };
+
+  const myAttendee = currentUserId
+    ? attendees.find((a) => a.user_id === currentUserId)
+    : undefined;
+  const myAssignment =
+    myAttendee && liveRound?.assignments ? liveRound.assignments[myAttendee.id] : null;
+
+  const canBumpInSocial = Boolean(
+    !loading &&
+      roomMode === 'social' &&
+      liveRound &&
+      liveRound.phase === 'scramble' &&
+      !liveRound.is_paused &&
+      myAttendee &&
+      myAssignment &&
+      myAssignment.role_label !== 'LOUNGE BREAK' &&
+      (!isHost || hostJoinsGame)
+  );
+
+  const handleSocialBump = React.useCallback(() => {
+    if (!canBumpInSocial || !myAttendee || !engineRef.current) return;
+    if (Platform.OS !== 'web') {
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    }
+    setBumpPulseActive(true);
+    if (bumpPulseTimerRef.current) {
+      clearTimeout(bumpPulseTimerRef.current);
+    }
+    bumpPulseTimerRef.current = setTimeout(() => {
+      bumpPulseTimerRef.current = null;
+      setBumpPulseActive(false);
+    }, 1400);
+    void engineRef.current.submitBump(myAttendee.id);
+  }, [canBumpInSocial, myAttendee]);
+
+  const { isAvailable: socialBumpAvailable } = useBumpDetector({
+    enabled: canBumpInSocial,
+    thresholdG: 0.95,
+    cooldownMs: 700,
+    onBump: handleSocialBump,
+  });
+
+  useEffect(() => {
+    const tap = liveRound?.last_tap;
+    if (!tap || !myAttendee || lastHandledTapIdRef.current === tap.id) return;
+    if (myAttendee.id !== tap.initiator_id && myAttendee.id !== tap.target_id) return;
+
+    lastHandledTapIdRef.current = tap.id;
+    setBumpPulseActive(false);
+    if (bumpPulseTimerRef.current) {
+      clearTimeout(bumpPulseTimerRef.current);
+      bumpPulseTimerRef.current = null;
+    }
+
+    if (tap.kind === 'catalyst_pass' && tap.target_id === myAttendee.id) {
+      const catalystLabel =
+        GAME_SKINS[liveRound.skin_id]?.catalystRole.label || 'the Catalyst';
+      setTapStatusTone('warning');
+      setTapStatus(`INCOMING! ${tap.initiator_name} passed you ${catalystLabel}!`);
+      if (Platform.OS !== 'web') {
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
+        if (catalystHapticTimerRef.current) {
+          clearTimeout(catalystHapticTimerRef.current);
+        }
+        catalystHapticTimerRef.current = setTimeout(() => {
+          catalystHapticTimerRef.current = null;
+          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {});
+        }, 140);
+      }
+      return;
+    }
+
+    if (tap.kind === 'catalyst_pass' && tap.initiator_id === myAttendee.id) {
+      setTapStatusTone('success');
+      setTapStatus(`Passed to ${tap.target_name}! Check your new role.`);
+      if (Platform.OS !== 'web') {
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      }
+      return;
+    }
+
+    const partnerName =
+      tap.initiator_id === myAttendee.id ? tap.target_name : tap.initiator_name;
+    setTapStatusTone('success');
+    setTapStatus(
+      `${tap.method === 'bump' ? 'Bump matched' : 'Matched'} with ${partnerName}!`
+    );
+    if (Platform.OS !== 'web') {
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    }
+  }, [liveRound?.last_tap?.id, liveRound?.last_tap, liveRound?.skin_id, myAttendee]);
 
   if (loading) {
     return (
@@ -1157,10 +1302,6 @@ export default function EventDetailRoomScreen() {
       </SafeAreaView>
     );
   }
-
-  const myAttendee = attendees.find((a) => a.user_id === currentUserId);
-  const myAssignment =
-    myAttendee && liveRound?.assignments ? liveRound.assignments[myAttendee.id] : null;
 
   const renderSocialPlayerCard = () => {
     if (!myAssignment || !liveRound) return null;
@@ -1257,33 +1398,107 @@ export default function EventDetailRoomScreen() {
                 {renderGameTokenIcon(myAssignment.target_icon, 32, '#FFFFFF')}
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={s.findLabel}>FIND & TAP</Text>
+                <Text style={s.findLabel}>
+                  {myAssignment.role_label === 'LOUNGE BREAK' ? 'STATUS' : 'FIND & BUMP'}
+                </Text>
                 <Text style={s.targetText}>{myAssignment.target_label}</Text>
               </View>
             </View>
 
-            <View style={s.codeBox}>
-              <Text style={s.codeLabel}>YOUR 3-CHAR TAP CODE</Text>
-              <Text style={s.codeText}>
-                {myAssignment.short_code_3 || myAttendee?.short_code_3}
-              </Text>
-            </View>
+            {!myAssignment.is_catalyst && matchedNames.length > 0 ? (
+              <View style={s.matchedBanner}>
+                <CheckCircle2 size={20} color="#34D399" />
+                <View style={{ flex: 1 }}>
+                  <Text style={s.matchedBannerTitle}>
+                    LOCKED IN WITH {matchedNames.join(' & ').toUpperCase()}
+                  </Text>
+                  <Text style={s.matchedBannerSub}>
+                    Stay alert for {GAME_SKINS[liveRound.skin_id]?.catalystRole.label || 'the Catalyst'} until Mingle!
+                  </Text>
+                </View>
+              </View>
+            ) : null}
 
-            <View style={s.tapRow}>
-              <TextInput
-                style={s.tapInput}
-                value={tapCodeInput}
-                onChangeText={(t) => setTapCodeInput(t.toUpperCase())}
-                placeholder="Enter partner's 3-char code"
-                placeholderTextColor={Colors.text.muted}
-                maxLength={3}
-                autoCapitalize="characters"
-              />
-              <TouchableOpacity style={s.tapBtn} onPress={handleVerifyTapCode}>
-                <Text style={s.tapBtnText}>Verify Tap</Text>
-              </TouchableOpacity>
-            </View>
-            {tapStatus ? <Text style={s.tapFeedback}>{tapStatus}</Text> : null}
+            {myAssignment.role_label !== 'LOUNGE BREAK' ? (
+              <>
+                <View style={[s.bumpCard, bumpPulseActive && s.bumpCardActive]}>
+                  <View style={s.bumpIconCircle}>
+                    <Radio size={22} color={bumpPulseActive ? '#06281E' : '#FFFFFF'} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.bumpTitle}>
+                      {bumpPulseActive
+                        ? 'CLINK FELT — MATCHING...'
+                        : socialBumpAvailable
+                        ? 'BUMP PHONES TO MATCH'
+                        : 'SENSOR UNAVAILABLE'}
+                    </Text>
+                    <Text style={s.bumpSub}>
+                      {socialBumpAvailable
+                        ? 'Find your match and gently clink phones together — no typing needed!'
+                        : 'Motion sensor unavailable on this device — use Tap to Bump or the 3-char backup below.'}
+                    </Text>
+                  </View>
+                  {!socialBumpAvailable ? (
+                    <TouchableOpacity
+                      style={s.simBumpBtn}
+                      onPress={handleSocialBump}
+                      activeOpacity={0.85}
+                    >
+                      <Text style={s.simBumpBtnText}>Tap to Bump</Text>
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
+
+                {tapStatus ? (
+                  <Text
+                    style={[
+                      s.tapFeedback,
+                      tapStatusTone === 'success' && s.tapFeedbackSuccess,
+                      tapStatusTone === 'warning' && s.tapFeedbackWarning,
+                    ]}
+                  >
+                    {tapStatus}
+                  </Text>
+                ) : null}
+
+                <View style={s.codeBackupBox}>
+                  <TouchableOpacity
+                    style={s.codeBackupHeader}
+                    onPress={() => setShowTapCodeFallback((prev) => !prev)}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={s.codeBackupHeaderText}>
+                      Backup: 3-Char Tap Code • Yours:{' '}
+                      {myAssignment.short_code_3 || myAttendee?.short_code_3 || '---'}
+                    </Text>
+                    {showTapCodeFallback || !socialBumpAvailable ? (
+                      <ChevronUp size={16} color={Colors.text.secondary} />
+                    ) : (
+                      <ChevronDown size={16} color={Colors.text.secondary} />
+                    )}
+                  </TouchableOpacity>
+                  {showTapCodeFallback || !socialBumpAvailable ? (
+                    <View style={s.codeBackupBody}>
+                      <View style={s.tapRow}>
+                        <TextInput
+                          style={s.tapInput}
+                          value={tapCodeInput}
+                          onChangeText={(t) => setTapCodeInput(t.toUpperCase())}
+                          placeholder="Enter partner's 3-char code"
+                          placeholderTextColor={Colors.text.muted}
+                          maxLength={3}
+                          autoCapitalize="characters"
+                        />
+                        <TouchableOpacity style={s.tapBtn} onPress={handleVerifyTapCode}>
+                          <Text style={s.tapBtnText}>Verify Tap</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  ) : null}
+                </View>
+              </>
+            ) : null}
           </>
         )}
 
@@ -1868,7 +2083,9 @@ export default function EventDetailRoomScreen() {
             </TouchableOpacity>
             <View style={s.tapCodePill}>
               <Text style={s.tapCodeLabel}>TAP CODE</Text>
-              <Text style={s.tapCodeVal}>{myAttendee?.short_code_3 || '---'}</Text>
+              <Text style={s.tapCodeVal}>
+                {myAssignment?.short_code_3 || myAttendee?.short_code_3 || '---'}
+              </Text>
             </View>
           </View>
         </View>
@@ -1967,7 +2184,7 @@ export default function EventDetailRoomScreen() {
                     ? nextSkin.hostIntro.howToPlay
                     : [
                         'Check your screen when the round starts to see your role or matching target.',
-                        'Find your match in the room and tap phones (NFC) or enter their 3-char code.',
+                        'Find your match in the room and bump phones together (or use the 3-char backup code).',
                         'Once paired, use the on-screen Mingle prompt to start a fun conversation!',
                       ]
                   ).map((step, i) => (
@@ -2382,10 +2599,79 @@ const s = StyleSheet.create({
     backgroundColor: Colors.accent.copper,
     borderRadius: BorderRadius.md,
     paddingHorizontal: 16,
+    paddingVertical: 11,
     justifyContent: 'center',
   },
   tapBtnText: { color: '#FFF', fontWeight: '800', fontSize: 15 },
   tapFeedback: { color: Colors.accent.copper, fontSize: 14, fontWeight: '700', textAlign: 'center' },
+  tapFeedbackSuccess: { color: '#34D399' },
+  tapFeedbackWarning: { color: '#FBBF24' },
+  matchedBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: 'rgba(16, 185, 129, 0.18)',
+    borderWidth: 1,
+    borderColor: '#34D399',
+    borderRadius: BorderRadius.md,
+    padding: 12,
+  },
+  matchedBannerTitle: { color: '#6EE7B7', fontSize: 13, fontWeight: '900', letterSpacing: 0.4 },
+  matchedBannerSub: { color: '#D1FAE5', fontSize: 12, marginTop: 2 },
+  bumpCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.22)',
+    borderRadius: BorderRadius.md,
+    padding: 12,
+  },
+  bumpCardActive: {
+    backgroundColor: '#34D399',
+    borderColor: '#A7F3D0',
+  },
+  bumpIconCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: 'rgba(255, 255, 255, 0.18)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  bumpTitle: { color: '#FFFFFF', fontSize: 14, fontWeight: '900', letterSpacing: 0.4 },
+  bumpSub: { color: 'rgba(255, 255, 255, 0.85)', fontSize: 12, lineHeight: 17, marginTop: 2 },
+  simBumpBtn: {
+    backgroundColor: Colors.accent.copper,
+    borderRadius: BorderRadius.sm,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+  },
+  simBumpBtnText: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
+  codeBackupBox: {
+    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.16)',
+    borderRadius: BorderRadius.md,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  codeBackupHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  codeBackupHeaderText: {
+    flex: 1,
+    color: Colors.text.secondary,
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  codeBackupBody: {
+    marginTop: 8,
+  },
   emptyCard: {
     backgroundColor: Colors.background.darkSteel,
     borderWidth: 1,

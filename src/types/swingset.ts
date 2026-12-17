@@ -169,6 +169,17 @@ export interface PlayerRoundAssignment {
   won_promo_reward?: boolean;
 }
 
+export interface LiveRoundTapEvent {
+  id: string;
+  initiator_id: string;
+  initiator_name: string;
+  target_id: string;
+  target_name: string;
+  kind: 'catalyst_pass' | 'hunter_pair';
+  method: 'bump' | 'code';
+  at_ms: number;
+}
+
 export interface LiveRoundBroadcast {
   block_id: string;
   event_id: string;
@@ -179,6 +190,7 @@ export interface LiveRoundBroadcast {
   phase_ends_at: number; // Server epoch ms (randomized for scramble)
   sent_at_ms?: number;
   promo_reward_text?: string;
+  last_tap?: LiveRoundTapEvent | null;
   assignments: Record<string, PlayerRoundAssignment>; // Keyed by attendee_id
 }
 
