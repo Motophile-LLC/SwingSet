@@ -31,7 +31,11 @@ yarn-error.log*
 *.tar.gz
 *.tmp
 *.temp
+*.apk
 gemini-code-*.txt
+
+# Vercel
+.vercel/
 
 # OS generated files
 .DS_Store

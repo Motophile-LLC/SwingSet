@@ -9,10 +9,25 @@ Open [`script.js`](./script.js) and paste your build URLs into `BETA_CONFIG`:
 ```js
 const BETA_CONFIG = {
   iosTestFlightUrl: 'https://testflight.apple.com/join/YOUR_CODE',
-  androidApkUrl: 'https://expo.dev/artifacts/eas/YOUR_APK_URL.apk',
+  androidApkUrl: 'https://YOUR_STORE.public.blob.vercel-storage.com/downloads/ludivic-android.apk',
   feedbackUrl: 'mailto:farah@motophileusa.com?subject=Ludivic%20Beta%20Feedback',
 };
 ```
+
+## Updating the Android APK (Permanent Vercel Blob URL)
+
+EAS build artifact links expire after 30 days. After a new `eas build --platform android --profile preview` finishes, mirror it to the permanent Vercel Blob store (`ludivic-downloads`):
+
+1. Ensure `landing/.env.local` contains `BLOB_READ_WRITE_TOKEN` (from the `ludivic` Vercel project).
+2. Run from the repo root:
+
+```bash
+node scripts/publish-android-apk.mjs
+```
+
+Optional flags: `--url <apk-url>` or `--file <local-apk-path>`. The script uploads to `downloads/ludivic-android.apk` (overwriting the previous APK at the same permanent URL), verifies HTTP 200, and updates `BETA_CONFIG.androidApkUrl` in `landing/script.js` if needed.
+
+*(iOS stays on TestFlight — upload a fresh build every 90 days and attach it to the existing external group; the public TestFlight link never changes.)*
 
 ## Deploy Options (Free & Zero Build Step)
 
