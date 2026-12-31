@@ -1,0 +1,40 @@
+# Ludivic
+
+> Ludivic ("Your community, in play.") is a phone-first social party gaming app currently in public beta for iOS (Apple TestFlight) and Android (direct APK). One host creates and runs a live Event Room while guests play together from their own phones—no extra hardware or TV setup required—with an optional zero-login Big Screen TV companion for venues and living rooms.
+
+## About & Name Origin
+
+- **Brand Name:** Ludivic (also referred to as **Ludivic Beta** during early access)
+- **Name Origin:** Blends the Latin words *ludi* (public games/play) and *vicus* (neighborhood/community), translating to "neighborhood games" or "community games."
+- **Tagline:** "Your community, in play."
+- **Mission:** To enrich local communities by connecting people through spontaneous, engaging social gaming experiences right in their own neighborhoods.
+- **Publisher:** Motophile LLC
+
+## Key Pages
+
+- [Ludivic Beta Home & Downloads](https://www.ludivic.com/): Overview of game modes, iOS TestFlight and Android APK beta downloads, Host Playbook, ready-to-send guest invite builder, and FAQ.
+- [Ludivic Big Screen TV Companion](https://www.ludivic.com/tv): Zero-login web display for Smart TVs, Samsung DeX, or laptop-to-TV casting. Enter an active event room code to display live Trivia, Social Games, Photo Wall, Word Games, Party Mode, Murder Mystery dispatches, and Event Leaderboards.
+
+## Game Modes
+
+1. **Icebreakers (Catalyst, Scramble, Mingle)** (4–40+ players): Quick 3-letter tap codes and timed mingle prompts that help guests mix and meet across the room.
+2. **Live Trivia** (2–50+ players, solo or teams): Real-time synced trivia rounds with countdown timers, automatic scoring, and group answer reveals.
+3. **Photo Hunt / Mad-Lib Stories** (3–40+ players): Guests snap candid photos matching fill-in-the-blank story prompts; the host approves each submission before the group reveal.
+4. **Word Games** (2–40+ players): Fast group brain-teasers including *Vowel Reveal* and *Anagram Blitz*.
+5. **Catch Phrase / Taboo (Party Mode)** (4–20+ players, 2 teams): Hot-potato word passing between teams using gentle phone-bump detection or a 1-tap pass fallback while the opposing team watches for Taboo slips.
+6. **Telestrations (Party Mode)** (3–12+ players): Draw-and-guess telephone chains passed phone to phone, ending with a group reveal and room award votes.
+7. **Murder Mystery**: Live social deduction event mode with character dossiers, clues, tasks, dramatic Big Screen dispatches, final voting, and solution reveal.
+
+## How It Works
+
+1. **Install & Sign In:** Players install Ludivic (iOS TestFlight or Android APK), sign in with Google, Apple, or Email, and pick a display name.
+2. **Create or Join a Room:** The host creates an Event Room and shares the room's **Invite Code** and **6-digit Door PIN**. Guests enter them in the **Play** tab.
+3. **Play Live Together:** No TV, console, or extra hardware is required—every phone syncs automatically as the host switches modes. Hosts can optionally display the room on a TV using https://www.ludivic.com/tv.
+
+## Beta Availability & Contact
+
+- **Status:** Public Beta (free to play during beta)
+- **iOS (TestFlight Beta):** https://testflight.apple.com/join/ywCwKVAN
+- **Android (Direct APK):** Available via https://www.ludivic.com/
+- **Big Screen TV Web Companion:** https://www.ludivic.com/tv
+- **Contact / Feedback:** farah@motophileusa.com

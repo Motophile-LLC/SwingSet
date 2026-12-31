@@ -1,0 +1,8 @@
+# Ludivic robots.txt
+# LLM summary: https://www.ludivic.com/llms.txt
+
+User-agent: *
+Allow: /
+Disallow: /invite/
+
+Sitemap: https://www.ludivic.com/sitemap.xml

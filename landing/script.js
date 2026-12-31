@@ -53,6 +53,14 @@ function extractInviteCodeFromLocation() {
 
 const pendingRoomCode = extractInviteCodeFromLocation();
 if (pendingRoomCode && roomJoinBanner) {
+  let robotsMeta = document.querySelector('meta[name="robots"]');
+  if (!robotsMeta) {
+    robotsMeta = document.createElement('meta');
+    robotsMeta.setAttribute('name', 'robots');
+    document.head.appendChild(robotsMeta);
+  }
+  robotsMeta.setAttribute('content', 'noindex, nofollow');
+
   if (roomJoinCodeEl) roomJoinCodeEl.textContent = pendingRoomCode;
   if (roomJoinCodeInlineEl) roomJoinCodeInlineEl.textContent = pendingRoomCode;
   if (openInAppBtn) {

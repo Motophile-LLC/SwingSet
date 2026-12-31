@@ -1806,6 +1806,14 @@ document.addEventListener('visibilitychange', () => {
 renderRecentChips();
 const initialCode = extractInitialCode();
 if (initialCode) {
+  let robotsMeta = document.querySelector('meta[name="robots"]');
+  if (!robotsMeta) {
+    robotsMeta = document.createElement('meta');
+    robotsMeta.setAttribute('name', 'robots');
+    document.head.appendChild(robotsMeta);
+  }
+  robotsMeta.setAttribute('content', 'noindex, nofollow');
+
   codeInput.value = initialCode;
   void connectToRoom(initialCode);
 }
